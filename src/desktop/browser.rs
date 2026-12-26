@@ -375,6 +375,7 @@ impl Filter {
 type ServerList = Receiver<Result<(Vec<Entry>, u8)>>;
 #[derive(Default)]
 pub struct Browser {
+    pub last_click: Option<(String, Instant)>,
     pub input: usize,
     pub host: String,
     pub pages: pages::Pages,

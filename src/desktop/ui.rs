@@ -1043,7 +1043,12 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         if star_hover && app.keys.clicked() {
             favorite = Some(id);
         } else if hover && app.keys.clicked() {
-            choose = index == b.selected;
+            let endpoint = s.endpoint();
+            choose = index == b.selected
+                && b.last_click.as_ref().is_some_and(|(prev, t)| {
+                    *prev == endpoint && t.elapsed() < std::time::Duration::from_millis(450)
+                });
+            b.last_click = (!choose).then(|| (endpoint, std::time::Instant::now()));
             b.selected = index;
             b.input = 0;
         }
@@ -1264,19 +1269,8 @@ fn select_server(app: &mut App, id: usize) {
     let Some(s) = b.entries.get(id) else {
         return;
     };
-    if app.client.is_some() {
-        b.host = s.endpoint();
-        app.confirm_switch(confirmation::Request::SwitchServer);
-        return;
-    }
-    app.address = s.endpoint();
-    app.config.password.clear();
-    app.field = Some(if s.locked { 2 } else { 1 });
-    app.error.clear();
-    b.cancel_probes();
-    b.close_tools();
-    app.selected = false;
-    app.browsing = false;
+    let (address, locked) = (s.endpoint(), s.locked);
+    app.join_from_browser(address, locked);
 }
 
 fn server_details(

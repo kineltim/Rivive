@@ -264,18 +264,11 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
     if k.clicked() && connect.contains(m) || b.input == 2 && k.enter() {
         let address = b.host.trim().to_owned();
         if !address.is_empty() {
-            if app.client.is_some() {
-                b.host = address;
-                app.confirm_switch(confirmation::Request::SwitchServer);
-                return true;
-            }
-            if address != app.address {
-                app.config.password.clear();
-            }
-            app.address = address;
-            b.cancel_probes();
-            b.input = 0;
-            app.connect();
+            let locked = b
+                .entries
+                .iter()
+                .any(|entry| entry.locked && entry.endpoint() == address);
+            app.join_from_browser(address, locked);
         }
         return true;
     }

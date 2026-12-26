@@ -7,7 +7,7 @@ pub(super) enum Request {
     Dummy,
     Quit,
     Restart,
-    SwitchServer,
+    SwitchServer { locked: bool },
     Demos,
     Editor,
 }
@@ -20,6 +20,28 @@ const ACCEPT: Rect = Rect::new(283., 380., 215., 46.);
 const CANCEL: Rect = Rect::new(526., 380., 215., 46.);
 
 impl App {
+    pub(super) fn join_from_browser(&mut self, address: String, locked: bool) {
+        if self.client.is_some() {
+            self.browser.host = address;
+            self.confirm_switch(Request::SwitchServer { locked });
+            return;
+        }
+        if locked || self.address != address {
+            self.config.password.clear();
+        }
+        self.address = address;
+        self.browser.cancel_probes();
+        self.browser.close_tools();
+        self.browser.input = 0;
+        self.browsing = false;
+        self.selected = false;
+        self.error.clear();
+        self.field = locked.then_some(2);
+        if !locked {
+            self.connect();
+        }
+    }
+
     pub(super) fn confirm_switch(&mut self, request: Request) {
         self.keys.reset();
         self.keys.confirmation = Some(request);
@@ -70,14 +92,10 @@ impl App {
                     return true;
                 }
                 Request::Disconnect => self.disconnect(),
-                Request::SwitchServer => {
+                Request::SwitchServer { locked } => {
                     let address = self.browser.host.clone();
                     self.disconnect();
-                    self.address = address;
-                    self.browser.cancel_probes();
-                    self.browser.close_tools();
-                    self.browser.input = 0;
-                    self.connect();
+                    self.join_from_browser(address, locked);
                 }
                 Request::Demos => {
                     self.disconnect();
@@ -111,7 +129,7 @@ impl App {
             Request::Restart => tr("Restart Rivive?", "Перезапустить Rivive?"),
             Request::Disconnect => tr("Disconnect from the server?", "Отключиться от сервера?"),
             Request::Dummy => tr("Disconnect Dummy?", "Отключить Dummy?"),
-            Request::SwitchServer => tr("Change server?", "Сменить сервер?"),
+            Request::SwitchServer { .. } => tr("Change server?", "Сменить сервер?"),
             Request::Demos => tr("Disconnect and open demos?", "Отключиться и открыть демо?"),
             Request::Editor => tr(
                 "Disconnect and open editor?",
@@ -166,6 +184,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn locked_server_prompts_only_after_confirmation() {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        a.keys.focused = true;
+        a.config.password = "old".into();
+        a.browser.host = "127.0.0.1:8304".into();
+        let original = a.address.clone();
+        for key in [KeyCode::Escape, KeyCode::Enter] {
+            a.confirm_switch(Request::SwitchServer { locked: true });
+            a.keys.press(key, false, None);
+            assert!(!a.confirm_input());
+            if key == KeyCode::Escape {
+                assert_eq!(a.address, original);
+                assert_eq!(a.config.password, "old");
+            }
+        }
+        assert_eq!(a.address, "127.0.0.1:8304");
+        assert!(a.config.password.is_empty());
+        assert_eq!(a.field, Some(2));
+        assert!(a.client.is_none());
+    }
     #[test]
     fn confirm_by_race_minutes() {
         for (minutes, seconds, expected) in [
