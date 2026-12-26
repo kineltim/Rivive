@@ -134,7 +134,8 @@ guest=$!
 sleep 1.4
 xdotool keydown Tab; snap scoreboard
 xdotool key Alt_L; sleep .4
-xdotool mousemove_relative -- -38 -49; snap pointer
+# With both times unset, Ice Runner sorts before Runner.
+xdotool mousemove_relative -- -38 -56; snap pointer
 xdotool click 3; snap popup
 xdotool mousemove_relative -- 14 17; sleep .2; xdotool click 1; snap friend
 xdotool mousemove_relative -- 24 0; sleep .2; xdotool click 1; snap blocked
@@ -149,7 +150,7 @@ wait "$guest" || true
 guest=
 head -3 guest.log
 xdotool key Escape; snap pause
-click 1051 727; snap ingame
+click 1187 29; snap ingame
 tab 9; click 205 148; click 342 278; snap entityset
 tab 2; snap gameplayer
 tab 5; click 408 146; snap livebind

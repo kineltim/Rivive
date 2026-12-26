@@ -16,6 +16,8 @@ pub(super) struct Panel {
 enum Tab {
     #[default]
     Game,
+    Browser,
+    Shortcuts,
     Players,
     Prediction,
     Camera,
@@ -25,6 +27,8 @@ enum Tab {
 enum MenuAction {
     Settings,
     Resume,
+    Kill,
+    Ghosts,
     Disconnect,
     Spectate,
     ChangeTeam,
@@ -180,6 +184,16 @@ impl App {
         {
             return;
         }
+        if self.keys.game_menu
+            && self.pause.tab == Tab::Browser
+            && self.keys.pressed(KeyCode::Escape)
+            && (self.browser.filter_field.is_some()
+                || self.browser.details.is_some()
+                || self.browser.groups.open
+                || self.browser.pages.contacts.open)
+        {
+            return;
+        }
         if self.pause.child && !self.keys.overlay_open() {
             self.pause.child = false;
             self.keys.game_menu = true;
@@ -200,6 +214,11 @@ impl App {
             return;
         }
         if self.keys.game_menu || !self.keys.overlay_open() {
+            if self.keys.game_menu && self.pause.tab == Tab::Browser {
+                self.browser.cancel_probes();
+                self.browser.close_tools();
+                self.browser.groups.open = false;
+            }
             self.keys.game_menu = !self.keys.game_menu;
             self.pause.tab = Tab::Game;
             self.pause.page = 0;
@@ -509,6 +528,15 @@ impl App {
             }
             Settings => self.open_settings(),
             Resume => self.leave_menu(),
+            Kill => {
+                self.command("kill")?;
+                self.leave_menu();
+            }
+            Ghosts => {
+                self.leave_menu();
+                self.pause.child = true;
+                self.open_ghost_panel();
+            }
             Player(id, op) => self.player_action(id, op)?,
             Spectate | ChangeTeam | Join(_) | Ready | Pause | Follow(_) => {
                 match action {
@@ -546,7 +574,113 @@ impl App {
         Ok(())
     }
 
-    fn game_page(
+    fn game_page(&self, c: &Canvas, m: Vec2, observer: bool, watching: bool) -> Option<MenuAction> {
+        use MenuAction::*;
+        let tr = language(self.ru);
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let left = 512. - edge + 12.;
+        let right = 512. + edge - 12.;
+        c.rounded(
+            Rect::new(512. - edge, 40., edge * 2., 54.),
+            12.,
+            self.hud.menu_color(true),
+        );
+        let client = self.active_client();
+        let blocks = client_team_button_blocks(client, observer, self.ru);
+        let mut action = None;
+        let mut item = |x, w, label: &str, cmd, disabled: Option<&str>| {
+            let r = Rect::new(x, 53., w, 30.);
+            let hot = r.contains(m) && disabled.is_none();
+            c.rounded(
+                r,
+                6.,
+                WHITE.with_alpha(if disabled.is_some() {
+                    0.12
+                } else if hot {
+                    0.7
+                } else {
+                    0.5
+                }),
+            );
+            let label = disabled.unwrap_or(label);
+            let font = (13..=21)
+                .rev()
+                .find(|&n| c.width(label, n) <= w - 6.)
+                .unwrap_or(13);
+            c.outlined(
+                &fit(c, label, w - 6., font),
+                x + (w - c.width(label, font).min(w - 6.)) * 0.5,
+                68. + font as f32 * 0.34,
+                font,
+                WHITE,
+            );
+            if hot && self.keys.clicked() {
+                action = Some(cmd);
+            }
+        };
+        if observer {
+            item(
+                left,
+                144.,
+                tr("Join game", "Войти в игру"),
+                ChangeTeam,
+                blocks.join.as_deref(),
+            );
+            item(
+                left + 150.,
+                120.,
+                tr("Free view", "Своб. камера"),
+                Follow(-1),
+                None,
+            );
+        } else {
+            item(left, 144., tr("Spectate", "Наблюдать"), ChangeTeam, None);
+            item(left + 150., 78., tr("Kill", "Умереть"), Kill, None);
+            item(
+                left + 234.,
+                78.,
+                if watching {
+                    tr("Return", "Назад")
+                } else {
+                    tr("Pause", "Пауза")
+                },
+                if watching { Spectate } else { Pause },
+                None,
+            );
+        }
+        item(
+            right - 528.,
+            168.,
+            if self.client.as_ref().is_some_and(|c| c.recording()) {
+                tr("Stop record", "Остановить")
+            } else {
+                tr("Record demo", "Запись демо")
+            },
+            Record,
+            None,
+        );
+        item(
+            right - 354.,
+            204.,
+            if self.dummy.is_some() {
+                tr("Disconnect Dummy", "Отключить Dummy")
+            } else {
+                tr("Connect Dummy", "Подключить Dummy")
+            },
+            Dummy,
+            None,
+        );
+        item(
+            right - 144.,
+            144.,
+            tr("Disconnect", "Отключиться"),
+            Disconnect,
+            None,
+        );
+        action
+    }
+
+    fn shortcuts_page(
         &mut self,
         renderer: &Renderer,
         m: Vec2,
@@ -996,11 +1130,9 @@ impl App {
         let c = &renderer.canvas;
         let tr = language(self.ru);
         c.screen_layout();
-        c.clear_background(BLACK.with_alpha(if self.pause.tab == Tab::Game {
-            0.23
-        } else {
-            0.42
-        }));
+        if !matches!(self.pause.tab, Tab::Game | Tab::Browser) {
+            c.clear_background(BLACK.with_alpha(0.42));
+        }
         let m = c.menu_layout(self.keys.cursor);
         if let Some(mut picker) = self.flag_picker.take() {
             if picker.show(self, renderer, m) {
@@ -1031,49 +1163,150 @@ impl App {
         let observer = snap.is_some_and(|s| s.spectating());
         let watching = observer || snap.is_some_and(|s| s.spectator_view().is_some());
         let mut action = None;
-        for (x, w, label, tab) in [
-            (23., 101., tr("Game", "Игра"), Some(Tab::Game)),
-            (129., 120., tr("Players", "Игроки"), Some(Tab::Players)),
-            (254., 161., tr("Call vote", "Голосование"), None),
-            (
-                448.,
-                136.,
-                tr("AntiPing", "Антипинг"),
-                Some(Tab::Prediction),
-            ),
-            (589., 119., tr("Camera", "Камера"), Some(Tab::Camera)),
-            (
-                713.,
-                156.,
-                tr("Video & HUD", "Видео и HUD"),
-                Some(Tab::Video),
-            ),
-        ] {
-            let r = Rect::new(x, 19., w, 44.);
-            let active = tab == Some(self.pause.tab);
-            c.rounded(r, 7., self.hud.menu_color(active));
-            if button(&self.keys, c, r, label, m, active) {
-                if let Some(tab) = tab {
-                    self.pause.tab = tab;
-                    self.pause.message.clear();
-                } else {
-                    action = Some(MenuAction::Vote);
+        if matches!(
+            self.pause.tab,
+            Tab::Shortcuts | Tab::Prediction | Tab::Camera | Tab::Video
+        ) {
+            for (x, w, label, tab) in [
+                (23., 101., tr("Game", "Игра"), Some(Tab::Game)),
+                (129., 120., tr("Players", "Игроки"), Some(Tab::Players)),
+                (254., 161., tr("Call vote", "Голосование"), None),
+                (
+                    448.,
+                    136.,
+                    tr("AntiPing", "Антипинг"),
+                    Some(Tab::Prediction),
+                ),
+                (589., 119., tr("Camera", "Камера"), Some(Tab::Camera)),
+                (
+                    713.,
+                    156.,
+                    tr("Video & HUD", "Видео и HUD"),
+                    Some(Tab::Video),
+                ),
+            ] {
+                let r = Rect::new(x, 19., w, 44.);
+                let active = tab == Some(self.pause.tab);
+                c.rounded(r, 7., self.hud.menu_color(active));
+                if button(&self.keys, c, r, label, m, active) {
+                    if let Some(tab) = tab {
+                        self.pause.tab = tab;
+                        self.pause.message.clear();
+                    } else {
+                        action = Some(MenuAction::Vote);
+                    }
                 }
             }
-        }
-        if button(
-            &self.keys,
-            c,
-            Rect::new(891., 19., 110., 44.),
-            tr("Close", "Закрыть"),
-            m,
-            false,
-        ) || self.keys.enter()
-        {
-            action = Some(MenuAction::Resume);
+            if button(
+                &self.keys,
+                c,
+                Rect::new(891., 19., 110., 44.),
+                tr("Close", "Закрыть"),
+                m,
+                false,
+            ) || self.keys.enter()
+            {
+                action = Some(MenuAction::Resume);
+            }
+        } else {
+            let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+            let right = 512. + edge;
+            let mut x = 512. - edge;
+            for (width, label, tab, cmd) in [
+                (108., tr("Game", "Игра"), Some(Tab::Game), None),
+                (108., tr("Players", "Игроки"), Some(Tab::Players), None),
+                (
+                    156.,
+                    tr("Server info", "О сервере"),
+                    None,
+                    Some(MenuAction::Server),
+                ),
+                (108., tr("Browser", "Серверы"), Some(Tab::Browser), None),
+                (108., tr("Ghost", "Призрак"), None, Some(MenuAction::Ghosts)),
+                (
+                    120.,
+                    tr("Call vote", "Голосование"),
+                    None,
+                    Some(MenuAction::Vote),
+                ),
+            ] {
+                let r = Rect::new(x, 12., width, 29.);
+                let hot = r.contains(m);
+                c.rounded(
+                    r,
+                    8.,
+                    self.hud.menu_color(tab == Some(self.pause.tab) || hot),
+                );
+                let font = if c.width(label, 19) > width - 5. {
+                    16
+                } else {
+                    19
+                };
+                c.outlined(
+                    label,
+                    x + (width - c.width(label, font)) * 0.5,
+                    33.,
+                    font,
+                    WHITE,
+                );
+                if hot && self.keys.clicked() {
+                    if let Some(tab) = tab {
+                        self.pause.tab = tab;
+                        if tab == Tab::Browser {
+                            self.browser.close_tools();
+                            if self.browser.entries.is_empty() {
+                                self.browser.refresh();
+                            }
+                        }
+                    }
+                    action = cmd;
+                    self.keys.reset();
+                }
+                x += width;
+            }
+            use ui::Icon;
+            for (i, glyph) in [Icon::Power, Icon::Settings, Icon::Editor, Icon::Demos]
+                .into_iter()
+                .enumerate()
+            {
+                let r = Rect::new(right - 40. - i as f32 * 51.5, 12., 40., 29.);
+                let hot = r.contains(m);
+                c.rounded(r, 8., self.hud.menu_color(hot));
+                ui::icon(c, glyph, vec2(r.x + 20., 26.));
+                if hot && self.keys.clicked() {
+                    match i {
+                        0 => {
+                            if !self.ask_to_leave(confirmation::Request::Quit) {
+                                self.console.quit = true;
+                            }
+                        }
+                        1 => action = Some(MenuAction::Settings),
+                        2 => self.confirm_switch(confirmation::Request::Editor),
+                        _ => self.confirm_switch(confirmation::Request::Demos),
+                    }
+                } else if hot
+                    && i == 1
+                    && self.keys.button_pressed(winit::event::MouseButton::Right)
+                {
+                    self.pause.tab = Tab::Shortcuts;
+                }
+            }
+            if self.keys.enter() && self.pause.tab != Tab::Browser {
+                action = Some(MenuAction::Resume);
+            }
         }
         let page_action = match self.pause.tab {
-            Tab::Game => self.game_page(renderer, m, observer, watching),
+            Tab::Game if !self.active_client().classic7() => {
+                self.game_page(c, m, observer, watching)
+            }
+            Tab::Game | Tab::Shortcuts => self.shortcuts_page(renderer, m, observer, watching),
+            Tab::Browser => {
+                ui::browser(renderer, self, m);
+                if self.keys.pressed(KeyCode::F2) {
+                    self.pause.tab = Tab::Game;
+                }
+                None
+            }
             Tab::Players => self.players_page(renderer, m, watching),
             _ => {
                 self.settings_page(c, m);

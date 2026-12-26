@@ -2,7 +2,7 @@ use super::*;
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy)]
-pub(super) enum Icon {
+pub(in crate::desktop) enum Icon {
     Home,
     Internet,
     Lan,
@@ -18,7 +18,7 @@ pub(super) enum Icon {
     Friends,
 }
 
-pub(super) fn icon(c: &Canvas, kind: Icon, p: Vec2) {
+pub(in crate::desktop) fn icon(c: &Canvas, kind: Icon, p: Vec2) {
     use Icon::*;
     let line = |x, y, u, v| c.draw_line(p.x + x, p.y + y, p.x + u, p.y + v, 2., WHITE);
     let block = |x, y, w, h| c.draw_rectangle(p.x + x, p.y + y, w, h, WHITE);

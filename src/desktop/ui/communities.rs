@@ -45,7 +45,7 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         b.search();
         return;
     }
-    if !g.ready() || b.entries.is_empty() {
+    if !g.ready() {
         let waiting = g.loading() || b.status == "Loading servers…";
         center(
             c,

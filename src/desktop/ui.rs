@@ -3,7 +3,7 @@ mod friends;
 mod navigation;
 mod server_list;
 use super::*;
-use navigation::{Icon, icon};
+pub(super) use navigation::{Icon, icon};
 
 pub const MINT: Color = Color::from_hex(0xd5edd3);
 pub const INK: Color = BLACK;
@@ -805,8 +805,9 @@ impl Renderer {
     }
 }
 
-fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
-    if app.browser.filter_field.is_none()
+pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
+    if app.client.is_none()
+        && app.browser.filter_field.is_none()
         && app.browser.details.is_none()
         && !app.browser.groups.open
         && !app.browser.pages.contacts.open
@@ -1263,6 +1264,11 @@ fn select_server(app: &mut App, id: usize) {
     let Some(s) = b.entries.get(id) else {
         return;
     };
+    if app.client.is_some() {
+        b.host = s.endpoint();
+        app.confirm_switch(confirmation::Request::SwitchServer);
+        return;
+    }
     app.address = s.endpoint();
     app.config.password.clear();
     app.field = Some(if s.locked { 2 } else { 1 });

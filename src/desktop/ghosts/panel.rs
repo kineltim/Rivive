@@ -80,6 +80,9 @@ impl App {
         {
             return;
         }
+        self.open_ghost_panel();
+    }
+    pub(in crate::desktop) fn open_ghost_panel(&mut self) {
         let Some(client) = self
             .client
             .as_ref()

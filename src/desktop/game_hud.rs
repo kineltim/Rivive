@@ -394,9 +394,14 @@ impl Renderer {
             let left = w - width - 38. * unit;
             let y = (canvas.size.y / canvas.hud_scale(app.keys.camera.cl_hud_scale) - 71. * unit)
                 .min(bottom - 56. * unit);
-            for (i, (rank, id, value)) in scores.into_iter().flatten().enumerate() {
+            for (i, score) in scores.into_iter().enumerate() {
                 let top = y + i as f32 * 28. * unit;
-                let bg = if Some(id) == local { WHITE } else { BLACK };
+                let bg = if score.as_ref().is_some_and(|&(_, id, _)| Some(id) == local) {
+                    WHITE
+                } else {
+                    BLACK
+                };
+                let rank = score.as_ref().map_or(i, |v| v.0);
                 canvas.rounded(
                     Rect::new(left, top, w - left + 5. * unit, 18. * unit),
                     5. * unit,
@@ -409,6 +414,9 @@ impl Renderer {
                     font(10.),
                     WHITE,
                 );
+                let Some((_, id, value)) = score else {
+                    continue;
+                };
                 self.player_tee(
                     (s, id, 1.),
                     vec2(left + 26. * unit, top + 9. * unit),

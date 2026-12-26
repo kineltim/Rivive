@@ -7,6 +7,9 @@ pub(super) enum Request {
     Dummy,
     Quit,
     Restart,
+    SwitchServer,
+    Demos,
+    Editor,
 }
 
 fn due(minutes: i32, seconds: u32) -> bool {
@@ -17,6 +20,11 @@ const ACCEPT: Rect = Rect::new(283., 380., 215., 46.);
 const CANCEL: Rect = Rect::new(526., 380., 215., 46.);
 
 impl App {
+    pub(super) fn confirm_switch(&mut self, request: Request) {
+        self.keys.reset();
+        self.keys.confirmation = Some(request);
+        self.controls.release();
+    }
     pub(super) fn ask_to_leave(&mut self, request: Request) -> bool {
         if self.keys.confirmation.is_some() {
             return true;
@@ -34,9 +42,7 @@ impl App {
         if !due(threshold, seconds) {
             return false;
         }
-        self.keys.reset();
-        self.keys.confirmation = Some(request);
-        self.controls.release();
+        self.confirm_switch(request);
         true
     }
     pub(super) fn confirm_input(&mut self) -> bool {
@@ -64,6 +70,25 @@ impl App {
                     return true;
                 }
                 Request::Disconnect => self.disconnect(),
+                Request::SwitchServer => {
+                    let address = self.browser.host.clone();
+                    self.disconnect();
+                    self.address = address;
+                    self.browser.cancel_probes();
+                    self.browser.close_tools();
+                    self.browser.input = 0;
+                    self.connect();
+                }
+                Request::Demos => {
+                    self.disconnect();
+                    self.library = Some(library::Library::open());
+                }
+                Request::Editor => {
+                    self.disconnect();
+                    if let Err(e) = self.editor_command("editor", "") {
+                        self.error = e.to_string();
+                    }
+                }
                 Request::Dummy => {
                     self.keys.game_menu = false;
                     if self.dummy.is_some()
@@ -86,6 +111,12 @@ impl App {
             Request::Restart => tr("Restart Rivive?", "Перезапустить Rivive?"),
             Request::Disconnect => tr("Disconnect from the server?", "Отключиться от сервера?"),
             Request::Dummy => tr("Disconnect Dummy?", "Отключить Dummy?"),
+            Request::SwitchServer => tr("Change server?", "Сменить сервер?"),
+            Request::Demos => tr("Disconnect and open demos?", "Отключиться и открыть демо?"),
+            Request::Editor => tr(
+                "Disconnect and open editor?",
+                "Отключиться и открыть редактор?",
+            ),
         };
         let m = c.menu_layout(self.keys.cursor);
         c.draw_rectangle(-1024., -720., 3072., 2160., BLACK.with_alpha(0.36));

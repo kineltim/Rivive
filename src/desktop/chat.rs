@@ -297,7 +297,17 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     {
         return;
     }
-    let mut y = h - (app.touch_margin(false, true) + 12.).max(62.);
+    let scale = h / 300.;
+    let size = f32::from(app.keys.chat.size) / 10.;
+    let font = (size * scale).round().clamp(7., 64.) as u16;
+    let line_height = f32::from(font);
+    let modern = app.hud.cl_chat_old == 0;
+    let pad = if modern { line_height / 6. } else { 0. };
+    let margin = 5. * scale;
+    let padding = 5. * pad;
+    let tee_size = line_height * 7. / 6.;
+    let mut y =
+        h - (app.touch_margin(false, true) + 12.).max(28. * size * scale / 6.) - line_height * 0.2;
     if c.playback().is_some() && !app.exporting && !app.demo_panel.hidden {
         y = y.min(demos::timeline(canvas.size).y - 50.);
     }
@@ -372,13 +382,21 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     }
 
     let expanded = open || held || app.hud.cl_showchat == 2;
-    let scale = h / 300.;
-    let font = (f32::from(app.keys.chat.size) * scale / 10.)
-        .round()
-        .clamp(7., 64.) as u16;
-    let step = f32::from(font) + 6.;
-    let width = (scale * f32::from(app.keys.chat.width)).clamp(120., (w - 50.).max(120.));
-    let mut rows = if expanded { 12 } else { 5 };
+    let board = controls.input.scoreboard;
+    let limit = scale
+        * if board {
+            180.
+        } else if expanded {
+            50.
+        } else {
+            200.
+        };
+    let width = if board {
+        85. * (size / 6.).max(1.)
+    } else {
+        f32::from(app.keys.chat.width)
+    };
+    let width = (scale * width).min(w - 2. * margin) - 1.5 * padding;
     let own = c.snapshot().and_then(|s| s.local_id().map(|id| s.name(id)));
     let visible = c.messages.iter().rev().filter(|msg| {
         if msg.sender == -2 {
@@ -480,46 +498,48 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
         if msg.count > 1 {
             line.push_str(&format!(" [{}]", msg.count));
         }
-        let modern = app.hud.cl_chat_old == 0;
         let avatar = modern && identity.is_some();
-        let indent = if avatar { step + 4. } else { 0. };
-        let x = 14. + indent;
+        let indent = if avatar { tee_size + 0.5 * scale } else { 0. };
+        let x = margin + padding * 0.5 + indent;
         let wrapped = wrap(&line, (width - indent).max(30.), |t| canvas.width(t, font));
-        let count = wrapped.len().min(rows);
-        let visible = &wrapped[wrapped.len() - count..];
-        let first_y = y - (count.saturating_sub(1) as f32) * step;
+        let count = wrapped.len();
+        let first_y = y - (count.saturating_sub(1) as f32) * line_height;
+        if first_y - line_height < limit {
+            break;
+        }
         if modern {
             let bg = app.hud.chat_background(alpha);
             if bg.0[3] > 0. {
-                let width = visible
+                let width = wrapped
                     .iter()
                     .map(|t| canvas.width(t, font))
                     .fold(0., f32::max);
                 canvas.rounded(
                     Rect::new(
-                        8.,
-                        first_y - f32::from(font),
-                        width + indent + 12.,
-                        step * count as f32 - 1.,
+                        margin,
+                        first_y - line_height * 0.85 - pad * 0.5,
+                        width + indent + 1.5 * padding,
+                        line_height * count as f32 + pad,
                     ),
-                    step * 0.3,
+                    line_height * 0.3,
                     bg,
                 );
             }
-            if let Some(s) = identity
-                && count == wrapped.len()
-            {
+            if let Some(s) = identity {
                 renderer.player_tee(
                     (s, msg.sender, alpha),
-                    vec2(14. + step * 0.5, first_y - f32::from(font) * 0.37),
-                    step / 48.,
+                    vec2(
+                        margin + (padding + tee_size) * 0.5,
+                        first_y - line_height * 0.37,
+                    ),
+                    tee_size / 48.,
                     0.,
                     Default::default(),
                     0,
                 );
             }
         }
-        for part in visible.iter().rev() {
+        for part in wrapped.iter().rev() {
             let start = part.as_ptr() as usize - line.as_ptr() as usize;
             let (head, body) = part.split_at(name_end.saturating_sub(start).min(part.len()));
             if !head.is_empty() {
@@ -534,12 +554,9 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
                     color.with_alpha(alpha),
                 );
             }
-            y -= step;
-            rows -= 1;
-            if rows == 0 || y < 40. {
-                return;
-            }
+            y -= line_height;
         }
+        y -= pad;
     }
 }
 

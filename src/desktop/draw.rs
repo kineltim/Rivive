@@ -846,7 +846,7 @@ impl Renderer {
         } else {
             app.hud.cl_showhud != 0
         };
-        if (app.keys.game_menu || app.pause.child) && app.reports.drawing.is_none() {
+        if app.pause.child && app.reports.drawing.is_none() {
             return;
         }
         if visible {
@@ -862,6 +862,9 @@ impl Renderer {
             self.draw_cursor(weapon, position, alpha);
         }
         self.hud(app, c, s);
+        if app.keys.game_menu {
+            return;
+        }
         app.draw_touch(&self.canvas);
         app.draw_welcome(&self.canvas);
         app.draw_alert(&self.canvas);

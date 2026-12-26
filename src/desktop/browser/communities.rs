@@ -442,8 +442,14 @@ impl Groups {
     // Counts and selectable values are recalculated on changes, never in the draw loop.
     pub fn recount(&mut self, entries: &[Entry]) {
         let mut columns: [BTreeMap<&str, Row>; 3] = Default::default();
-        for e in entries {
-            let t = &e.group;
+        // The community directory may be ready before the master list.
+        // Let the player configure filters while the list is still loading.
+        let fallback = self
+            .directory
+            .servers
+            .values()
+            .filter(|_| entries.is_empty());
+        for t in entries.iter().map(|e| &e.group).chain(fallback) {
             for (i, key) in [t.id.as_str(), t.region.as_str(), t.kind.as_str()]
                 .into_iter()
                 .enumerate()
