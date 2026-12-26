@@ -128,7 +128,7 @@
 
 ## Настройки
 
-Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 388. Требуют сопоставления по поведению или переноса — 35.
+Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 389. Требуют сопоставления по поведению или переноса — 34.
 
 | Имя в DDNet | Подсказка Rivive | Регистрация в DDNet |
 | --- | --- | --- |
@@ -554,4 +554,4 @@
 | `ui_settings_page` | F1, bind | [config_variables.h#L230](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L230) |
 | `ui_smooth_scroll_time` | F1, bind | [config_variables.h#L235](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L235) |
 | `ui_toolbox_page` | F1 | [config_variables.h#L231](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L231) |
-| `ui_unread_news` | — | [config_variables.h#L243](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L243) |
+| `ui_unread_news` | F1, bind | [config_variables.h#L243](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L243) |

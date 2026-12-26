@@ -815,7 +815,7 @@ impl App {
         }
     }
 
-    fn toggle_console(&mut self, remote: bool, close: bool) {
+    pub(super) fn toggle_console(&mut self, remote: bool, close: bool) {
         self.keys.console_open = !close;
         self.remote.open = remote && !close;
         self.remote.dummy = self.dummy.as_ref().is_some_and(|d| d.active);

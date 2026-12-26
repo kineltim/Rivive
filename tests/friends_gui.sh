@@ -29,10 +29,10 @@ test -n "$win" || { cat game.log; exit 1; }
 xdotool windowfocus "$win"
 sleep 1.4
 press() { xdotool key "$1"; sleep .25; }
-click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .15; xdotool click 1; sleep .2; }
 console() { xdotool type --delay 35 -- "$1"; press Return; }
 # Typing menu shortcuts inside the nickname field must not leave the menu.
-click 643 715
+press Tab
+press Tab
 press ctrl+a
 xdotool type --delay 70 -- 'speed'
 press Escape

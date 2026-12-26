@@ -9,7 +9,7 @@ mod display;
 pub(super) use background::Background;
 mod files;
 pub(super) use display::Display;
-pub(super) use files::directory as open_directory;
+pub(super) use files::{directory as open_directory, open as open_link};
 mod options;
 mod packs;
 mod rows;
@@ -82,7 +82,7 @@ impl App {
         self.settings.draft.clone_from(&values[i].1);
         self.selected = true;
     }
-    fn commit_profile(&mut self) -> bool {
+    pub(super) fn commit_profile(&mut self) -> bool {
         if let Some(i) = self.settings.field {
             let key = match (i, self.edit_dummy) {
                 (0, false) => "player_name",
@@ -142,20 +142,22 @@ impl App {
         let c = &r.canvas;
         let tr = language(self.ru);
         let tab = self.options.ui_settings_page as usize;
-        c.rounded(
-            Rect::new(27., 35., 772., 649.),
-            15.,
-            self.hud.menu_color(true),
-        );
-        c.rounded(
-            Rect::new(804., 35., 193., 649.),
-            15.,
-            self.hud.menu_color(false),
-        );
-        text(c, tr("Settings", "Настройки"), 53., 83., 29, WHITE);
-        let (en, ru) = TABS[tab];
-        text(c, tr(en, ru), 295., 82., 24, MINT);
-        c.draw_rectangle(54., 99., 722., 1., WHITE.with_alpha(0.2));
+        let online = self.client.is_some();
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let left = 512. - edge;
+        let sidebar = 512. + edge - 144.;
+        let active = if online {
+            self.hud.menu_color(true)
+        } else {
+            BLACK.with_alpha(0.5)
+        };
+        let inactive = if online {
+            self.hud.menu_color(false)
+        } else {
+            BLACK.with_alpha(0.25)
+        };
+        c.rounded(Rect::new(left, 40., sidebar - left, 668.), 12., active);
+        c.rounded(Rect::new(sidebar - 12., 40., 156., 60.), 10., active);
         if self.keys.pressed(KeyCode::Escape)
             && (self.settings.field.is_some() || self.settings.number.is_some())
         {
@@ -179,14 +181,19 @@ impl App {
                 self.keys.reset();
             }
         }
-        if button(
-            &self.keys,
-            c,
-            Rect::new(816., 622., 169., 47.),
-            tr("Back   Esc", "Назад   Esc"),
-            m,
-            false,
-        ) || self.keys.pressed(KeyCode::Escape)
+        if !online && r.menu_bar(self, m) {
+            return;
+        }
+        if online
+            && button(
+                &self.keys,
+                c,
+                Rect::new(sidebar, 622., 144., 42.),
+                tr("Back   Esc", "Назад   Esc"),
+                m,
+                false,
+            )
+            || self.keys.pressed(KeyCode::Escape)
         {
             if self.commit_profile() {
                 self.start_settings = false;
@@ -195,12 +202,29 @@ impl App {
             return;
         }
         for (i, &(en, ru)) in TABS.iter().enumerate() {
-            let rect = Rect::new(816., 50. + i as f32 * 50.5, 169., 45.);
-            if i == tab {
-                c.rounded(rect, 6., WHITE.with_alpha(0.08));
-                c.draw_rectangle(816., rect.y + 6., 3., 33., MINT);
-            }
-            if button(&self.keys, c, rect, tr(en, ru), m, i == tab) && self.commit_profile() {
+            let rect = Rect::new(sidebar, 110. + i as f32 * 43., 144., 32.);
+            let hot = rect.contains(m);
+            c.rounded(
+                rect,
+                9.,
+                if i == tab {
+                    active
+                } else if hot {
+                    BLACK.with_alpha(0.38)
+                } else {
+                    inactive
+                },
+            );
+            let label = tr(en, ru);
+            let size = if c.width(label, 21) > 138. { 17 } else { 21 };
+            c.outlined(
+                label,
+                sidebar + (144. - c.width(label, size)) * 0.5,
+                rect.y + 23.,
+                size,
+                WHITE,
+            );
+            if hot && self.keys.clicked() && self.commit_profile() {
                 self.options.ui_settings_page = i as i32;
                 self.settings = Panel::default();
                 self.selected = false;
@@ -212,10 +236,16 @@ impl App {
         }
         match tab {
             0 => {
+                c.rounded(
+                    Rect::new(left + 24., 64., sidebar - left - 48., 523.),
+                    7.,
+                    BLACK.with_alpha(0.15),
+                );
                 for (i, (label, code)) in
                     [("English", 826), ("Русский", 643)].into_iter().enumerate()
                 {
-                    let rect = Rect::new(54., 119. + i as f32 * 66., 722., 60.);
+                    let rect =
+                        Rect::new(left + 24., 66. + i as f32 * 29., sidebar - left - 68., 28.);
                     let hot = rect.contains(m);
                     if hot && self.keys.clicked() {
                         self.ru = i == 1;
@@ -225,19 +255,32 @@ impl App {
                         rect,
                         7.,
                         WHITE.with_alpha(if active {
-                            0.25
+                            0.5
                         } else if hot {
                             0.15
                         } else {
-                            0.065
+                            0.
                         }),
                     );
-                    r.flags.draw(c, code, vec2(105., rect.y + 30.), 77.);
-                    text(c, label, 162., rect.y + 37., 22, WHITE);
-                    if active {
-                        checkbox(c, vec2(743., rect.y + 30.), 11., true);
-                    }
+                    r.flags.draw(c, code, vec2(rect.x + 28., rect.y + 14.), 32.);
+                    c.outlined(label, rect.x + 60., rect.y + 20., 19, WHITE);
                 }
+                c.rounded(
+                    Rect::new(left + 24., 591., sidebar - left - 48., 93.),
+                    7.,
+                    BLACK.with_alpha(0.3),
+                );
+                text(
+                    c,
+                    tr(
+                        "English translation by the DDNet Team",
+                        "Русский перевод Rivive",
+                    ),
+                    left + 38.,
+                    618.,
+                    16,
+                    WHITE,
+                );
             }
             2 => self.profile_page(r, m),
             9 => r.assets_page(self, m),

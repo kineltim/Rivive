@@ -385,6 +385,22 @@ impl Snapshot {
         (seconds >= 0 && (0..1000).contains(&millis))
             .then_some(i64::from(seconds) * 1000 + i64::from(millis))
     }
+    pub fn race_hud_time(&self, id: i32) -> String {
+        if self.race7().is_some()
+            && let Some(info) = self.get(PLAYER_INFO, id)
+        {
+            let cs = i64::from(info[3]).abs() / 10;
+            return if cs < 6000 {
+                format!("{:02}.{:02}", cs / 100, cs % 100)
+            } else {
+                format!("{:02}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+            };
+        }
+        self.player_time(id)
+            .map(|ms| format_race_time(ms, 0))
+            .unwrap_or_default()
+    }
+
     pub fn player_time(&self, id: i32) -> Option<i64> {
         if let Some(v) = self.extended_get(DDNET_PLAYER, id)
             && v.get(2).is_some_and(|&n| n != -2)

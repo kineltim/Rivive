@@ -34,7 +34,7 @@ fn journal(path: &Path, record: Option<&rivive::TeamSave>) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn open(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
+pub(in crate::desktop) fn open(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
     #[cfg(windows)]
     let launcher = "explorer.exe";
     #[cfg(not(windows))]

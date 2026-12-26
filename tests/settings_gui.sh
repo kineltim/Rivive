@@ -57,8 +57,8 @@ snap() { sleep .45; timeout 3s import -window "$win" "$artifacts/$1.png"; }
 click() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .3; }
 xdotool mousemove --window "$win" 670 252
 snap menu
-tab() { click 1062 $((80+$1*56)); }
-click 639 503
+tab() { click 1187 $((140+$1*478/10)); }
+click 639 539
 snap language
 tab 1; snap general
 click 680 150
@@ -87,7 +87,8 @@ xdotool key Escape; sleep .42
 tab 4; snap hud
 click 296 148; snap chat
 click 475 144; snap name
-click 603 148; snap hook
+click 603 148
+click 826 210; click 826 257; snap hook
 click 809 147; snap laser
 click 609 690; snap copied
 click 817 689; snap reset
@@ -182,6 +183,7 @@ for key, value in {
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
     "cl_laser_sg_inner_color": 1467241,
+    "cl_show_hook_coll_own": 2, "cl_show_hook_coll_other": 2,
 }.items():
     assert prefs[key] == value, (key, prefs[key], value)
 assert prefs["player_color_body"] != 65408

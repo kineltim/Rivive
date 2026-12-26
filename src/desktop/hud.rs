@@ -114,7 +114,7 @@ options! {
     cl_showhud_time_cp_diff,1,1,"Checkpoint difference","Разница на отсечках";
     cl_showhud_dummy_actions,1,1,"Dummy actions","Действия Dummy";
     cl_showhud_spectator,1,1,"Spectator controls","Подсказки наблюдателя";
-    cl_showfps,1,1,"FPS counter","Счётчик FPS";
+    cl_showfps,0,1,"FPS counter","Счётчик FPS";
     cl_showpred,0,1,"Prediction time","Время предсказания";
     cl_showhud_player_position,0,1,"Position in tiles","Координаты в тайлах";
     cl_showhud_player_speed,0,1,"Speed in tiles/s","Скорость в тайлах/с";

@@ -219,6 +219,10 @@ impl Canvas {
             .min(self.size.x / 710.)
             .min(self.size.y / 370.)
     }
+    // DDNet uses a 300-unit screen. Rivive's default HUD zoom is 135%.
+    pub fn hud_unit(&self, percent: i32) -> f32 {
+        self.size.y / self.hud_scale(percent) / 300. * percent as f32 / 135.
+    }
     pub fn hud_layout(&self, percent: i32) -> Vec2 {
         let scale = self.hud_scale(percent);
         self.scale.set(scale);

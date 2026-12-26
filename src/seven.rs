@@ -699,6 +699,8 @@ mod tests {
             assert_eq!(frame.map_best(), Some(56347));
             assert_eq!(frame.player_time(0), Some(61234));
             assert_eq!(frame.player_time(1), None);
+            assert_eq!(frame.race_hud_time(0), "01:01.23");
+            assert_eq!(frame.race_hud_time(1), "00.00");
         };
         let frame = normalize(&raw, 8);
         check(&frame);

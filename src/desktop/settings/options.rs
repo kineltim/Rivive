@@ -65,6 +65,7 @@ macro_rules! options {
 options! {
     ui_settings_page,0,10;
     ui_close_window_after_changing_setting,1,1;
+    ui_unread_news,0,1;
     cl_skip_start_menu,0,1;
     cl_streamer_mode,0,1;
     cl_authed_player_color,5898211,16777215;

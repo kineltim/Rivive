@@ -142,7 +142,8 @@ impl Renderer {
             } else {
                 WHITE
             };
-            middle(&clock, 29., 23, color);
+            let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
+            middle(&clock, 10. * unit, (10. * unit).round() as u16, color);
         }
         let phase = s.match7().map(|m| m.phase);
         let label = match phase {
@@ -215,8 +216,10 @@ impl Renderer {
         };
         let canvas = &self.canvas;
         let mode = flags(s);
-        let mut y =
-            23. + app.touch_margin(false, false) / canvas.hud_scale(app.keys.camera.cl_hud_scale);
+        let percent = app.keys.camera.cl_hud_scale;
+        let scale = canvas.hud_scale(percent);
+        let unit = canvas.hud_unit(percent);
+        let mut y = 10. * unit + app.touch_margin(false, false) / scale;
         if app.hud.cl_showhud_healthammo != 0 {
             if mode & HEALTH != 0 {
                 for (row, n) in [ch[16], ch[17]].into_iter().enumerate() {
@@ -225,14 +228,14 @@ impl Renderer {
                         canvas.sprite(
                             &self.game,
                             game_rect(x, row as i32 * 2, 2, 2),
-                            vec2(23. + 19. * i as f32, y),
-                            Vec2::splat(21.),
+                            vec2((10. + 12. * i as f32) * unit, y),
+                            Vec2::splat(10. * unit),
                             0.,
                             false,
                             WHITE,
                         );
                     }
-                    y += 20.;
+                    y += 12. * unit;
                 }
             }
             if mode & AMMO != 0
@@ -248,14 +251,14 @@ impl Renderer {
                     canvas.sprite(
                         &self.game,
                         ammo,
-                        vec2(23. + 19. * i as f32, y),
-                        Vec2::splat(21.),
+                        vec2((10. + 12. * i as f32) * unit, y),
+                        Vec2::splat(10. * unit),
                         0.,
                         false,
                         WHITE,
                     );
                 }
-                y += 20.;
+                y += 12. * unit;
             }
         }
         let Some(ext) = s
@@ -267,37 +270,29 @@ impl Renderer {
         let Some(&state) = ext.first() else {
             return y - 10.;
         };
-        if app.hud.cl_showhud_jumps_indicator != 0
-            && let Some((available, total)) = c.jump_counts(id)
-            && total > 0
-        {
-            for i in 0..total.min(10) {
-                self.hud_icon(
-                    if i < available { 0 } else { 2 },
-                    0,
-                    vec2(22. + 22. * f32::from(i), y),
-                    24.,
-                );
-            }
-            y += 26.;
-        }
+        y += 7. * unit;
         let (active, owned) = s
             .local_id()
             .filter(|&local| id == local)
             .and_then(|_| c.predicted_weapons())
             .unwrap_or((ch[19], ((state >> 14) & 63) as u8));
-        let mut x = 26.;
+        let mut x = 17. * unit;
+        let mut first = true;
         for kind in 0..6 {
             if owned & (1 << kind) == 0 {
                 continue;
             }
             let src = weapon(kind);
+            if first {
+                x += [-3., -4., -1., -1., -2., -4.][kind as usize] * unit;
+                first = false;
+            }
             let tint = if active == kind {
                 WHITE
             } else {
                 WHITE.with_alpha(0.4)
             };
-            let width = if kind == 0 { 27. } else { 32. };
+            let width = if kind == 0 { 17. } else { 16. } * unit;
             canvas.sprite(
                 &self.game,
                 src,
@@ -307,7 +302,7 @@ impl Renderer {
                 false,
                 tint,
             );
-            x += if kind == 0 { 31. } else { 26. };
+            x += if kind == 0 { 16. } else { 12. } * unit;
         }
         if state & (1 << 19) != 0
             && let Some(&start) = ext.get(6)
@@ -320,25 +315,37 @@ impl Renderer {
                 canvas.rounded(Rect::new(x + 2., y + 16. - height, 6., height), 3., WHITE);
             }
         }
-        if x > 26. {
-            y += 29.;
+        y += 18. * unit;
+        if app.hud.cl_showhud_jumps_indicator != 0
+            && let Some((available, total)) = c.jump_counts(id)
+            && total > 0
+        {
+            for i in 0..total.min(10) {
+                self.hud_icon(
+                    if i < available { 0 } else { 2 },
+                    0,
+                    vec2((11. + 12. * f32::from(i)) * unit, y),
+                    12. * unit,
+                );
+            }
+            y += 12. * unit;
         }
         // DDNet keeps abilities, restrictions and team/freeze states on
         // separate lines. Empty categories consume no space.
         for (row, group) in [ABILITIES, RESTRICTIONS, MODES].into_iter().enumerate() {
-            x = 22.;
+            x = 11. * unit;
             for &(required, u, v) in group {
                 if state & required == required {
-                    self.hud_icon(u, v, vec2(x, y), 25.);
-                    x += 25.;
+                    self.hud_icon(u, v, vec2(x, y), 12. * unit);
+                    x += 12. * unit;
                 }
             }
             if row == 2 && ext.get(1) == Some(&-1) {
-                self.hud_icon(10, 4, vec2(x, y), 25.);
-                x += 25.;
+                self.hud_icon(10, 4, vec2(x, y), 12. * unit);
+                x += 12. * unit;
             }
-            if x > 22. {
-                y += 25.;
+            if x > 11. * unit {
+                y += 12. * unit;
             }
         }
         y - 10.
@@ -360,14 +367,77 @@ impl Renderer {
         let Some(game) = s.get(6, 0) else {
             return bottom;
         };
-        if s.game_over()
-            || s.time_score()
-            || flags(s) & DDRACE != 0
-            || app.controls.input.scoreboard
-        {
+        if s.game_over() || app.controls.input.scoreboard {
             return bottom;
         }
         let canvas = &self.canvas;
+        if s.time_score() && game[0] & 1 == 0 {
+            let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
+            let font = |n: f32| (n * unit).round().max(1.) as u16;
+            let local = s.local_id();
+            let mut rows = scoreboard::rows(s);
+            rows.retain(|(_, info, _)| info[2] >= 0);
+            let second = rows
+                .iter()
+                .position(|&(id, _, _)| Some(id) == local)
+                .unwrap_or(1)
+                .max(1);
+            let scores = [0, second].map(|rank| {
+                rows.get(rank)
+                    .map(|&(id, _, _)| (rank, id, s.race_hud_time(id)))
+            });
+            let width = scores
+                .iter()
+                .flatten()
+                .map(|(_, _, value)| canvas.width(value, font(14.)))
+                .fold(canvas.width("10", font(14.)), f32::max);
+            let left = w - width - 38. * unit;
+            let y = (canvas.size.y / canvas.hud_scale(app.keys.camera.cl_hud_scale) - 71. * unit)
+                .min(bottom - 56. * unit);
+            for (i, (rank, id, value)) in scores.into_iter().flatten().enumerate() {
+                let top = y + i as f32 * 28. * unit;
+                let bg = if Some(id) == local { WHITE } else { BLACK };
+                canvas.rounded(
+                    Rect::new(left, top, w - left + 5. * unit, 18. * unit),
+                    5. * unit,
+                    bg.with_alpha(0.25),
+                );
+                canvas.outlined(
+                    &format!("{}.", rank + 1),
+                    left + 3. * unit,
+                    top + 13. * unit,
+                    font(10.),
+                    WHITE,
+                );
+                self.player_tee(
+                    (s, id, 1.),
+                    vec2(left + 26. * unit, top + 9. * unit),
+                    0.28 * unit,
+                    0.,
+                    Default::default(),
+                    0,
+                );
+                canvas.outlined(
+                    &value,
+                    w - 3. * unit - canvas.width(&value, font(14.)),
+                    top + 14. * unit,
+                    font(14.),
+                    WHITE,
+                );
+                let name = s.name(id);
+                canvas.outlined(
+                    &name,
+                    left.min(w - unit - canvas.width(&name, font(8.))),
+                    top + 25. * unit,
+                    font(8.),
+                    WHITE,
+                );
+            }
+            return y - 3. * unit;
+        }
+        if flags(s) & DDRACE != 0 {
+            return bottom;
+        }
         let tr = language(app.ru);
         let x = w - 224.;
         let y = bottom - 66.;

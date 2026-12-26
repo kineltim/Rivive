@@ -922,26 +922,33 @@ impl Renderer {
             canvas.outlined(msg, w - 9. - canvas.width(msg, font), y, font, tint);
         };
         if !app.exporting {
-            let reported = local.and_then(|id| s.get(PLAYER_INFO, id)).map(|v| v[4]);
-            let measured = c
-                .server_latency()
-                .or_else(|| app.client.as_ref().and_then(Client::server_latency));
-            let mut perf = ping_label(reported, measured);
+            if opt.cl_showfps != 0 {
+                let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
+                let fps = canvas.fps.to_string();
+                let font = (12. * unit).round() as u16;
+                canvas.outlined(
+                    &fps,
+                    w - 10. * unit - canvas.width(&fps, font),
+                    top + 15. * unit,
+                    font,
+                    WHITE,
+                );
+            }
             if opt.cl_showpred != 0
                 && let Some(n) = c.network_stats()
             {
-                perf.push_str(&format!("    pred {} ms", n.prediction_ms));
+                let reported = local.and_then(|id| s.get(PLAYER_INFO, id)).map(|v| v[4]);
+                let measured = c
+                    .server_latency()
+                    .or_else(|| app.client.as_ref().and_then(Client::server_latency));
+                let ping = ping_label(reported, measured);
+                right(
+                    &format!("{ping}    pred {} ms", n.prediction_ms),
+                    top + 47.,
+                    14,
+                    WHITE,
+                );
             }
-            if opt.cl_showfps != 0 {
-                perf.push_str(&format!("    {} FPS", canvas.fps));
-            }
-            let font = if canvas.width(&perf, 15) > w * 0.39 {
-                13
-            } else {
-                15
-            };
-            right(&perf, top + 22., font, WHITE);
-            let mut map = fit(canvas, &c.map_name, 165., 14);
             let n = s
                 .spectator_count_without(app.partner_client().and_then(Client::snapshot))
                 .unwrap_or_default();
@@ -949,9 +956,13 @@ impl Renderer {
             let visible = delay.visible(local, s.tick, n);
             self.watch_delay.set(delay);
             if opt.cl_showhud_spectator_count != 0 && visible {
-                map.push_str(&format!("    {} {n}", tr("Spec", "Зрит.")));
+                right(
+                    &format!("{} {n}", tr("Spec", "Зрит.")),
+                    top + 80.,
+                    14,
+                    WHITE,
+                );
             }
-            right(&map, top + 41., 14, WHITE);
         }
         if !app.exporting
             && (opt.cl_show_local_time_always != 0

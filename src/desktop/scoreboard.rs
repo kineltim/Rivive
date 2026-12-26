@@ -40,13 +40,14 @@ fn team_name(s: &Snapshot, team: i32, fallback: &str) -> String {
     }
     fallback.to_owned()
 }
-fn rows(s: &Snapshot) -> Vec<(i32, &[i32], Option<i64>)> {
+pub(super) fn rows(s: &Snapshot) -> Vec<(i32, &[i32], Option<i64>)> {
     let timed = s.time_score();
     let mut list: Vec<_> = s
         .objects(PLAYER_INFO)
         .map(|(id, p)| (id, p, s.player_time(id)))
         .collect();
-    list.sort_by_key(|&(id, p, time)| {
+    // DDNet sorts equal scores by case-insensitive name, then client ID.
+    list.sort_by_cached_key(|&(id, p, time)| {
         (
             p[2] < 0,
             s.match7().is_some_and(|m| m.eliminated(id)),
@@ -55,6 +56,7 @@ fn rows(s: &Snapshot) -> Vec<(i32, &[i32], Option<i64>)> {
             } else {
                 -i64::from(p[3])
             },
+            s.name(id).to_ascii_lowercase(),
             id,
         )
     });

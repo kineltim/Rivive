@@ -2,10 +2,10 @@ mod communities;
 mod friends;
 use super::*;
 
-pub const MINT: Color = Color::from_hex(0x71edcc);
-pub const INK: Color = Color::from_hex(0x0d1b32);
-pub const MUTED: Color = Color::from_hex(0xacc4d9);
-const FIELD: Color = Color::from_hex(0x223650);
+pub const MINT: Color = Color::from_hex(0xd5edd3);
+pub const INK: Color = BLACK;
+pub const MUTED: Color = Color::from_hex(0xbfbfbf);
+const FIELD: Color = Color([0., 0., 0., 0.35]);
 
 pub fn text(canvas: &Canvas, s: &str, x: f32, y: f32, size: u16, c: Color) {
     canvas.text(s, x, y, size, c);
@@ -80,9 +80,10 @@ pub(super) fn button(
 ) -> bool {
     let hot = r.contains(mouse);
     let fill = match (hot, active) {
-        (true, _) => WHITE.with_alpha(0.35),
-        (_, true) => WHITE.with_alpha(0.22),
-        _ => BLACK.with_alpha(0.34),
+        (true, true) => Color([0.6, 0.6, 0.6, 0.75]),
+        (_, true) => Color([0.6, 0.6, 0.6, 0.5]),
+        (true, false) => WHITE.with_alpha(0.375),
+        _ => WHITE.with_alpha(0.25),
     };
     c.rounded(r, 7., fill);
     let size = (14..=18)
@@ -100,6 +101,90 @@ pub(super) fn button(
     hot && keys.clicked()
 }
 impl Renderer {
+    pub(super) fn menu_bar(&self, app: &mut App, mouse: Vec2) -> bool {
+        let edge = (360. * self.canvas.size.x / self.canvas.size.y).max(512.) - 12.;
+        let left = 512. - edge;
+        let right = 512. + edge;
+        let tr = language(app.ru);
+        for (i, (x, width, label)) in [
+            (left, 40., "⌂"),
+            (left + 50., 90., tr("Internet", "Интернет")),
+            (left + 140., 90., "LAN"),
+            (left + 230., 90., "★"),
+            (right - 194., 42., "▶"),
+            (right - 144., 42., "✎"),
+            (right - 94., 42., "⚙"),
+            (right - 44., 42., ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::new(x, 12., width, 28.);
+            let hot = r.contains(mouse);
+            let active = if app.start_settings {
+                i == 6
+            } else {
+                i + 5 == app.browser.page()
+            };
+            self.canvas.rounded(
+                r,
+                8.,
+                BLACK.with_alpha(if active {
+                    0.5
+                } else if hot {
+                    0.38
+                } else {
+                    0.25
+                }),
+            );
+            let size = if width > 50. { 15 } else { 19 };
+            if i == 7 {
+                let center = vec2(x + width * 0.5, 26.);
+                let point = |n: i32| center + Vec2::from_angle(-1. + n as f32 * 0.26) * 6.;
+                for n in 0..20 {
+                    let (a, b) = (point(n), point(n + 1));
+                    self.canvas.draw_line(a.x, a.y, b.x, b.y, 2., WHITE);
+                }
+                self.canvas
+                    .draw_line(center.x, 18., center.x, 26., 2., WHITE);
+            } else {
+                self.canvas.outlined(
+                    label,
+                    x + (width - self.canvas.width(label, size)) * 0.5,
+                    32.,
+                    size,
+                    WHITE,
+                );
+            }
+            if hot && app.keys.clicked() {
+                if active || !app.commit_profile() {
+                    return true;
+                }
+                app.start_settings = false;
+                app.browsing = false;
+                app.field = None;
+                app.keys.reset();
+                match i {
+                    1..=3 => {
+                        app.browsing = true;
+                        app.browser.set_page(i + 5, true);
+                    }
+                    4 => app.library = Some(super::library::Library::open()),
+                    5 => {
+                        if let Err(e) = app.editor_command("editor", "") {
+                            app.error = e.to_string();
+                        }
+                    }
+                    6 => app.open_settings(),
+                    7 => app.console.quit = true,
+                    _ => {}
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     fn start_menu(&self, app: &mut App, m: Vec2) -> bool {
         let c = &self.canvas;
         let tr = language(app.ru);
@@ -114,44 +199,151 @@ impl Renderer {
                 WHITE,
             )
         };
-        art(&self.start_art.logo, vec2(512., 95.), vec2(436., 125.));
-        let version = concat!(
-            "Rivive  ",
-            env!("CARGO_PKG_VERSION"),
-            "    ·    Rust / Vulkan"
-        );
-        c.outlined(version, 512. - c.width(version, 15) * 0.5, 179., 15, WHITE);
+        if app.news_scroll.is_some() {
+            app.browser.poll();
+            app.browser.groups.news_changed = false;
+            app.options.ui_unread_news = 0;
+            c.rounded(
+                Rect::new(12., 42., 1000., 666.),
+                12.,
+                BLACK.with_alpha(0.55),
+            );
+            if button(
+                &app.keys,
+                c,
+                Rect::new(15., 10., 112., 30.),
+                tr("Back", "Назад"),
+                m,
+                false,
+            ) || app.keys.pressed(KeyCode::Escape)
+            {
+                app.news_scroll = None;
+                return true;
+            }
+            let groups = &app.browser.groups;
+            let content = if !groups.news.is_empty() {
+                groups.news.as_str()
+            } else if groups.loading() {
+                tr("Loading news…", "Загрузка новостей…")
+            } else {
+                tr("News unavailable", "Новости недоступны")
+            };
+            let lines = content
+                .lines()
+                .flat_map(|line| chat::wrap(line, 920., |s| c.width(s, 18)))
+                .collect::<Vec<_>>();
+            let offset = app.news_scroll.as_mut().unwrap();
+            *offset = offset
+                .saturating_add_signed(-(app.keys.wheel * 3.) as isize)
+                .min(lines.len().saturating_sub(24));
+            for (i, line) in lines.iter().skip(*offset).take(24).enumerate() {
+                c.outlined(line, 46., 84. + i as f32 * 26., 18, WHITE);
+            }
+            return true;
+        }
+        let quick =
+            app.field.is_some() || app.keys.pressed(KeyCode::Tab) || app.keys.pressed(KeyCode::F7);
+        art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
+        let edge = (360. * c.size.x / c.size.y).max(512.);
+        let version = concat!("Rivive ", env!("CARGO_PKG_VERSION"));
+        if !quick {
+            c.outlined(
+                version,
+                512. + edge - 60. - c.width(version, 16),
+                702.,
+                16,
+                WHITE,
+            );
+            let terminal = Rect::new(512. + edge - 108., 654., 48., 24.);
+            c.rounded(
+                terminal,
+                6.,
+                BLACK.with_alpha(if terminal.contains(m) { 0.25 } else { 0.1 }),
+            );
+            center(c, ">_", terminal.x + 24., 671., 16, WHITE);
+            if terminal.contains(m) && app.keys.clicked() {
+                app.toggle_console(false, false);
+                return true;
+            }
+            for (i, (label, url)) in [
+                (tr("News", "Новости"), ""),
+                (tr("Website", "Сайт"), "https://ddnet.org/"),
+                (tr("Tutorial", "Обучение"), ""),
+                (tr("Learn", "Вики"), "https://wiki.ddnet.org/"),
+                ("Discord", "https://ddnet.org/discord"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r = Rect::new(512. - edge + 48., 564. + 30. * i as f32, 120., 24.);
+                let hot = r.contains(m);
+                let tint = if i == 0 && app.options.ui_unread_news != 0 {
+                    Color::from_hex(0x00ff00)
+                } else {
+                    BLACK
+                };
+                c.rounded(r, 6., tint.with_alpha(if hot { 0.375 } else { 0.25 }));
+                c.outlined(
+                    label,
+                    r.x + 60. - c.width(label, 16) * 0.5,
+                    r.y + 17.,
+                    16,
+                    WHITE,
+                );
+                if hot && app.keys.clicked() || i == 0 && app.keys.pressed(KeyCode::KeyN) {
+                    if i == 0 {
+                        app.browser.groups.refresh();
+                        app.news_scroll = Some(0);
+                    } else if i == 2 {
+                        app.browsing = true;
+                        app.browser.set_page(6, true);
+                        app.browser.filter = "Tutorial".into();
+                        app.browser.search();
+                    } else if let Err(e) = settings::open_link(url) {
+                        app.error = e.to_string();
+                    }
+                    return true;
+                }
+            }
+        }
         let mut clicked = None;
-        for (i, (label, key)) in [
-            (tr("Play", "Играть"), "F2 / P"),
-            (tr("Demos", "Демо"), "F3 / D"),
-            (tr("Editor", "Редактор"), "F4 / E"),
-            (tr("Local game", "Своя игра"), "F5"),
-            (tr("Settings", "Настройки"), "S"),
-            (tr("Quit", "Выход"), "Esc"),
+        for (i, label) in [
+            tr("Play", "Играть"),
+            tr("Demos", "Демо"),
+            tr("Editor", "Редактор"),
+            tr("Run server", "Запустить сервер"),
+            tr("Settings", "Настройки"),
+            tr("Quit", "Выход"),
         ]
         .into_iter()
         .enumerate()
         {
-            let r = Rect::new(284., 205. + i as f32 * 56., 456., 49.);
+            if quick && i == 5 {
+                continue;
+            }
+            let r = Rect::new(
+                284.,
+                if i == 5 { 630. } else { 246. + 54. * i as f32 },
+                456.,
+                48.,
+            );
             let hot = r.contains(m);
-            c.rounded(r, 11., BLACK.with_alpha(if hot { 0.64 } else { 0.33 }));
+            c.rounded(r, 12., BLACK.with_alpha(if hot { 0.375 } else { 0.25 }));
             if app.options.cl_show_start_menu_images != 0
                 && let Some(pair) = self.start_art.buttons.get(i)
             {
                 art(
                     &pair[usize::from(hot)],
-                    vec2(r.x + r.w - 98., r.y + 24.5),
-                    vec2(196., 49.),
+                    vec2(r.x + r.w - 96., r.y + 24.),
+                    vec2(192., 48.),
                 );
             }
             let mid = if i == 5 || app.options.cl_show_start_menu_images == 0 {
                 512.
             } else {
-                r.x + 131.
+                r.x + 132.
             };
-            c.outlined(label, mid - c.width(label, 23) * 0.5, r.y + 32., 23, WHITE);
-            c.outlined(key, r.x + 13., r.y + 30., 14, WHITE.with_alpha(0.78));
+            c.outlined(label, mid - c.width(label, 18) * 0.5, r.y + 30., 18, WHITE);
             if hot && app.keys.clicked() {
                 clicked = Some(i);
             }
@@ -160,11 +352,14 @@ impl Renderer {
             app.selected = false;
             return true;
         }
-        if app.keys.clicked() && !Rect::new(227., 622., 548., 42.).contains(m) {
+        if app.keys.clicked() && !Rect::new(46., 582., 932., 105.).contains(m) {
             app.field = None;
         }
         let shortcuts = app.field.is_none();
-        if clicked == Some(5) || app.keys.pressed(KeyCode::Escape) {
+        if clicked == Some(5)
+            || app.keys.pressed(KeyCode::Escape)
+            || shortcuts && app.keys.pressed(KeyCode::KeyQ)
+        {
             return false;
         }
         if clicked == Some(4) || shortcuts && app.keys.pressed(KeyCode::KeyS) {
@@ -196,22 +391,15 @@ impl Renderer {
         {
             app.error = e.to_string();
         }
-        if clicked == Some(3) || app.keys.pressed(KeyCode::F5) {
+        if clicked == Some(3)
+            || app.keys.pressed(KeyCode::F5)
+            || shortcuts && app.keys.pressed(KeyCode::KeyR)
+        {
             app.practice = Some(super::practice::Practice::new(app));
             app.error.clear();
         }
         if app.keys.pressed(KeyCode::F6) {
             app.skin_picker = Some(skin::Picker::default());
-        }
-        if button(
-            &app.keys,
-            c,
-            Rect::new(831., 495., 147., 38.),
-            tr("Русский   F8", "English   F8"),
-            m,
-            false,
-        ) {
-            app.ru = !app.ru;
         }
         if !app.error.is_empty() {
             let msg = fit(c, &app.error, 915., 17);
@@ -223,7 +411,9 @@ impl Renderer {
                 Color::from_hex(0xffb397),
             );
         }
-        self.quick_connect(app, m);
+        if quick {
+            self.quick_connect(app, m);
+        }
         true
     }
 
@@ -632,10 +822,21 @@ impl Renderer {
 }
 
 fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
+    if app.browser.filter_field.is_none()
+        && app.browser.details.is_none()
+        && !app.browser.groups.open
+        && !app.browser.pages.contacts.open
+        && renderer.menu_bar(app, mouse)
+    {
+        return;
+    }
     let canvas = &renderer.canvas;
     let tr = language(app.ru);
     let b = &mut app.browser;
     b.poll();
+    if std::mem::take(&mut b.groups.news_changed) {
+        app.options.ui_unread_news = 1;
+    }
     b.update_ranks(&app.config.name);
     b.groups.icons.upload(canvas);
     if b.groups.open {
@@ -682,7 +883,12 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             b.cycle_page(step);
         }
     }
-    canvas.rounded(Rect::new(34., 34., 956., 652.), 14., BLACK.with_alpha(0.73));
+    let edge = (360. * canvas.size.x / canvas.size.y).max(512.) - 12.;
+    canvas.rounded(
+        Rect::new(512. - edge, 40., edge * 2., 668.),
+        12.,
+        BLACK.with_alpha(0.5),
+    );
     let title = match b.page() {
         7 => "LAN".into(),
         8 => tr("Favorites", "Избранное").into(),
