@@ -9,6 +9,7 @@ mod background;
 mod display;
 pub(super) use background::Background;
 mod files;
+mod general;
 pub(super) use display::Display;
 pub(super) use files::{directory as open_directory, open as open_link};
 mod options;
@@ -29,6 +30,8 @@ pub(super) struct Panel {
     drag: Option<(&'static str, usize)>,
     field: Option<usize>,
     flags: player::FlagList,
+    theme_scroll: f32,
+    theme_grab: Option<f32>,
     number: Option<(&'static str, i32, i32)>,
     hook_pressed: bool,
     preview_dummy: bool,
@@ -316,6 +319,7 @@ impl App {
                     WHITE,
                 );
             }
+            1 => self.general_page(r, m, left + 24., sidebar - 24.),
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),

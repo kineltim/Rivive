@@ -1,6 +1,6 @@
 use super::*;
 
-fn check(c: &Canvas, rect: Rect, label: &str, checked: bool, hot: bool) {
+pub(super) fn check(c: &Canvas, rect: Rect, label: &str, checked: bool, hot: bool) {
     let x = rect.x + 12.;
     let y = rect.y + 12.;
     c.rounded(
@@ -98,7 +98,14 @@ impl App {
         }
     }
 
-    fn appearance_row(&mut self, c: &Canvas, m: Vec2, row: &Row, rect: Rect, label: &str) {
+    pub(super) fn appearance_row(
+        &mut self,
+        c: &Canvas,
+        m: Vec2,
+        row: &Row,
+        rect: Rect,
+        label: &str,
+    ) {
         if self.settings.values.is_null() {
             self.settings.values = prefs::Preferences::panel(self);
         }
@@ -160,6 +167,10 @@ impl App {
             };
             let number = if editing {
                 self.settings.draft.clone()
+            } else if row.infinite_min().is_some() && value == 0 {
+                "∞".into()
+            } else if row.key == "cl_refresh_rate" {
+                format!("{value} {}", language(self.ru)("Hz", "Гц"))
             } else {
                 format!("{value}{suffix}")
             };

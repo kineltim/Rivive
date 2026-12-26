@@ -71,7 +71,7 @@ impl App {
             }
         }
     }
-    fn open_file(&self, i: usize) -> Result<()> {
+    pub(super) fn open_file(&self, i: usize) -> Result<()> {
         match i {
             0 => {
                 let file = prefs::path().context("missing config directory")?;

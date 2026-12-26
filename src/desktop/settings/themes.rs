@@ -111,7 +111,7 @@ impl MenuCamera {
     }
 }
 
-fn directory() -> Result<PathBuf> {
+pub(super) fn directory() -> Result<PathBuf> {
     Ok(demos::directory()?.with_file_name("themes"))
 }
 fn valid(key: &str) -> bool {
@@ -230,6 +230,93 @@ impl Theme {
     }
 }
 impl App {
+    pub(super) fn theme_list(&mut self, c: &Canvas, m: Vec2, area: Rect) {
+        let tr = language(self.ru);
+        let theme = &mut self.menu_theme;
+        if theme.choices.is_empty() || self.keys.pressed(KeyCode::F5) {
+            theme.choices = list();
+            theme.dirty = true;
+        }
+        let title = tr("Theme", "Тема");
+        c.outlined(
+            title,
+            area.x + (area.w - c.width(title, 16)) / 2.,
+            area.y - 9.,
+            16,
+            WHITE,
+        );
+        let total = theme.choices.len() as f32 * 24.;
+        let max = (total - area.h).max(0.);
+        let scroll = &mut self.settings.theme_scroll;
+        if area.contains(m) {
+            *scroll = (*scroll - self.keys.wheel * 72.).clamp(0., max);
+        }
+        if !self.keys.left_down() {
+            self.settings.theme_grab = None;
+        }
+        if max > 0. {
+            let rail = Rect::new(area.x + area.w - 18., area.y + 6., 12., area.h - 12.);
+            let height = rail.h * area.h / total;
+            let travel = rail.h - height;
+            let y = rail.y + travel * *scroll / max;
+            if rail.contains(m) && self.keys.clicked() {
+                self.settings.theme_grab = Some(if (y..=y + height).contains(&m.y) {
+                    m.y - y
+                } else {
+                    height / 2.
+                });
+            }
+            if let Some(grab) = self.settings.theme_grab {
+                *scroll = max * ((m.y - rail.y - grab) / travel).clamp(0., 1.);
+            }
+            c.rounded(rail, 6., WHITE.with_alpha(0.25));
+            c.rounded(
+                Rect::new(rail.x, y, rail.w, height),
+                6.,
+                WHITE.with_alpha(0.75),
+            );
+        }
+        c.menu_clip(Some(area));
+        for (i, index) in [2, 0, 1]
+            .into_iter()
+            .chain(3..theme.choices.len())
+            .enumerate()
+        {
+            let name = &theme.choices[index];
+            let b = Rect::new(area.x, area.y + i as f32 * 24. - *scroll, area.w - 24., 24.);
+            if b.y + b.h <= area.y || b.y >= area.y + area.h {
+                continue;
+            }
+            let hot = area.contains(m) && b.contains(m);
+            if hot && self.keys.clicked() {
+                theme.name.clone_from(name);
+                theme.dirty = true;
+                self.settings.error.clear();
+            }
+            if theme.name == *name || hot {
+                c.rounded(
+                    b,
+                    5.,
+                    WHITE.with_alpha(if theme.name == *name { 0.5 } else { 0.2 }),
+                );
+            }
+            let label = match name.as_str() {
+                "" => tr("(none)", "(нет)"),
+                "auto" => tr("(seasons)", "(по сезону)"),
+                "rand" => tr("(random)", "(случайная)"),
+                _ => name,
+            };
+            c.outlined(
+                &fit(c, label, b.w - 54., 16),
+                b.x + 48.,
+                b.y + 18.,
+                16,
+                WHITE,
+            );
+        }
+        c.menu_clip(None);
+    }
+
     pub(super) fn theme_buttons(&mut self, c: &Canvas, m: Vec2) {
         let tr = language(self.ru);
         let theme = &mut self.menu_theme;

@@ -61,14 +61,24 @@ tab() { click 1187 $((140+$1*478/10)); }
 click 639 539
 snap language
 tab 1; snap general
-click 680 150
+click 53 131; click 53 165; snap dynamic
+click 53 165; click 53 131
+click 586 385; snap autorecord
+click 586 385
+xdotool key Page_Down; snap generalextra
+xdotool key Page_Up; sleep .3
+click 258 647
 grep -q '/rivive/themes$' opened
-click 547 150; click 547 150; snap notheme
-click 547 150; snap autumn
-click 469 693; click 651 693; click 832 693
+click 156 488; snap notheme
+click 156 568; snap autumn
+click 258 747; click 258 714; click 258 680
 test -s cfg/rivive/settings.json
 test -s data/rivive/ddnet-saves.txt
 tab 2; snap player
+xdotool key F7; snap dummyprofile
+xdotool key F7; sleep .3
+xdotool key ctrl+j; snap extendedprofile
+xdotool key ctrl+j; sleep .3
 click 258 158
 xdotool type --delay 90 -- 'Oasis'
 sleep .3
@@ -192,6 +202,8 @@ for key, value in {
     "clan": "Oasis", "country": 643, "player_use_custom_color": True,
     "snd_volume": 26, "snd_gun": 0, "ui_settings_page": 4,
     "snd_chat_volume": 30, "snd_game_volume": 30, "snd_background_music_volume": 30,
+    "cl_dyncam": 0, "cl_dyncam_smoothness": 0, "cl_dyncam_stabilizing": 50,
+    "cl_auto_demo_record": False,
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
     "cl_laser_sg_inner_color": 1467241,
