@@ -219,10 +219,19 @@ impl Editor {
     }
 }
 
-pub(super) fn wrap(mut line: &str, limit: f32, width: impl Fn(&str) -> f32) -> Vec<&str> {
+pub(super) fn wrap(line: &str, limit: f32, width: impl Fn(&str) -> f32) -> Vec<&str> {
+    wrap_indented(line, limit, 0., width)
+}
+
+fn wrap_indented(
+    mut line: &str,
+    limit: f32,
+    indent: f32,
+    width: impl Fn(&str) -> f32,
+) -> Vec<&str> {
     let mut parts = Vec::new();
     while !line.is_empty() {
-        let mut size = 0.;
+        let mut size = if parts.is_empty() { 0. } else { indent };
         let mut space = 0;
         let mut end = line.len();
         for (i, c) in line.char_indices() {
@@ -231,7 +240,7 @@ pub(super) fn wrap(mut line: &str, limit: f32, width: impl Fn(&str) -> f32) -> V
                 end = if space > 0 { space } else { i };
                 break;
             }
-            if c == ' ' {
+            if c == ' ' && size > indent {
                 space = i;
             }
         }
@@ -550,7 +559,9 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
         } else {
             0.
         };
-        let wrapped = wrap(&line, (width - indent).max(30.), |t| canvas.width(t, font));
+        let wrapped = wrap_indented(&line, (width - indent).max(30.), hanging, |t| {
+            canvas.width(t, font)
+        });
         let count = wrapped.len();
         let first_y = y - (count.saturating_sub(1) as f32) * line_height;
         if first_y - line_height < limit {
@@ -690,6 +701,10 @@ mod tests {
 
     #[test]
     fn wrapping() {
+        assert_eq!(
+            wrap_indented("*** абвгдежзий", 8., 4., |_| 1.),
+            ["*** абвг", "дежз", "ий"]
+        );
         assert_eq!(wrap("тест hello", 4., |_| 1.), ["тест", "hell", "o"]);
     }
 }
