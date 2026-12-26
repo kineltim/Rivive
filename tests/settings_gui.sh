@@ -181,9 +181,8 @@ click 430 227; snap entityset
 tab 2; snap gameplayer
 tab 5; click 408 146; snap livebind
 xdotool key Escape; snap liveback
-tab 8; xdotool key Page_Down; snap layers
-# On DDNet page 2 the overlay percentage follows the six prediction rows.
-click 832 490; xdotool key 5 0 Return; snap half
+tab 8; snap layers
+click 179 278; xdotool key 5 0 Return; snap half
 tab 4; click 209 86; snap livehud
 xdotool key Escape; snap back
 xdotool key Escape; snap resume

@@ -6,6 +6,7 @@ use super::{
 };
 mod appearance;
 mod background;
+mod ddnet;
 mod display;
 pub(super) use background::Background;
 mod files;
@@ -101,6 +102,7 @@ impl App {
                 (0, true) => "dummy_name",
                 (1, false) => "player_clan",
                 (1, true) => "dummy_clan",
+                (3, _) => "cl_background_entities",
                 _ => "cl_run_on_join",
             };
             if let Err(e) = self.command(&format!("{key} \"{}\"", self.settings.draft)) {
@@ -333,6 +335,7 @@ impl App {
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             6 => self.graphics_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
+            8 => self.ddnet_page(r, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m, left + 24., sidebar - 24.),
             10 => credits(
                 c,

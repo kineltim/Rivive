@@ -160,7 +160,11 @@ impl App {
                 .settings
                 .number
                 .is_some_and(|(key, _, _)| key == row.key);
-            let suffix = if row.max == 100 && row.min == 0 && row.key != "cl_motd_time" {
+            let suffix = if row.key == "cl_text_entities_size"
+                || row.max == 100
+                    && row.min == 0
+                    && !matches!(row.key, "cl_motd_time" | "cl_overlay_entities")
+            {
                 "%"
             } else {
                 ""
