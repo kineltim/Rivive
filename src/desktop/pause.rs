@@ -1541,7 +1541,7 @@ impl App {
                     self.hud.menu_color(true),
                 );
                 if self.pause.tab == Tab::Vote {
-                    self.voting_menu(c);
+                    self.voting_menu(renderer);
                 } else {
                     self.ghosts_menu(c);
                 }

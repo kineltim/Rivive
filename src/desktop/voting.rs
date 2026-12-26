@@ -14,6 +14,7 @@ pub(super) struct Panel {
     row: usize,
     motd: bool,
     mode: Option<PlayerVote>,
+    selected_player: Option<(i32, String)>,
     pending: Option<Proposal>,
     error: String,
     generation: u64,
@@ -151,7 +152,7 @@ impl App {
         self.controls.release();
         self.keys.reset();
     }
-    pub fn voting_menu(&mut self, c: &Canvas) {
+    pub fn voting_menu(&mut self, renderer: &Renderer) {
         let dummy = self.dummy.as_ref().is_some_and(|d| d.active);
         let mut panel = std::mem::take(&mut self.voting);
         let choice = if self.client.is_none()
@@ -161,7 +162,7 @@ impl App {
         {
             Some(Choice::Close)
         } else {
-            panel.show(c, self.active_client(), &self.keys, self.ru)
+            panel.show(renderer, self.active_client(), &self.keys, self.ru)
         };
         if let Some(choice) = choice {
             let keep_open = match choice {
@@ -208,10 +209,32 @@ impl App {
     }
 }
 impl Panel {
+    fn navigate(&mut self, count: usize, visible: usize, keys: isize, wheel: isize) -> bool {
+        let last = count.saturating_sub(visible);
+        let players = self.mode.is_some();
+        if players && keys == 0 {
+            self.offset = self.offset.saturating_add_signed(wheel).min(last);
+            return false;
+        }
+        let mut movement = if players { keys } else { keys + wheel };
+        if players && self.selected_player.is_none() {
+            self.row = self.offset.min(last);
+            movement = movement.saturating_sub(1).max(0);
+        }
+        self.row = self
+            .row
+            .saturating_add_signed(movement)
+            .min(count.saturating_sub(1));
+        self.offset = self
+            .offset
+            .clamp((self.row + 1).saturating_sub(visible), self.row.min(last));
+        players && count > 0
+    }
     pub(super) fn reviewing(&self) -> bool {
         self.pending.is_some()
     }
-    fn show(&mut self, c: &Canvas, client: &Client, k: &Keys, ru: bool) -> Option<Choice> {
+    fn show(&mut self, renderer: &Renderer, client: &Client, k: &Keys, ru: bool) -> Option<Choice> {
+        let c = &renderer.canvas;
         let tr = language(ru);
         if !k.game_menu {
             c.screen_layout();
@@ -265,8 +288,8 @@ impl Panel {
             return None;
         }
         let step = |a, b| isize::from(k.pressed(a)) - isize::from(k.pressed(b));
-        let delta = step(KeyCode::ArrowDown, KeyCode::ArrowUp)
-            + 3 * (isize::from(k.wheel < 0.) - isize::from(k.wheel > 0.));
+        let delta = step(KeyCode::ArrowDown, KeyCode::ArrowUp);
+        let wheel = 3 * (isize::from(k.wheel < 0.) - isize::from(k.wheel > 0.));
         let page = step(KeyCode::PageDown, KeyCode::PageUp);
         if self.motd {
             const N: usize = 16;
@@ -281,7 +304,7 @@ impl Panel {
                 .collect();
             self.offset = self
                 .offset
-                .saturating_add_signed(delta + page * N as isize)
+                .saturating_add_signed(delta + wheel + page * N as isize)
                 .min(lines.len().saturating_sub(N));
             for (i, s) in lines.iter().skip(self.offset).take(N).enumerate() {
                 text(c, s, 129., 176. + i as f32 * 27., 18, WHITE);
@@ -299,7 +322,19 @@ impl Panel {
             text(c, &fit(c, &client.map_name, 750., 17), 129., 636., 17, MINT);
             return None;
         }
-        if let Some(v) = &client.vote {
+        if k.game_menu
+            && let Some(v) = &client.vote
+        {
+            self.pending = None;
+            if v.choice.is_none() {
+                if k.pressed(KeyCode::F3) {
+                    return Some(Choice::Vote(true));
+                }
+                if k.pressed(KeyCode::F4) {
+                    return Some(Choice::Vote(false));
+                }
+            }
+        } else if let Some(v) = &client.vote {
             self.pending = None;
             let seconds = v
                 .until
@@ -497,6 +532,7 @@ impl Panel {
             );
             if (hot && k.clicked() || k.pressed(key)) && mode != self.mode {
                 self.mode = mode;
+                self.selected_player = None;
                 self.filter.clear();
                 self.reason.clear();
                 self.reason_focus = false;
@@ -526,6 +562,10 @@ impl Panel {
             self.reason_focus = !self.reason_focus;
             self.select = false;
         }
+        if k.ctrl_pressed(KeyCode::KeyR) {
+            self.reason_focus = true;
+            self.select = true;
+        }
         if k.clicked() && (reason.contains(mouse) || search.contains(mouse)) {
             self.reason_focus = reason.contains(mouse);
             self.select = false;
@@ -540,6 +580,7 @@ impl Panel {
             k.edit(&mut self.filter, 80, &mut self.select);
         }
         if old != self.filter {
+            self.selected_player = None;
             self.row = 0;
             self.offset = 0;
         }
@@ -583,7 +624,8 @@ impl Panel {
         c.outlined("×", clear.x + 5., bottom + 18., 16, WHITE);
         let list = Rect::new(left + 12., top + 36., edge * 2. - 24., bottom - top - 48.);
         c.rounded(list, 6., BLACK.with_alpha(0.15));
-        let n = (list.h / 22.8) as usize;
+        let row_height = if self.mode.is_some() { 28.8 } else { 22.8 };
+        let n = (list.h / row_height) as usize;
         let needle = self.filter.to_lowercase();
         let players = if self.mode.is_some() {
             client.vote_players()
@@ -605,14 +647,17 @@ impl Panel {
             .filter(|(_, name)| needle.is_empty() || name.to_lowercase().contains(&needle))
             .collect();
         let count = matches.len();
-        self.row = self
-            .row
-            .saturating_add_signed(delta + page * n as isize)
-            .min(count.saturating_sub(1));
-        self.offset = self.offset.clamp(
-            (self.row + 1).saturating_sub(n),
-            self.row.min(count.saturating_sub(n)),
-        );
+        let movement = delta + page * n as isize;
+        if self.mode.is_some() {
+            let selected = matches
+                .iter()
+                .position(|(index, _)| players.get(*index) == self.selected_player.as_ref());
+            if selected.is_none() {
+                self.selected_player = None;
+            }
+            self.row = selected.unwrap_or(0);
+        }
+        let mut select_player = self.navigate(count, n, movement, wheel);
         let scroll = count > n;
         if scroll {
             let rail = Rect::new(right - 30., list.y + 6., 12., list.h - 12.);
@@ -622,7 +667,9 @@ impl Panel {
                 self.offset = (((mouse.y - rail.y - h / 2.) / (rail.h - h)).clamp(0., 1.)
                     * max as f32)
                     .round() as usize;
-                self.row = self.row.clamp(self.offset, self.offset + n - 1);
+                if self.mode.is_none() {
+                    self.row = self.row.clamp(self.offset, self.offset + n - 1);
+                }
             }
             c.rounded(rail, 6., WHITE.with_alpha(0.25));
             c.rounded(
@@ -636,21 +683,51 @@ impl Panel {
                 WHITE.with_alpha(0.7),
             );
         }
-        for (j, (_, name)) in matches.iter().skip(self.offset).take(n).enumerate() {
+        for (j, (index, name)) in matches.iter().skip(self.offset).take(n).enumerate() {
             let row = self.offset + j;
-            let y = list.y + j as f32 * 22.8;
-            let r = Rect::new(list.x, y, list.w - if scroll { 24. } else { 0. }, 22.8);
+            let y = list.y + j as f32 * row_height;
+            let r = Rect::new(
+                list.x,
+                y,
+                list.w - if scroll { 24. } else { 0. },
+                row_height,
+            );
             if r.contains(mouse) && k.clicked() {
                 self.row = row;
+                select_player = true;
             }
-            let active = self.row == row;
+            let active = self.row == row
+                && (self.mode.is_none() || self.selected_player.is_some() || select_player);
             if active || r.contains(mouse) {
                 c.rounded(r, 5., WHITE.with_alpha(if active { 0.5 } else { 0.25 }));
             }
-            c.outlined(&fit(c, name, r.w - 8., 15), r.x + 4., y + 17., 15, WHITE);
+            if let Some((id, player)) = players.get(*index)
+                && let Some(s) = client.snapshot()
+            {
+                renderer.player_tee(
+                    (s, *id, 1.),
+                    vec2(r.x + 14.4, y + 17.),
+                    0.45,
+                    0.,
+                    Default::default(),
+                    0,
+                );
+                c.outlined(
+                    &fit(c, player, r.w - 34., 19),
+                    r.x + 28.8,
+                    y + 21.,
+                    19,
+                    WHITE,
+                );
+            } else {
+                c.outlined(&fit(c, name, r.w - 8., 15), r.x + 4., y + 17., 15, WHITE);
+            }
         }
         let loading = self.mode.is_none() && client.receiving_vote_options;
         if let Some(&(index, name)) = matches.get(self.row) {
+            if select_player {
+                self.selected_player = players.get(index).cloned();
+            }
             let call = Rect::new(right - 168., bottom, 144., 24.);
             let label = tr("Call vote", "Голосование");
             c.rounded(
@@ -666,6 +743,13 @@ impl Panel {
                 WHITE,
             );
             if (call.contains(mouse) && k.clicked() || k.enter()) && !name.trim().is_empty() {
+                if self.mode.is_some() && self.selected_player.is_none() {
+                    return None;
+                }
+                if client.vote.is_some() {
+                    self.error = tr("Vote in progress", "Голосование идёт").into();
+                    return None;
+                }
                 self.pending = Some(if let Some(kind) = self.mode {
                     let (id, player) = &players[index];
                     Proposal::Player(kind, *id, player.clone())
@@ -702,6 +786,23 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolling_candidates_never_targets_a_player() {
+        let mut panel = Panel {
+            mode: Some(PlayerVote::Kick),
+            ..Default::default()
+        };
+        assert!(!panel.navigate(40, 19, 0, 6));
+        assert_eq!(panel.offset, 6);
+        assert!(panel.navigate(40, 19, 1, 0));
+        assert_eq!(panel.row, 6);
+        panel.selected_player = Some((7, "Runner".into()));
+        assert!(!panel.navigate(40, 19, 0, 30));
+        assert_eq!((panel.offset, panel.row), (21, 6));
+        assert!(panel.navigate(40, 19, 1, 0));
+        assert_eq!((panel.offset, panel.row), (7, 7));
+    }
 
     #[test]
     fn force_vote_quotes_arguments_and_uses_player_ids() {

@@ -345,7 +345,7 @@ impl Session {
         } else if app.keys.ghost_open {
             app.ghosts_menu(&self.renderer.canvas);
         } else if app.keys.vote_open {
-            app.voting_menu(&self.renderer.canvas);
+            app.voting_menu(&self.renderer);
         } else if app.keys.sound_open {
             app.draw_sound_panel(&self.renderer.canvas, self.audio.is_some());
         } else if app.keys.console_open {
