@@ -34,6 +34,8 @@ pub(super) struct Panel {
     skins: tee::SkinList,
     theme_scroll: f32,
     theme_grab: Option<f32>,
+    video_menu: Option<usize>,
+    mode_scroll: usize,
     number: Option<(&'static str, i32, i32)>,
     hook_pressed: bool,
     preview_dummy: bool,
@@ -197,6 +199,10 @@ impl App {
         };
         c.rounded(Rect::new(left, 40., sidebar - left, 668.), 12., active);
         c.rounded(Rect::new(sidebar - 12., 40., 156., 60.), 10., active);
+        if self.keys.pressed(KeyCode::Escape) && self.settings.video_menu.take().is_some() {
+            self.keys.reset();
+            return;
+        }
         if self.keys.pressed(KeyCode::Escape)
             && (self.settings.field.is_some() || self.settings.number.is_some())
         {
@@ -325,6 +331,7 @@ impl App {
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
             3 => self.tee_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
+            6 => self.graphics_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m, left + 24., sidebar - 24.),
             10 => credits(

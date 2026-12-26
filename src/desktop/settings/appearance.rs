@@ -169,7 +169,7 @@ impl App {
                 self.settings.draft.clone()
             } else if row.infinite_min().is_some() && value == 0 {
                 "∞".into()
-            } else if row.key == "cl_refresh_rate" {
+            } else if matches!(row.key, "cl_refresh_rate" | "gfx_refresh_rate") {
                 format!("{value} {}", language(self.ru)("Hz", "Гц"))
             } else {
                 format!("{value}{suffix}")

@@ -67,12 +67,241 @@ fn mode_key(mode: &VideoModeHandle) -> [u32; 3] {
 fn mode_text([w, h, hz]: [u32; 3]) -> String {
     format!("{w} × {h}  ·  {hz} Hz")
 }
+fn resolution([w, h, hz]: [u32; 3]) -> String {
+    let (mut a, mut b) = (w, h);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let gcd = a.max(1);
+    format!("{w}x{h} @{}hz ({}:{})", hz.max(1), w / gcd, h / gcd)
+}
 impl Display {
     pub(in crate::desktop) fn mode_list(&self) -> impl Iterator<Item = String> + '_ {
         self.modes.iter().copied().map(mode_text)
     }
 }
 impl App {
+    pub(super) fn graphics_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
+        if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 {
+            self.settings.sub = 1;
+            self.settings.video_menu = None;
+            self.keys.reset();
+        } else if self.keys.pressed(KeyCode::PageUp) && self.settings.page == 0 {
+            self.settings.sub = 0;
+        }
+        if self.settings.sub == 1 {
+            self.option_page(r, m, 6);
+            return;
+        }
+        let c = &r.canvas;
+        let tr = language(self.ru);
+        let width = (right - left) * 0.435;
+        let items = rows(self, 6, 0);
+        let menu = self.settings.video_menu;
+        let pointer = if menu.is_some() {
+            Vec2::splat(-1000.)
+        } else {
+            m
+        };
+        let click = self.keys.clicked();
+        for (key, y, label) in [
+            (
+                "gfx_vsync",
+                91.,
+                tr(
+                    "V-Sync (may cause delay)",
+                    "Вертикальная синхронизация (задержка)",
+                ),
+            ),
+            (
+                "gfx_high_detail",
+                139.,
+                tr("High Detail", "Высокая детализация"),
+            ),
+            ("cl_showfps", 163., tr("Show FPS", "Показывать FPS")),
+            (
+                "gfx_refresh_rate",
+                187.,
+                tr("Refresh Rate", "Частота кадров"),
+            ),
+            ("ui_color", 214., tr("UI Color", "Цвет меню")),
+        ] {
+            let row = items.iter().find(|row| row.key == key).unwrap();
+            self.appearance_row(c, pointer, row, Rect::new(left, y, width, 24.), label);
+        }
+        let fsaa = Rect::new(left, 115., width, 24.);
+        let samples = self.options.gfx_fsaa_samples;
+        appearance::check(
+            c,
+            fsaa,
+            tr(
+                "FSAA samples (may cause delay)",
+                "Сглаживание FSAA (задержка)",
+            ),
+            false,
+            fsaa.contains(pointer),
+        );
+        let count = samples.to_string();
+        c.outlined(
+            &count,
+            left + 12. - c.width(&count, 14) / 2.,
+            132.,
+            14,
+            WHITE,
+        );
+        if fsaa.contains(pointer) {
+            let steps = [0, 2, 4, 8, 16, 32, 64];
+            if click {
+                self.set_row(
+                    "gfx_fsaa_samples",
+                    steps.into_iter().find(|&n| n > samples).unwrap_or(0),
+                );
+            } else if self.keys.button_pressed(winit::event::MouseButton::Right) {
+                self.set_row(
+                    "gfx_fsaa_samples",
+                    steps.into_iter().rev().find(|&n| n < samples).unwrap_or(64),
+                );
+            }
+        }
+        let heading = tr("Renderer", "Рендерер");
+        c.outlined(
+            heading,
+            left + (width - c.width(heading, 19)) / 2.,
+            277.,
+            19,
+            WHITE,
+        );
+        let labels = [
+            tr("Windowed", "Оконный"),
+            tr("Windowed borderless", "Оконный без рамки"),
+            tr("Windowed fullscreen", "Развёрнутое окно"),
+            tr("Desktop fullscreen", "На весь рабочий стол"),
+            tr("Fullscreen", "Полноэкранный"),
+        ];
+        let current = match self.options.gfx_fullscreen {
+            1 => 4,
+            2 => 3,
+            3 => 2,
+            _ => usize::from(self.options.gfx_borderless != 0),
+        };
+        let renderer = tr("Vulkan - default", "Vulkan - по умолчанию");
+        for (i, (y, label)) in [(64., labels[current]), (284., renderer)]
+            .into_iter()
+            .enumerate()
+        {
+            let b = Rect::new(left, y, width, 24.);
+            c.rounded(
+                b,
+                5.,
+                WHITE.with_alpha(if b.contains(pointer) { 0.75 } else { 0.5 }),
+            );
+            c.outlined(
+                label,
+                left + (width - c.width(label, 16)) / 2. - 12.,
+                y + 18.,
+                16,
+                WHITE,
+            );
+            ui::Icon::Dropdown.draw(c, vec2(left + width - 13., y + 12.), 12, WHITE);
+            if click && b.contains(pointer) {
+                self.settings.video_menu = Some(i);
+            }
+        }
+        let x = left + width + 12.;
+        let w = right - x;
+        let hz = self.display.desktop.as_ref().map_or(60, |d| d.2);
+        let size = self.keys.size;
+        let title = format!(
+            "{}: {}",
+            tr("Current", "Текущий"),
+            resolution([size.x as u32, size.y as u32, hz])
+        );
+        c.outlined(&title, x + (w - c.width(&title, 15)) / 2., 84., 15, WHITE);
+        c.rounded(Rect::new(x, 94., w, 590.), 6., BLACK.with_alpha(0.15));
+        let d = &mut self.display;
+        let modes = if d.modes.is_empty() {
+            d.desktop
+                .as_ref()
+                .map(|(_, size, hz)| vec![[size.width, size.height, *hz]])
+                .unwrap_or_default()
+        } else {
+            d.modes.clone()
+        };
+        let columns = (w / 150.).floor().max(1.) as usize;
+        let max = modes.len().div_ceil(columns).saturating_sub(22);
+        self.settings.mode_scroll = self
+            .settings
+            .mode_scroll
+            .saturating_add_signed((-self.keys.wheel * 3.) as isize)
+            .min(max);
+        let cell = w / columns as f32;
+        for (j, &mode) in modes
+            .iter()
+            .rev()
+            .skip(self.settings.mode_scroll * columns)
+            .take(22 * columns)
+            .enumerate()
+        {
+            let [mw, mh, hz] = mode;
+            let b = Rect::new(
+                x + cell * (j % columns) as f32,
+                95. + 26. * (j / columns) as f32,
+                cell,
+                26.,
+            );
+            let active = [mw, mh] == [size.x as u32, size.y as u32];
+            if active || b.contains(pointer) {
+                c.rounded(b, 5., WHITE.with_alpha(if active { 0.5 } else { 0.2 }));
+            }
+            c.outlined(&resolution(mode), b.x + 6., b.y + 17., 12, WHITE);
+            if click && b.contains(pointer) {
+                self.options.gfx_screen_width = mw as i32;
+                self.options.gfx_screen_height = mh as i32;
+                self.options.gfx_screen_refresh_rate = hz as i32;
+                if self.options.gfx_fullscreen == 0 {
+                    d.preferred = Some((mw, mh));
+                    d.resize = true;
+                    d.pending = d
+                        .sizes
+                        .iter()
+                        .position(|&s| s == (mw, mh))
+                        .unwrap_or_default();
+                }
+            }
+        }
+        if let Some(i) = menu {
+            if click {
+                self.settings.video_menu = None;
+            }
+            let choices = if i == 0 {
+                labels.as_slice()
+            } else {
+                std::slice::from_ref(&renderer)
+            };
+            for (j, &label) in choices.iter().enumerate() {
+                let b = Rect::new(
+                    left,
+                    if i == 0 { 88. } else { 308. } + 24. * j as f32,
+                    width,
+                    24.,
+                );
+                let hot = b.contains(m);
+                c.draw_rectangle(
+                    b.x,
+                    b.y,
+                    b.w,
+                    b.h,
+                    Color::from_hex(if hot { 0x666666 } else { 0x262626 }),
+                );
+                c.outlined(label, b.x + 6., b.y + 18., 16, WHITE);
+                if click && hot && i == 0 {
+                    self.set_row("gfx_borderless", i32::from(j == 1));
+                    self.set_row("gfx_fullscreen", [0, 0, 3, 2, 1][j]);
+                }
+            }
+        }
+    }
+
     pub(in crate::desktop) fn toggle_fullscreen(&mut self) {
         self.options.gfx_fullscreen = if self.options.gfx_fullscreen == 0 {
             self.display.last_fullscreen.max(1)

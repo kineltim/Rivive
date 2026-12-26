@@ -112,6 +112,11 @@ click 833 214; xdotool key 3 Return; snap precise
 click 428 147; snap binds
 xdotool key Escape; sleep .38
 tab 6; snap graphics
+click 465 85; snap windowmodes
+xdotool key Escape; sleep .3
+click 53 141; snap samples
+xdotool click 3; sleep .25
+xdotool key Page_Down; snap graphicsextra
 # Use the window-size arrows and Apply in the 1024x720 menu coordinate system.
 # Canvas::menu_layout centers the menu and scales it by height at both sizes.
 size_click() {
