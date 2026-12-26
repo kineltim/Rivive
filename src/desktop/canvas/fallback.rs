@@ -8,6 +8,7 @@ use std::{
 };
 
 static FALLBACK: OnceLock<Option<FontVec>> = OnceLock::new();
+static ICONS: OnceLock<FontVec> = OnceLock::new();
 
 fn open(path: &Path) -> Option<FontVec> {
     let info = fs::metadata(path).ok()?;
@@ -53,7 +54,14 @@ fn lookup(ch: char) -> Option<(&'static FontVec, GlyphId)> {
     if ch.is_control() {
         return None;
     }
-    let face = FALLBACK.get_or_init(load).as_ref()?;
+    let face = if ('\u{e000}'..='\u{f8ff}').contains(&ch) {
+        ICONS.get_or_init(|| {
+            FontVec::try_from_vec(include_bytes!("../../../assets/fa-solid-900.ttf").to_vec())
+                .expect("bundled Font Awesome Free 6.7.2")
+        })
+    } else {
+        FALLBACK.get_or_init(load).as_ref()?
+    };
     let id = face.glyph_id(ch);
     (id.0 != 0).then_some((face, id))
 }

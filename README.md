@@ -66,6 +66,8 @@ install -m755 target/release/rivive ./rivive
 
 ## Происхождение и лицензии
 
+**Значки интерфейса.** [Font Awesome Free 6.7.2 Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) от Fonticons, Inc. распространяется на условиях [SIL Open Font License 1.1](assets/fontawesome-license.txt).
+
 Rivive основан на исходниках Teeworlds, DDRace и DDNet. Авторы оригинала включают Magnus Auvinen, Shereef Marzouk, Dennis Felsing и других участников. Уведомления и лицензии сохранены в [LICENSE.txt](LICENSE.txt).
 
 Из дерева DDNet взяты стандартная раскладка сенсорных кнопок, таблица частот Хаффмана, форматы и константы протокола, шрифт DejaVu Sans, игровые текстуры, частицы, эмоции, стрелка и значки приоритета крюка, тема `heavens_night.map`, ресурсы карт, [скины](assets/skins-license.txt) и [набор тайлов comfort](assets/entities-license.txt) автора louis. В `assets/audio` все 115 образцов звуковых наборов от 0 до 39 из `datasrc/content.py` преобразованы из WavPack в моно PCM s16le с частотой 24 кГц. Музыка меню из набора 40 хранится в `assets/music.pcm` в формате стерео 24 кГц. На снимке игры показана карта Tutorial авторов unique2 и Alisa. Для материалов CC BY-SA 3.0 действует [лицензия с указанием авторства и сохранением условий](https://creativecommons.org/licenses/by-sa/3.0/).
