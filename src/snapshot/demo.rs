@@ -188,8 +188,10 @@ impl Snapshot {
             }
             let kind = key >> 16;
             changes = changes.int(kind).int(key & 65535);
-            if sizes.get(kind as usize).copied().unwrap_or(0) == 0 {
-                changes = changes.int(data.len() as i32);
+            match sizes.get(kind as usize).copied().unwrap_or(0) {
+                0 => changes = changes.int(data.len() as i32),
+                n if n != data.len() => return None, // only keyframes carry explicit offsets
+                _ => {}
             }
             for (i, &value) in data.iter().enumerate() {
                 changes = changes.int(value.wrapping_sub(old.map_or(0, |v| v[i])));

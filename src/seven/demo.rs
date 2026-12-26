@@ -85,7 +85,8 @@ impl Session {
     // Two snapshots can straddle the initial Dummy handshake with no
     // local bit set. Only keep the last player while both objects exist.
     pub(crate) fn demo_perspective(raw: &Snapshot, previous: Option<i32>) -> Option<i32> {
-        raw.objects(13)
+        let raw = Objects(raw);
+        raw.of_kind(13)
             .find_map(|(id, data)| (data.first() == Some(&1)).then_some(id))
             .or_else(|| {
                 previous.filter(|id| raw.get(13, *id).is_some() && raw.get(11, *id).is_some())
@@ -97,12 +98,14 @@ impl Session {
         // Each decoded frame is authoritative, including dropped players.
         self.local = Self::demo_perspective(raw, self.local);
         self.profiles.clear();
-        for (id, v) in raw.objects(13) {
-            ensure!(id < 128, "invalid 0.7 demo player id");
-            let profile = Profile::from_demo(v)?;
-            self.profiles.insert(id, profile);
+        let objects = Objects(raw);
+        for (id, v) in objects.of_kind(13) {
+            if let Ok(profile) = Profile::from_demo(v) {
+                self.profiles.insert(id, profile);
+            }
         }
-        if let Some((_, game)) = raw.objects(14).next() {
+        self.local = self.local.filter(|id| self.profiles.contains_key(id));
+        if let Some((_, game)) = objects.first(14) {
             self.game = game.try_into()?;
         }
         let snapshot = Self::normalize(
@@ -116,7 +119,7 @@ impl Session {
         let mut messages = Vec::with_capacity(frame.messages.len() + 1);
         // DDNet stores its first 32 internal parameters (including laser_damage)
         // here. A full Sv_TuneParams message also carries the DDNet extensions.
-        let tune = raw.objects(15).next().map(|(_, v)| v);
+        let tune = objects.first(15).map(|(_, v)| v);
         if !self.full_demo_tune && (tune.is_some() || self.demo_tune.is_some()) {
             let next = tune.map(<[i32; 32]>::try_from).transpose()?;
             if next != self.demo_tune {

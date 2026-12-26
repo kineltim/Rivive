@@ -583,3 +583,59 @@ fn vanilla_survival_elimination_and_demo() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires TEEWORLDS_SERVER, TEEWORLDS_MAPS and loopback UDP"]
+fn vanilla_team_balance_with_dummy() -> Result<()> {
+    let (_server, mut main, key) =
+        configured("tdm", "dm1", "sv_teambalance_time 1\nsv_countdown 0")?;
+    let mut dummy = main.connect_dummy()?;
+    main.rcon_auth("", &key)?;
+    until(&mut main, Some(&mut dummy), "two teams", |c| {
+        c.rcon.authenticated && c.snapshot().unwrap().team_sizes() == [1, 1]
+    })?;
+    for c in [&main, &dummy] {
+        assert!(c.server_settings7().is_some_and(|s| s.team_balance));
+    }
+    let id = dummy.snapshot().unwrap().local_id().unwrap();
+    main.rcon_command(&format!("set_team {id} 0"))?;
+    until(&mut main, Some(&mut dummy), "both red", |c| {
+        c.snapshot().unwrap().team_sizes() == [2, 0]
+    })?;
+
+    let start = Instant::now();
+    let balanced = |c: &Client| {
+        c.snapshot().unwrap().team_sizes() == [1, 1]
+            && c.messages
+                .iter()
+                .any(|m| m.contains("Teams have been balanced"))
+    };
+    while !balanced(&main) || !balanced(&dummy) {
+        main.update(&Input::default())?;
+        dummy.update_dummy(&Input::default(), &main)?;
+        ensure!(
+            start.elapsed() < Duration::from_secs(75),
+            "balance timeout: {:?} {:?}",
+            main.messages,
+            dummy.messages
+        );
+        sleep(Duration::from_millis(2));
+    }
+    for c in [&main, &dummy] {
+        let s = c.snapshot().unwrap();
+        let team = s.get(10, s.local_id().unwrap()).unwrap()[2];
+        assert_eq!(
+            c.messages
+                .iter()
+                .filter(|m| m.contains("Teams have been balanced"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            c.broadcast.as_ref().map(|b| b.0.as_str()),
+            (team == 1).then_some("You were moved to the blue team due to team balancing")
+        );
+    }
+    assert_eq!(main.resyncs + dummy.resyncs, 0);
+    Ok(())
+}

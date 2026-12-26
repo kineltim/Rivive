@@ -522,7 +522,12 @@ impl Demo {
                 .checked_sub(packed.len())
                 .context("demo frame too large")?;
             match tag >> 5 {
-                1 => frame = Some(Snapshot::unpack_full(t.tick, &packed, sizes)?),
+                1 => {
+                    // A 0.7 keyframe has explicit offsets. Keep the raw delta base
+                    // and let the translator discard individual bad objects.
+                    let fixed = if self.seven.is_some() { &[][..] } else { sizes };
+                    frame = Some(Snapshot::unpack_full(t.tick, &packed, fixed)?);
+                }
                 2 => messages.push(decode_message(&packed)?),
                 3 => {
                     ensure!(!t.key, "delta used as demo keyframe");

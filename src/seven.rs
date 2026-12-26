@@ -10,7 +10,9 @@ use skins::Skin7;
 use std::{collections::BTreeMap, sync::Arc};
 mod demo;
 mod events;
+mod objects;
 pub use events::ServerSettings7;
+use objects::Objects;
 pub(crate) mod skins;
 
 pub(crate) const CHECKPOINT: i32 = 36;
@@ -455,8 +457,9 @@ impl Session {
         let mut put = |kind: i32, id: i32, words: Vec<i32>| {
             frame.items.insert((kind << 16) | id, words);
         };
+        let objects = Objects(raw);
         let mut spec = local;
-        if let Some((id, v)) = raw.objects(12).next() {
+        if let Some((id, v)) = objects.first(12) {
             use crate::snapshot::Flag;
             frame.spectator_flag7 = match v[0] {
                 2 => Some(Flag::Red),
@@ -475,7 +478,7 @@ impl Session {
             put(12, id, vec![target, v[2], v[3]]);
         }
         let [flags, limit, time, total, round] = game;
-        let data = raw.objects(6).next().map(|(_, v)| v).unwrap_or(&[0; 3]);
+        let data = objects.first(6).map(|(_, v)| v).unwrap_or(&[0; 3]);
         let mut game7 = crate::snapshot::Match7::decode(flags, data[1], data[2], raw.tick);
         let mut state = ((data[1] & 8) >> 3) | (data[1] & 2) | ((data[1] & 16) >> 2);
         let mut timer = if data[1] & 33 != 0 {
@@ -484,9 +487,8 @@ impl Session {
             0
         };
         if let Some(&start) = spec
-            .and_then(|cid| raw.get(23, cid))
+            .and_then(|cid| objects.get(23, cid))
             .and_then(|v| v.first())
-            .filter(|&&t| t >= 0)
         {
             state |= 8;
             timer = -start;
@@ -496,7 +498,7 @@ impl Session {
             0,
             vec![flags & 3, state, data[0], timer, limit, time, total, round],
         );
-        let flag_data = raw.objects(8).next().map(|(_, f)| f);
+        let flag_data = objects.first(8).map(|(_, f)| f);
         if let Some(f) = flag_data.filter(|_| flags & 2 != 0) {
             for team in 0..2 {
                 let dropped = f[team + 2];
@@ -505,7 +507,7 @@ impl Session {
                 }
             }
         }
-        if let Some((_, v)) = raw.objects(7).next() {
+        if let Some((_, v)) = objects.first(7) {
             let f = flag_data.unwrap_or(&[-3, -3]);
             put(7, 0, vec![v[0], v[1], f[0], f[1]]);
         }
@@ -513,11 +515,9 @@ impl Session {
             put(11, cid, p.words.clone());
         }
         let mut damage_id = 0;
-        for (&key, v) in &raw.items {
-            let kind = key >> 16;
-            let id = key & 65535;
+        for (kind, id, v) in objects.iter() {
             match kind {
-                0 | 2 | 3 | 5 | 0x4000..=0x7fff => put(kind, id, v.clone()),
+                0 | 2 | 3 | 5 | 0x4000..=0x7fff => put(kind, id, v.to_vec()),
                 4 => {
                     let (weapon, subtype) = match v[2] {
                         0 | 1 => (v[2], 0),
@@ -531,24 +531,22 @@ impl Session {
                     };
                     put(4, id, vec![v[0], v[1], weapon, subtype]);
                 }
-                9 => put(8, id, v.clone()),
+                9 => put(8, id, v.to_vec()),
                 10 => {
-                    let f = raw.get(11, id).map_or(0, |p| p[0]);
+                    let f = objects.get(11, id).map_or(0, |p| p[0]);
                     let mut character = v[..15].to_vec();
                     character.push((f & 6) << 1 | (f & 128) >> 3);
                     character.extend(&v[15..21]);
                     put(9, id, character);
                     // Local jump/ground hook are predicted. Give simultaneous
                     // cues distinct IDs outside the normal server event range.
-                    if id < 128 {
-                        for (flag, sound) in [(4, 22), (1, 15), (8, 21), (16, 23)] {
-                            if v[21] & flag != 0 && (playback || flag == 4 || local != Some(id)) {
-                                put(19, 0x4000 + 128 * flag + id, vec![v[1], v[2], sound]);
-                            }
+                    for (flag, sound) in [(4, 22), (1, 15), (8, 21), (16, 23)] {
+                        if v[21] & flag != 0 && (playback || flag == 4 || local != Some(id)) {
+                            put(19, 0x4000 + 128 * flag + id, vec![v[1], v[2], sound]);
                         }
                     }
                 }
-                11 if id < 128 => {
+                11 => {
                     let team = profiles.get(&id).map_or(0, |p| p.team);
                     game7.add_player(id, team, v[0]);
                     put(
@@ -557,12 +555,9 @@ impl Session {
                         vec![i32::from(Some(id) == local), id, team, v[1], v[2]],
                     );
                 }
-                17..=20 => put(kind - 3, id, v.clone()),
-                21 => put(19, id, v.clone()),
-                22 if (0..128).contains(&v[2])
-                    && (0..=9).contains(&v[4])
-                    && (0..=9).contains(&v[5]) =>
-                {
+                17..=20 => put(kind - 3, id, v.to_vec()),
+                21 => put(19, id, v.to_vec()),
+                22 => {
                     let count = v[4] + v[5];
                     if count == 0 {
                         continue;
@@ -593,12 +588,7 @@ impl Session {
         frame.match7 = Some(game7);
         // Native race scores are milliseconds (-1 means no finish). A
         // vanilla 0.7 server need not send any DDNet-specific objects.
-        let race = raw.objects(24).next().and_then(|(_, data)| match data {
-            &[best, precision @ 0..=3, race_flags] if best >= -1 => {
-                Some([best, precision, race_flags])
-            }
-            _ => None,
-        });
+        let race = objects.first(24).map(|(_, v)| [v[0], v[1], v[2]]);
         if let Some(data) = race.or_else(|| (flags & 8 != 0).then_some([-1, 2, 0])) {
             frame.attach_race7(data);
         }
@@ -607,7 +597,7 @@ impl Session {
                 id,
                 p.skin.clone(),
                 p.packed.as_slice(),
-                raw.get(11, id).map_or(0, |p| p[0]),
+                objects.get(11, id).map_or(0, |p| p[0]),
             )
         }));
         frame
@@ -627,8 +617,6 @@ mod tests {
             (2, -1, 3, Some(Flag::Red), -1),
             (3, 5, 3, Some(Flag::Blue), -1),
             (3, -1, 1, None, -1),
-            (1, 128, 3, None, -1),
-            (4, 7, 3, None, -1),
         ] {
             let mut raw = Snapshot::default();
             raw.items.insert(12 << 16, vec![mode, carrier, 101, 202]);
