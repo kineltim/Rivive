@@ -78,7 +78,12 @@ xdotool windowfocus "$win"
 sleep .7
 xdotool key F1
 sleep .5
-xdotool type --delay 22 -- "${RIVIVE_TEST_FPS:+gfx_refresh_rate $RIVIVE_TEST_FPS; }cl_unpredicted_shadow 1; cl_unpredicted_shadow_alpha 65; cl_showpred 1; cl_showfps 1; cl_show_local_time_always 1; cl_old_gun_position 1"
+# Gamescope can drop Shift on synthetic underscores. Feed the commands
+# through the same console using short, layout-independent file names.
+mkdir -p cfg/rivive
+printf '%s\n' "${RIVIVE_TEST_FPS:+gfx_refresh_rate $RIVIVE_TEST_FPS; }cl_unpredicted_shadow 1; cl_unpredicted_shadow_alpha 65; cl_showpred 1; cl_showfps 1; cl_show_local_time_always 1; cl_old_gun_position 1" >cfg/rivive/view.cfg
+printf 'status\nnet_stats\ndump_local_console\n' >cfg/rivive/stats.cfg
+xdotool type --delay 40 'exec view.cfg'
 xdotool key Return
 sleep .4
 xdotool key F1
@@ -97,10 +102,7 @@ take_frame shadow-board
 xdotool keyup Tab
 xdotool key F1
 sleep .4
-xdotool type 'status; net_stats'
-xdotool key Return
-sleep .3
-xdotool type 'dump_local_console'
+xdotool type --delay 40 'exec stats.cfg'
 xdotool key Return
 sleep .5
 xdotool type 'exit'

@@ -58,6 +58,7 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
             v[format!("{prefix}_color_feet")] = json!(colors.feet);
         }
         let extra = json!({
+            "cl_timeout_seed":"",
             "snd_enable":1,"snd_volume":levels.master,"snd_game_volume":levels.game,
             "snd_chat_volume":levels.chat,"snd_ambient_volume":levels.ambient,
             "snd_background_music_volume":levels.music,

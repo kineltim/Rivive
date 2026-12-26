@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | [CLIENT.md](CLIENT.md) | Учёт исходников `.cpp` DDNet по первой таблице `PORT.md` | `python3 tests/client_inventory.py [--check]` |
 | [INTERFACES.md](INTERFACES.md) | Сверка имён команд F1 и настроек с `CFGFLAG_CLIENT` | `[RIVIVE_UPDATE_INTERFACES=1] cargo test --locked --release --bin rivive original_console_inventory -- --ignored` |
-| [BINDINGS.md](BINDINGS.md) | Сверка начальных значений и границ 182 числовых настроек | `bash tests/config_reference.sh ./rivive [--update]` |
+| [BINDINGS.md](BINDINGS.md) | Сверка начальных значений и границ 228 числовых настроек | `bash tests/config_reference.sh ./rivive [--update]` |
 | [MENUS.md](MENUS.md) | Сверка элементов меню и обращений к `g_Config` | `python3 tests/menu_inventory.py [--check]` |
 | [PROTOCOL.md](PROTOCOL.md) | Сверка UUID расширений протокола DDNet | `python3 tests/protocol_inventory.py [--check]` |
 | [WORLD.md](WORLD.md) | Сверка предметов, частиц, эффектов и звуков карты | `python3 tests/world_inventory.py [--check]` |

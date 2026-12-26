@@ -60,15 +60,20 @@ start_game "$1" 1
 press F1
 console 'exec cycle.cfg'
 console 'exec flight.cfg'
+console 'cl_timeout_seed testprofile'
+console 'ui_color 0xe4a046ae; ui_close_window_after_changing_setting 0'
 console 'cl_hud_scale 165; reset cl_hud_scale'
 console 'dump_local_console'
 grep -hF 'cycle.cfg · 1 · recursive exec' data/rivive/dumps/local_*.txt
 grep -hE '^cl_hud_scale +165$' data/rivive/dumps/local_*.txt
+if grep -qF testprofile data/rivive/dumps/local_*.txt; then exit 1; fi
 console exit
 wait "$game"
 python3 - <<'PY'
-import json
+import json, os
 p=json.load(open("cfg/rivive/settings.json"))
+assert os.stat("cfg/rivive/settings.json").st_mode & 0o077 == 0
+assert p["cl_timeout_seed"] == "testprofile"
 assert p["cl_dummy_restore_weapon"]==0 and p["cl_dummy_resetonswitch"]==2
 assert (p["snd_volume"],p["snd_chat_volume"],p["snd_game_volume"])==(30,41,24)
 assert p["sensitivity"]==.04 and p["cl_hud_scale"]==135
@@ -129,6 +134,8 @@ assert "inp_mousesens  99999" in last
 for key in ("cl_dummy","cl_dummy_hammer","cl_dummy_copy_moves"):
     assert f"{key}  1" in last and f"{key}  0" in last
 p=json.load(open("cfg/rivive/settings.json"))
+assert p["cl_timeout_seed"] == "testprofile"
+assert p["ui_color"] == 0xe4a046ae and p["ui_close_window_after_changing_setting"] == 0
 assert p["sensitivity"]==999.99, p["sensitivity"]
 for k,v in {"cl_antiping_weapons":0,"cl_antiping_preinput":0,"cl_default_zoom":10,"cl_hud_scale":135,"snd_gun":1}.items():
     assert p[k]==v and f"{k}  {v}" in last,(k,p[k],v)

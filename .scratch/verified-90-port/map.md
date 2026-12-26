@@ -13,16 +13,19 @@ Reach a playable Linux/Vulkan DDNet 0.6/0.7 client where **≥ 90% of all In-Sco
 
 ## Decisions so far
 
-<!-- index: one line per resolved ticket, gist + link -->
+- [07: Console and menus](./issues/07-decide-console-settings-and-menus.md#implementation-notes) is in progress. The three P1 settings are implemented. The current help inventory has 113 commands and 388 settings.
+- [06: Prediction and visuals](./issues/06-decide-physics-antiping-and-visuals.md#answer): dynamic lead below 50 to 65 ticks, first predicted hook exit, UDP jitter and matched demo frames. The paired server-position test and DDNet correction comparison are distinct.
+- [05: Network and 0.7](./issues/05-decide-network-07-and-protocol.md#answer): retain executable checksums, exclude example handlers, accept the two-server redirect matrix, normalize world deaths and share addressed notices across Main and Dummy.
+- [01: Scope, verification and delivery order](./issues/01-in-scope-registry-cutoff.md#answer): 50 of 55 groups required, excluding only group 51. Start with networking and audit evidence in wave 7.
 
 - Destination & scope boundary settled in charting session (2026-12-25): target is ≥ 90% **Verified Groups** across **In-Scope Core** on Linux/Vulkan; canonical terms recorded in [`GLOSSARY.md`](../../GLOSSARY.md).
-- [02: Research DDNet checksum protocol and 0.7 Sv_ServerSettings/Sv_GameMsg gaps](./issues/02-research-protocol-checksum-and-07.md): `NETMSG_CHECKSUM_*` (C++ antibot attestation) and `MyOwn*` are dead/impossible in Rust; surfaced 6 concrete 0.7 `Sv_KillMsg`/`Sv_ServerSettings`/Dummy gaps ([notes](./research/02-protocol-checksum-and-07.md)).
-- [03: Research AntiPing prediction horizon, teleport/turret ambiguity, and CFlow](./issues/03-research-antiping-and-cflow.md): `CFlow` is dead upstream and teleporters/turrets have no parity gap; real gaps are 25-tick vs 50–65-tick horizon, particle foreground z-order, and `ReconstructSmokeTrail` ([notes](./research/03-antiping-and-cflow.md)).
+- [02: Protocol research](./issues/02-research-protocol-checksum-and-07.md) identified six 0.7 scenarios and the `MyOwn*` examples. [0.10.50](../../docs/PORT-LOG.md#редактор-звук-карт-и-контрольные-суммы-протокола-в-01050) implemented checksum replies over the Rivive executable. Compatibility with DDNet C++ memory layout remains a separate question.
+- [03: AntiPing and CFlow](./issues/03-research-antiping-and-cflow.md): see [06](./issues/06-decide-physics-antiping-and-visuals.md#comments) for the strict prediction bound, ambiguous hook teleports and visual checks.
 - [04: Research missing console commands and 38 settings from INTERFACES.md](./issues/04-research-commands-and-settings-audit.md): 15/38 settings are out-of-scope, 3 are P1 (`cl_timeout_seed`, `ui_color`, `ui_close_window_after_changing_setting`), `leak_ip_address_to_all_servers` is P2, and 42/51 `MENUS.md` gaps are false positives ([notes](./research/04-commands-and-settings-audit.md)).
 
 ## Not yet specified
 
-- Wave ordering and grouping of the remaining **Partial Groups** (browser/social groups 12–16, input/touch/gamepad 30–31, camera/HUD/chat/votes/stats 32–40, audio/profiles/demos/ghosts/MP4/screenshots 42–48, local server & notifications 50, 52–56, plus asset/skin/display edge cases from `docs/PORT.md`): graduates into concrete tickets once [01: Define In-Scope Core cutoff and Verified Group criteria](./issues/01-in-scope-registry-cutoff.md) locks the exact denominator and verification bar.
+- Assign individual scenarios to the agreed waves, including cross-cutting groups such as notifications and MP4 export.
 - Engineering environment guardrails (CI / clippy / test hooks via `/retro`) to prevent regressions once `/implement-spec` waves begin.
 
 ## Out of scope

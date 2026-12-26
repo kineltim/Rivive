@@ -60,8 +60,10 @@ pub(super) const PACKED_COLORS: &[&str] = &[
     "cl_hook_coll_color_tee_coll",
     "cl_hook_coll_tip_color",
     "cl_chat_background_color",
+    "ui_color",
 ];
-const DEFAULT_COLORS: [u32; 5] = [65407, 6401973, 2817919, 2150367104, 201326592];
+const DEFAULT_COLORS: [u32; PACKED_COLORS.len()] =
+    [65407, 6401973, 2817919, 2150367104, 201326592, 0xe4a046af];
 fn color_max(i: usize) -> u32 {
     if i >= 3 { u32::MAX } else { 0xffffff }
 }
@@ -72,7 +74,7 @@ macro_rules! options {
         #[derive(Debug,PartialEq,Clone)]
         pub(super) struct Settings {
             pub plates: Plates,
-            pub packed_colors:[u32;5],
+            pub packed_colors:[u32;PACKED_COLORS.len()],
             $(pub $name: u8,)*
         }
         impl Default for Settings {
@@ -164,6 +166,18 @@ pub(super) fn ping_color(ms: i32) -> Color {
     skin::hsl((300 - ms.clamp(0, 300)) as f32 / 1000., 1., 0.5)
 }
 impl Settings {
+    pub(super) fn menu_color(&self, active: bool) -> Color {
+        let packed = self.packed_colors[5];
+        let [r, g, b, _] = settings::color(packed as i32).0;
+        let scale = if active { 0.2 } else { 0.5 };
+        let alpha = (packed >> 24) as f32 / 255.;
+        Color([
+            r * scale,
+            g * scale,
+            b * scale,
+            if active { alpha } else { alpha * 0.8 },
+        ])
+    }
     pub(super) fn chat_background(&self, fade: f32) -> Color {
         let color = self.packed_colors[4];
         settings::color(color as i32).with_alpha((color >> 24) as f32 / 255. * fade)

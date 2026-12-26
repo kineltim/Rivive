@@ -118,7 +118,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --test server -
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test sixup -- --ignored --nocapture
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::dummy -- --include-ignored --nocapture
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --bin rivive console_on_original_server -- --ignored --nocapture
-DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::network -- --include-ignored
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::network -- --include-ignored --test-threads=1
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test live_demo -- --ignored
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server DDNET_DEMO_EXTRACT_CHAT=/tmp/rv-demo-tools/demo_extract_chat cargo test --locked --release --test demo -- --ignored --nocapture
 ```
@@ -151,7 +151,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | `RIVIVE_FAST_CONSOLE=1 bash tests/zoom_gui.sh ./rivive` | Пределы масштаба, сброс, привязка и быстрая последовательность команд `F1` на сервере 0.7 |
 | `bash tests/network_gui.sh ./rivive` | Консоль `F1`, RCON `F2` и отсутствие пароля в дампах |
 | `bash tests/config_gui.sh ./rivive` | Профили `.cfg`, перезапуск, масштаб и сброс управления Dummy на 0.7 |
-| `bash tests/config_reference.sh ./rivive` | Сверка границ и начальных значений 182 числовых настроек с DDNet в [BINDINGS.md](BINDINGS.md) |
+| `bash tests/config_reference.sh ./rivive` | Сверка границ и начальных значений 228 числовых настроек с DDNet в [BINDINGS.md](BINDINGS.md) |
 | `bash tests/prediction_gui.sh ./rivive /tmp/rivive-prediction` | RTT, задержка UDP 88 мс в каждую сторону и кадры прыжка. Для аппаратного прогона задайте `RIVIVE_TEST_GAMESCOPE=1` |
 | `DDNET_VIDEO_CHECK=1 bash tests/alert_gui.sh ./rivive` | Закрытие важных предупреждений и сравнение двух экспортов MP4 |
 | `bash tests/notifications_gui.sh` | Уведомления D-Bus по интерфейсу `org.freedesktop.Notifications` с локальным сервером |

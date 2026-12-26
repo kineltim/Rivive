@@ -14,9 +14,9 @@ pub(super) fn server_password(line: &str) -> bool {
 pub(super) fn sensitive(line: &str) -> bool {
     if server_password(line)
         || line.split(';').any(|part| {
-            part.split_whitespace()
-                .next()
-                .is_some_and(|s| s.eq_ignore_ascii_case("whisper"))
+            part.split_whitespace().next().is_some_and(|s| {
+                s.eq_ignore_ascii_case("whisper") || s.eq_ignore_ascii_case("cl_timeout_seed")
+            })
         })
     {
         return true;
@@ -179,6 +179,7 @@ mod tests {
             "status; whisper 5 private_test",
             r#"status; rcon_login "my admin" private_test"#,
             "rcon sv_rcon_password private_test",
+            "status; cl_timeout_seed private_test",
             "mc;rcon auth_add pilot admin private_test",
         ] {
             a.console.replace(text.into());

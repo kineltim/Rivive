@@ -59,6 +59,21 @@ pub enum PlayerVote {
 }
 
 impl Client {
+    /// Deliver only addressed 0.7 announcements from the other tee's latest
+    /// network update. Keep recordings and server-wide notices per connection.
+    pub fn receive_partner_notices(&mut self, partner: &mut Client) -> Result<()> {
+        if self.connection_id == partner.connection_id
+            && self.is_dummy != partner.is_dummy
+            && self.map_generation == partner.map_generation
+            && let Some(session) = &mut partner.sixup
+        {
+            for message in session.personal.drain(..) {
+                self.message(true, Reader(&message.0))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Settings are advertised per 0.7 connection. Missing metadata must not
     /// disable controls on legacy servers or during the initial handshake.
     pub fn server_settings7(&self) -> Option<crate::ServerSettings7> {
@@ -414,6 +429,62 @@ impl Client {
 mod tests {
     use super::*;
     #[test]
+    fn partner_notices_follow_control_without_repeating_shared_chat() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        for control_dummy in [false, true] {
+            let mut main = Client::connect(
+                socket.local_addr()?,
+                Config {
+                    sixup: true,
+                    ..Default::default()
+                },
+            )?;
+            main.state = State::Online;
+            let mut dummy = main.connect_dummy()?;
+            main.state = State::Connecting;
+            let (active, partner) = if control_dummy {
+                (&mut dummy, &mut main)
+            } else {
+                (&mut main, &mut dummy)
+            };
+            let event = |kind| Message::game(21).int(kind);
+            for (client, other) in [(&mut *active, false), (&mut *partner, true)] {
+                let mut packets = vec![(Some(1), event(3))];
+                if other {
+                    packets.extend([
+                        (
+                            Some(2),
+                            Message::game(19).int(1).int(0).int(0).int(0).int(0),
+                        ),
+                        (Some(3), event(1)),
+                        (Some(4), event(7).int(1)),
+                        (None, event(1)),
+                    ]);
+                }
+                client
+                    .net
+                    .0
+                    .as_mut()
+                    .unwrap()
+                    .loopback_messages(&socket, &packets)?;
+                client.update(&Input::default())?;
+            }
+            active.receive_partner_notices(partner)?;
+            active.receive_partner_notices(partner)?;
+            assert_eq!(active.messages.len(), 2);
+            assert!(active.messages[0].contains("Teams have been balanced"));
+            assert!(active.messages[1].contains("Invalid spectator id used"));
+            assert!(active.messages.iter().all(|line| line.count == 1));
+            assert_eq!(
+                active.broadcast.as_ref().unwrap().0,
+                "You were moved to the blue team due to team balancing"
+            );
+            assert_eq!(active.drain_server_text().count(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn server_triggered_map_sounds() -> Result<()> {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
         let mut client = Client::connect(
@@ -586,7 +657,7 @@ mod tests {
         assert_eq!(c.race.server_best, Some(61059));
         assert!(c.messages.back().unwrap().contains("01:01.059"));
         assert!(c.race.split.is_some());
-        let kill = Message::game(5).int(0).int(0).int(-2).int(0);
+        let kill = Message::game(5).int(-1).int(0).int(-2).int(0);
         c.net
             .0
             .as_mut()

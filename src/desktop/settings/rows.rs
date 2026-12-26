@@ -64,6 +64,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_reconnect_full,"Retry full server after (s)","Повтор при заполнении (с)",0,600;
                 cl_reconnect_timeout,"Retry after timeout (s)","Повтор после таймаута (с)",0,600;
                 conn_timeout,"Connection timeout (s)","Таймаут соединения (с)",5,1000;
+                ui_close_window_after_changing_setting,"Close after calling an option vote","Закрывать меню после голосования за настройку";
                 conn_resend_requests_per_second,"Resend replies per second (0 = unlimited)","Ответы на запрос повтора в секунду (0 — без лимита)",0,1000;
                 cl_port,"Player UDP port (0 = auto)","UDP-порт игрока (0 — авто)",0,65535;
                 cl_dummy_port,"Dummy UDP port (0 = auto)","UDP-порт Dummy (0 — авто)",0,65535;
@@ -250,6 +251,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 gfx_text_overlay,"Minimum tile label size (px)","Порог подписей тайлов (пкс)",1,100;
                 gfx_noclip,"Ignore map group clipping","Без обрезки групп карты";
                 dbg_render_group_clips,"Show group clipping bounds","Границы обрезки групп";
+                ui_color,"UI color (HSLA)","Цвет меню (HSLA)",i32::MIN,i32::MAX;
             }
         }
         7 => {
@@ -346,8 +348,26 @@ impl Row {
         };
         ((self.min as f32 + 25.).ln(), (max as f32 + 25.).ln())
     }
+    // DDNet adds an extra stop above 1000 for unlimited, stored as zero.
+    pub(super) fn infinite_min(&self) -> Option<i32> {
+        match self.key {
+            "gfx_refresh_rate" | "cl_refresh_rate" => Some(10),
+            "cl_auto_demo_max"
+            | "cl_auto_screenshot_max"
+            | "cl_auto_statboard_screenshot_max"
+            | "cl_auto_csv_max" => Some(1),
+            _ => None,
+        }
+    }
     pub(super) fn fraction(&self, value: i32) -> f32 {
-        if self.logarithmic() {
+        if let Some(min) = self.infinite_min() {
+            let n = if value == 0 {
+                1001
+            } else {
+                value.clamp(min, 1001)
+            };
+            (n - min) as f32 / (1001 - min) as f32
+        } else if self.logarithmic() {
             let (low, high) = self.scale();
             (((value as f32 + 25.).ln() - low) / (high - low)).clamp(0., 1.)
         } else {
@@ -356,7 +376,10 @@ impl Row {
     }
     pub(super) fn absolute(&self, fraction: f32) -> i32 {
         let t = fraction.clamp(0., 1.);
-        if self.logarithmic() {
+        if let Some(min) = self.infinite_min() {
+            let n = min + (t * (1001 - min) as f32).round() as i32;
+            if n == 1001 { 0 } else { n }
+        } else if self.logarithmic() {
             let (low, high) = self.scale();
             (low + t * (high - low)).exp().round() as i32 - 25
         } else {
@@ -368,6 +391,23 @@ impl Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unlimited_is_the_last_stop() {
+        for (key, min, max) in [
+            ("gfx_refresh_rate", 10, 10000),
+            ("cl_refresh_rate", 10, 10000),
+            ("cl_auto_csv_max", 1, 1000),
+        ] {
+            let row = Row::new(key, "", 0, max);
+            assert_eq!(row.absolute(0.), min);
+            assert_eq!(row.absolute(1.), 0);
+            assert_eq!(row.fraction(0), 1.);
+            assert_eq!(row.fraction(max), if max > 1000 { 1. } else { 0.999 });
+            for n in min..=1000 {
+                assert_eq!(row.absolute(row.fraction(n)), n);
+            }
+        }
+    }
     #[test]
     fn original_logarithmic_scales() {
         for (key, min, max, end) in [

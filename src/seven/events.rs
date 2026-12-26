@@ -107,8 +107,9 @@ impl Session {
 
     // The capture event carries both a sound and an announcement. Deliver the
     // pair in order to live play, record6 and the native 0.7 demo reader.
-    pub(super) fn game_message(&self, mut r: Reader<'_>) -> Result<[Option<Message>; 2]> {
-        let msg = match r.int()? {
+    pub(super) fn game_message(&mut self, mut r: Reader<'_>) -> Result<[Option<Message>; 2]> {
+        let kind = r.int()?;
+        let msg = match kind {
             0 => chat("Teams were swapped"),
             1 => chat("Invalid spectator id used"),
             2 => chat("Teams were shuffled"),
@@ -149,6 +150,10 @@ impl Session {
             )),
             _ => return Ok([None, None]),
         };
+        // SPEC_INVALIDID and TEAM_BALANCE_VICTIM target one connection.
+        if matches!(kind, 1 | 7) {
+            self.personal.push(Message(msg.0.clone()));
+        }
         Ok([Some(msg), None])
     }
 }
@@ -274,6 +279,28 @@ mod tests {
         assert!(!s.profiles.contains_key(&1));
         assert!(messages(&mut s, Message::game(20).int(2).string("").int(1))?.is_empty());
         assert!(!s.profiles.contains_key(&2));
+        Ok(())
+    }
+
+    #[test]
+    fn kill_translation_preserves_special_and_normalizes_world_deaths() -> Result<()> {
+        let mut s = Session::default();
+        let kill = |killer, victim| Message::game(5).int(killer).int(victim).int(-2).int(3);
+        for (killer, expected) in [(-2, 8), (-1, 8), (0, 0), (12, 12)] {
+            assert_eq!(
+                messages(&mut s, kill(killer, 8))?,
+                [Message::game(4).int(expected).int(8).int(-2).int(3).0]
+            );
+        }
+        for bad in [
+            kill(-3, 8),
+            kill(128, 8),
+            kill(1, -1),
+            kill(1, 128),
+            Message::game(5).int(-1),
+        ] {
+            assert!(messages(&mut s, bad)?.is_empty());
+        }
         Ok(())
     }
 

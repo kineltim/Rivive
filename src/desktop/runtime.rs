@@ -152,10 +152,11 @@ impl Session {
                 editor.status = e.to_string();
             }
         }
-        app.keys.dt = now.duration_since(self.last_frame).as_secs_f32();
+        let frame_time = now.duration_since(self.last_frame);
+        app.keys.dt = frame_time.as_secs_f32();
         app.keys.sub_tick_aiming = app.options.cl_sub_tick_aiming != 0;
         self.last_frame = now;
-        app.step_benchmark(app.keys.dt);
+        app.step_benchmark(now, frame_time);
         app.sync_network_log();
         let cursor = app.keys.cursor;
         app.update_touch();

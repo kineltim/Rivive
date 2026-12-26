@@ -24,6 +24,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "br_max_requests",
     "br_cached_best_serverinfo_url",
     "password",
+    "cl_timeout_seed",
     "spectate",
     "spec_lock",
     "spectate_next",
@@ -314,10 +315,8 @@ enum Prompt {
     Remote,
 }
 struct Benchmark {
-    limit: f64,
-    elapsed: f64,
-    path: std::path::PathBuf,
-    frames: Vec<f32>,
+    until: Instant,
+    output: std::io::BufWriter<std::fs::File>,
 }
 
 #[derive(Default)]
@@ -799,27 +798,21 @@ impl Console {
 }
 
 impl App {
-    pub(super) fn step_benchmark(&mut self, dt: f32) {
+    pub(super) fn step_benchmark(&mut self, now: Instant, dt: Duration) {
+        use std::io::Write;
         let Some(bench) = &mut self.console.benchmark else {
             return;
         };
-        if dt.is_finite() && dt >= 0. {
-            bench.frames.push(dt * 1000.);
-            bench.elapsed += f64::from(dt);
+        let done = now >= bench.until;
+        let result = writeln!(bench.output, "Frametime {} us", dt.as_micros())
+            .and_then(|_| if done { bench.output.flush() } else { Ok(()) });
+        if done || result.is_err() {
+            self.console.benchmark = None;
+            match result {
+                Ok(()) => self.console.quit = true,
+                Err(e) => self.console.error(format!("benchmark_quit: {e}")),
+            }
         }
-        if bench.elapsed < bench.limit {
-            return;
-        }
-        let bench = self.console.benchmark.take().unwrap();
-        use std::fmt::Write as _;
-        let mut out = String::new();
-        for ms in &bench.frames {
-            let _ = writeln!(out, "{ms:.3}");
-        }
-        if let Err(e) = std::fs::write(&bench.path, out) {
-            self.console.error(format!("benchmark_quit: {e}"));
-        }
-        self.console.quit = true;
     }
 
     fn toggle_console(&mut self, remote: bool, close: bool) {
@@ -852,7 +845,7 @@ impl App {
     // appending the next line, and preserve the order of cursor edits.
     pub(super) fn console_key_input(&mut self) {
         if (self.keys.console_open
-            || self.keys.pressed(KeyCode::F1)
+            || (self.keys.pressed(KeyCode::F1) && !self.keys.ctrl_pressed(KeyCode::F1))
             || self.keys.pressed(KeyCode::F2))
             && !self.keys.other_overlay_open()
             && !self.demo_panel.editing()
@@ -994,11 +987,15 @@ impl App {
                     !file.is_empty() && !file.chars().any(char::is_control),
                     "benchmark_quit <seconds> <file>"
                 );
+                ensure!(
+                    self.console.benchmark.is_none(),
+                    "benchmark already running"
+                );
+                let output = std::fs::File::create(file)
+                    .with_context(|| format!("benchmark_quit: {file}"))?;
                 self.console.benchmark = Some(Benchmark {
-                    limit: f64::from(seconds),
-                    elapsed: 0.,
-                    path: std::path::PathBuf::from(file),
-                    frames: Vec::new(),
+                    until: Instant::now() + Duration::from_secs(seconds as u64),
+                    output: std::io::BufWriter::new(output),
                 });
                 self.console
                     .print(format!("benchmark_quit  {seconds} s  ->  {file}"));
@@ -1136,6 +1133,21 @@ impl App {
                 } else {
                     "cl_languagefile  \"\""
                 });
+            }
+            "cl_timeout_seed" => {
+                if !arg.is_empty() {
+                    let value = binds::decode_argument(arg);
+                    ensure!(
+                        value.len() < 64 && !value.chars().any(char::is_control),
+                        "invalid timeout seed"
+                    );
+                    self.config.timeout_seed = if value.is_empty() {
+                        uuid::Uuid::new_v4().simple().to_string()
+                    } else {
+                        value
+                    };
+                }
+                self.console.print("cl_timeout_seed  ********");
             }
             "password" => {
                 if !arg.is_empty() {
@@ -2201,6 +2213,17 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_f1_reaches_controls_before_the_console() {
+        let mut a = app();
+        a.keys.press(KeyCode::ControlLeft, false, None);
+        key(&mut a, KeyCode::F1, None);
+        a.keys.release_key(KeyCode::ControlLeft);
+        assert!(!a.keys.console_open);
+        a.controls_input();
+        assert!(a.keys.bind_open);
+    }
+
+    #[test]
     fn console_lines_keep_event_order_between_frames() {
         let mut a = app();
         key(&mut a, KeyCode::F1, None);
@@ -2513,18 +2536,27 @@ mod tests {
         assert!(a.console.benchmark.is_none());
         assert!(!a.console.quit);
         let path = std::env::temp_dir().join(format!("rivive-bench-{}.txt", uuid::Uuid::new_v4()));
+        assert!(
+            a.command(&format!("benchmark_quit 1 {}/bad.txt", path.display()))
+                .is_err()
+        );
+        assert!(a.console.benchmark.is_none() && !a.console.quit);
         a.command(&format!("benchmark_quit 1 \"{}\"", path.display()))?;
-        assert!(a.console.benchmark.is_some());
+        let until = a.console.benchmark.as_ref().unwrap().until;
+        assert!(path.is_file());
         assert!(!a.console.quit);
-        a.step_benchmark(0.4);
+        a.step_benchmark(
+            until - Duration::from_millis(1),
+            Duration::from_micros(16667),
+        );
         assert!(!a.console.quit);
-        a.step_benchmark(0.6);
+        a.step_benchmark(until, Duration::from_micros(1001));
         assert!(a.console.quit);
         assert!(a.console.benchmark.is_none());
         let contents = std::fs::read_to_string(&path)?;
         let _ = std::fs::remove_file(&path);
         let lines: Vec<_> = contents.lines().collect();
-        assert_eq!(lines, ["400.000", "600.000"]);
+        assert_eq!(lines, ["Frametime 16667 us", "Frametime 1001 us"]);
         Ok(())
     }
 

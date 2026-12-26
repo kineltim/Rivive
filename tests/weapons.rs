@@ -1041,6 +1041,10 @@ fn thaw_hammer(slide_off: bool) -> Result<()> {
     let mut end = None;
     let mut early = None;
     let mut sounds = 0;
+    let mut trace = BTreeMap::new();
+    let mut last_pose: Option<(Instant, f32)> = None;
+    let mut worst = 0.;
+    let mut correction = 0;
     while start.elapsed() < Duration::from_secs(8) {
         link.forward(if ready.is_some() { 45 } else { 0 })?;
         let go =
@@ -1067,7 +1071,27 @@ fn thaw_hammer(slide_off: bool) -> Result<()> {
         let Some(ext) = s.extended_get(DDNET_CHARACTER, id) else {
             continue;
         };
+        if go && end.is_none() {
+            let now = Instant::now();
+            let x = c.render_pose(id, now).unwrap().position[0];
+            if let Some((at, prev)) = last_pose {
+                worst = f32::max(worst, (x - prev).abs() - (now - at).as_secs_f32() * 500.);
+            }
+            last_pose = Some((now, x));
+            trace
+                .entry(c.last_input_tick().unwrap())
+                .or_insert(c.character_position(id).unwrap()[0]);
+            if let Some(px) = trace.get(&s.tick) {
+                correction = correction.max((px - c.snapshot_position(id).unwrap()[0]).abs());
+            }
+        }
         if ext[1] > s.tick {
+            if end.is_none() {
+                ensure!(
+                    worst <= 2. && correction <= 2,
+                    "freeze jump: excess={worst}, error={correction}"
+                );
+            }
             end.get_or_insert(ext[1]);
         }
         let Some(thaw) = end else { continue };
@@ -1105,26 +1129,39 @@ fn thaw_hammer(slide_off: bool) -> Result<()> {
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn pseudofly_pair() -> Result<()> {
-    flight(true, false)
+    flight(true, false, false)
+}
+
+#[test]
+#[ignore = "requires DDNET_SERVER and loopback UDP"]
+fn pseudofly_frozen_pair() -> Result<()> {
+    flight(true, false, true)
 }
 
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn pseudofly_remote() -> Result<()> {
-    flight(false, false)
+    flight(false, false, false)
 }
 
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn pseudofly_no_weak_hook() -> Result<()> {
-    flight(true, true)
+    flight(true, true, false)
 }
 
 // Fixed input trace, 18 ticks per swing with two release ticks.
 // Both connections see variable latency. Only a local pair shares inputs.
-fn flight(paired: bool, no_weak: bool) -> Result<()> {
+fn flight(paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
     let mut doc = Document::new(32, 40)?;
     doc.set(34 * 32 + 2, [192, 0])?;
+    if frozen {
+        doc.set_layer_cell(
+            rivive::map::PhysicsLayer::Front,
+            36 * 32 + 2,
+            [9, 0, 0, 0, 0, 0],
+        )?;
+    }
     let (_server, addr) = support::start_map(
         &[if no_weak {
             "sv_no_weak_hook 1"
@@ -1177,6 +1214,7 @@ fn flight(paired: bool, no_weak: bool) -> Result<()> {
     let mut poses = BTreeMap::new();
     let mut max_error = 0;
     let mut first_y = None;
+    let mut errors = Vec::new();
     let mut lift = 0;
     let mut peak = 0f32;
     let mut prev: Option<(Instant, [f32; 2])> = None;
@@ -1195,7 +1233,13 @@ fn flight(paired: bool, no_weak: bool) -> Result<()> {
         }
         let a = lower.last_input_tick().unwrap_or_default();
         let b = upper.last_input_tick().unwrap_or_default();
-        if ms > 1300 {
+        if ms > 1300 && launch.is_none() {
+            if frozen {
+                ensure!(
+                    lower.predicted_freeze().is_some_and(|(_, end, t)| end > t),
+                    "lower tee not frozen"
+                );
+            }
             launch.get_or_insert(a.max(b) + 2);
         }
         let l = launch.map_or(-1, |t| a + 1 - t);
@@ -1212,6 +1256,14 @@ fn flight(paired: bool, no_weak: bool) -> Result<()> {
             ..Default::default()
         })?;
         let control = Input {
+            // A one-tick sideways tap exposes drift on the launch hit.
+            direction: i32::from(frozen && u == 0),
+            wanted_weapon: if frozen { 1 } else { 0 },
+            fire: if frozen && u >= 0 {
+                ((u / 18) * 2 + if u % 18 < 2 { 1 } else { 2 }) & 63
+            } else {
+                0
+            },
             hook: u >= 0 && u % 18 < 16,
             target: [0, 100],
             ..Default::default()
@@ -1256,7 +1308,7 @@ fn flight(paired: bool, no_weak: bool) -> Result<()> {
             let delta = now.duration_since(at).as_secs_f32();
             if delta < 0.01 {
                 steps += 1;
-                let movement = (p[1] - display.position[1]).abs();
+                let movement = (p[1] - display.position[1]).hypot(p[0] - display.position[0]);
                 max_frame = max_frame.max(movement);
                 peak = peak.max(movement - delta * 900.);
             }
@@ -1283,13 +1335,20 @@ fn flight(paired: bool, no_weak: bool) -> Result<()> {
                 cycles += 1;
             }
             if let Some((x, y)) = poses.get(&last) {
-                let err = (actual[1] - x[1]).abs().max((base[1] - y[1]).abs());
+                let distance =
+                    |a: [i32; 2], b: [i32; 2]| ((a[0] - b[0]) as f32).hypot((a[1] - b[1]) as f32);
+                let err = distance(actual, *x).max(distance(base, *y)).ceil() as i32;
+                errors.push(err);
                 max_error = max_error.max(err);
                 samples += 1;
             }
             if last >= t + 96 {
+                errors.sort_unstable();
+                let p95 = errors
+                    .get((errors.len() * 95).div_ceil(100).saturating_sub(1))
+                    .context("no matched flight ticks")?;
                 println!(
-                    "fly paired={paired} no_weak={no_weak}: hits={hits} connected={cycles} lift={lift} drift={off} rope={wire} max_frame={max_frame} excess={peak} raw_error={max_error}"
+                    "fly paired={paired} frozen={frozen} no_weak={no_weak}: hits={hits} connected={cycles} lift={lift} drift={off} rope={wire} max_frame={max_frame} excess={peak} raw_error={max_error} p95={p95}"
                 );
                 ensure!(
                     samples >= 25 && steps >= 100 && cycles >= 12 && attached >= 50 && lift >= 90,
@@ -1298,6 +1357,7 @@ fn flight(paired: bool, no_weak: bool) -> Result<()> {
                 ensure!(wire < 0.01, "detached hook tip {wire}");
                 ensure!(peak <= 12., "abrupt correction in flight, excess {peak}");
                 if paired {
+                    ensure!(*p95 <= 2, "paired p95 error {p95}");
                     ensure!(off == 0, "input timeline split in {off} frames");
                     ensure!(max_error <= 12, "paired flight diverged by {max_error}");
                 }

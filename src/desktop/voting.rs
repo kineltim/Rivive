@@ -60,6 +60,26 @@ enum Choice {
     Close,
     Vote(bool),
     Call(usize),
+    Force,
+}
+
+impl Proposal {
+    fn force(&self, client: &mut Client, reason: &str) -> Result<()> {
+        anyhow::ensure!(self.resolve(client).is_some(), "Vote selection changed");
+        client.rcon_command(&self.force_command(reason))
+    }
+
+    // Both strings may contain console delimiters. Keep each a single RCON argument.
+    fn force_command(&self, reason: &str) -> String {
+        let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        match self {
+            Self::Option(name) => format!("force_vote option {} {}", quote(name), quote(reason)),
+            Self::Player(PlayerVote::Kick, id, _) => {
+                format!("force_vote kick {id} {}", quote(reason))
+            }
+            Self::Player(PlayerVote::Spectate, id, _) => format!("set_team {id} -1"),
+        }
+    }
 }
 
 fn vote_restriction(
@@ -141,12 +161,22 @@ impl App {
             panel.show(c, self.active_client(), &self.keys, self.ru)
         };
         if let Some(choice) = choice {
+            let keep_open = match choice {
+                Choice::Call(_) => self.options.ui_close_window_after_changing_setting == 0,
+                Choice::Force => panel.mode.is_none(),
+                _ => false,
+            };
             let result = if let Some(client) = match &mut self.dummy {
                 Some(d) if d.active => Some(&mut d.client),
                 _ => self.client.as_mut(),
             } {
                 match choice {
                     Choice::Close => Ok(()),
+                    Choice::Force => panel
+                        .pending
+                        .as_ref()
+                        .context("No vote selected")
+                        .and_then(|proposal| proposal.force(client, &panel.reason)),
                     Choice::Vote(yes) => client.vote(yes),
                     Choice::Call(index) => client.call_vote(index, &panel.reason),
                     Choice::Player(kind, id, name) => {
@@ -157,6 +187,11 @@ impl App {
                 Ok(())
             };
             match result {
+                Ok(()) if keep_open => {
+                    panel.pending = None;
+                    panel.reason.clear();
+                    panel.error.clear();
+                }
                 Ok(()) => {
                     self.keys.vote_open = false;
                     self.keys.reset();
@@ -366,6 +401,19 @@ impl Panel {
                     false,
                 ) {
                     self.pending = None;
+                }
+                if client.rcon.authenticated
+                    && self.pending.is_some()
+                    && button(
+                        k,
+                        c,
+                        Rect::new(322., 509., 380., 44.),
+                        tr("RCON: Force vote", "RCON: выполнить без голосования"),
+                        mouse,
+                        false,
+                    )
+                {
+                    return Some(Choice::Force);
                 }
                 text(
                     c,
@@ -621,6 +669,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn force_vote_quotes_arguments_and_uses_player_ids() {
+        let option = Proposal::Option("Map \"A\"; B\\".into());
+        assert_eq!(
+            option.force_command("x\"; y"),
+            r#"force_vote option "Map \"A\"; B\\" "x\"; y""#
+        );
+        let player = |kind| Proposal::Player(kind, 7, "Runner".into());
+        assert_eq!(
+            player(PlayerVote::Kick).force_command("reason here"),
+            "force_vote kick 7 \"reason here\""
+        );
+        assert_eq!(
+            player(PlayerVote::Spectate).force_command(""),
+            "set_team 7 -1"
+        );
+    }
+
+    #[test]
     fn vote_restrictions_cover_enable_disable_and_kick_minimum() {
         use PlayerVote::{Kick, Spectate};
         assert_eq!(vote_restriction(false, false, Some(3), None, false), None);
@@ -750,6 +816,32 @@ mod tests {
             assert_eq!(mode_restriction(a.active_client(), Some(Kick), false), None);
         }
 
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        std::fs::write(
+            server.1.join("test.fifo"),
+            format!("sv_rcon_password {password}\nadd_vote \"Test option\" \"sv_vote_kick 0\"\n"),
+        )?;
+        let proposal = Proposal::Option("Test option".into());
+        until(&mut a, "option", &|a| {
+            proposal.resolve(a.client.as_ref().unwrap()).is_some()
+        })?;
+        let main = a.client.as_mut().unwrap();
+        assert!(proposal.force(main, "test").is_err());
+        main.rcon_auth("", &password)?;
+        until(&mut a, "RCON", &|a| {
+            a.client.as_ref().unwrap().rcon.authenticated
+        })?;
+        let main = a.client.as_mut().unwrap();
+        assert!(
+            Proposal::Player(Kick, 0, "stale identity".into())
+                .force(main, "")
+                .is_err()
+        );
+        proposal.force(main, "test")?;
+        until(&mut a, "forced setting", &|a| {
+            !a.dummy.as_ref().unwrap().client.player_vote_enabled(Kick)
+        })?;
+        assert!(a.active_client().vote.is_none());
         a.disconnect();
         Ok(())
     }

@@ -128,7 +128,7 @@
 
 ## Настройки
 
-Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 385. Требуют сопоставления по поведению или переноса — 38.
+Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 388. Требуют сопоставления по поведению или переноса — 35.
 
 | Имя в DDNet | Подсказка Rivive | Регистрация в DDNet |
 | --- | --- | --- |
@@ -383,7 +383,7 @@
 | `cl_text_entities_editor` | F1, bind | [config_variables.h#L62](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L62) |
 | `cl_text_entities_size` | F1, bind | [config_variables.h#L61](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L61) |
 | `cl_threadsoundloading` | F1, bind | [config_variables.h#L108](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L108) |
-| `cl_timeout_seed` | — | [config_variables.h#L759](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L759) |
+| `cl_timeout_seed` | F1 | [config_variables.h#L759](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L759) |
 | `cl_touch_controls` | F1, bind | [config_variables.h#L30](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L30), [config_variables.h#L32](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L32) |
 | `cl_unpredicted_shadow` | F1, bind | [config_variables.h#L732](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L732) |
 | `cl_unpredicted_shadow_alpha` | F1, bind | [config_variables.h#L733](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L733) |
@@ -543,8 +543,8 @@
 | `snd_volume` | F1, bind | [config_variables.h#L401](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L401) |
 | `stdout_output_level` | — | [config_variables.h#L336](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L336) |
 | `steam_name` | — | [config_variables.h#L331](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L331) |
-| `ui_close_window_after_changing_setting` | — | [config_variables.h#L242](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L242) |
-| `ui_color` | — | [config_variables.h#L237](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L237) |
+| `ui_close_window_after_changing_setting` | F1, bind | [config_variables.h#L242](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L242) |
+| `ui_color` | F1 | [config_variables.h#L237](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L237) |
 | `ui_colorize_gametype` | F1, bind | [config_variables.h#L240](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L240) |
 | `ui_colorize_ping` | F1, bind | [config_variables.h#L239](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L239) |
 | `ui_controller_sens` | F1, bind | [config_variables.h#L234](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L234) |

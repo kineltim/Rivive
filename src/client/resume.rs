@@ -1,4 +1,4 @@
-//! Timeout protection stays in memory and is scoped to one resolved endpoint.
+//! Timeout codes are scoped to one resolved endpoint, protocol and player.
 //! The server uses the chat command only after advertising support for it.
 use super::*;
 
@@ -38,15 +38,49 @@ impl RetryReason {
 #[derive(Clone)]
 pub struct Resume {
     peer: SocketAddr,
-    codes: [Uuid; 2],
+    codes: [String; 2],
     pub(super) redirected: bool,
 }
 impl Resume {
-    pub(super) fn new(peer: SocketAddr) -> Self {
+    pub(super) fn new(peer: SocketAddr, seed: &str, sixup: bool) -> Self {
+        // DDNet 20.4 GenerateTimeoutCode, Linux NETADDR including tail padding.
+        let mut addr = [0u8; 24];
+        let kind: u32 = match peer.ip() {
+            std::net::IpAddr::V4(ip) => {
+                addr[4..8].copy_from_slice(&ip.octets());
+                1
+            }
+            std::net::IpAddr::V6(ip) => {
+                addr[4..20].copy_from_slice(&ip.octets());
+                2
+            }
+        };
+        addr[..4].copy_from_slice(&(kind | (u32::from(sixup) << 5)).to_le_bytes());
+        addr[20..22].copy_from_slice(&peer.port().to_le_bytes());
+        let codes = ["normal", "dummy"].map(|role| {
+            if seed.is_empty() {
+                return Uuid::new_v4().simple().to_string();
+            }
+            let digest = md5::Md5::new()
+                .chain_update(role)
+                .chain_update([0])
+                .chain_update(seed)
+                .chain_update([0])
+                .chain_update(addr)
+                .finalize();
+            const VALUES: &[u8] = b"ABCDEFGHKLMNPRSTUVWXYZabcdefghjkmnopqt23456789";
+            let mut code = String::with_capacity(16);
+            for &pair in digest.as_chunks::<2>().0 {
+                let n = usize::from(u16::from_le_bytes(pair) % 2048);
+                code.push(VALUES[n / VALUES.len()] as char);
+                code.push(VALUES[n % VALUES.len()] as char);
+            }
+            code
+        });
         Self {
             peer,
             redirected: false,
-            codes: [Uuid::new_v4(), Uuid::new_v4()],
+            codes,
         }
     }
     pub fn reconnect(&self, mut config: Config) -> Result<Client> {
@@ -88,8 +122,8 @@ impl JoinSettings {
             self.eye_duration.clamp(1, 999999)
         ))
     }
-    fn message(&self, code: Uuid, slot: usize) -> String {
-        let mut line = format!("timeout {}", code.simple());
+    fn message(&self, code: &str, slot: usize) -> String {
+        let mut line = format!("timeout {code}");
         let eye = self.eyes[slot];
         if eye != 0
             && let Some(expr) = self.expression(eye)
@@ -147,7 +181,7 @@ impl Client {
         self.post_frames = self.post_frames.saturating_add(1);
         if self.post_frames == 51 && self.supports_timeout {
             let slot = usize::from(self.is_dummy);
-            let line = self.config.join.message(self.resume.codes[slot], slot);
+            let line = self.config.join.message(&self.resume.codes[slot], slot);
             self.say(&line, false)?;
         }
         Ok(())
@@ -158,10 +192,23 @@ impl Client {
 mod tests {
     use super::*;
     #[test]
+    fn timeout_code_is_stable_and_scoped() {
+        let codes =
+            |addr: &str, seven| Resume::new(addr.parse().unwrap(), "Rivive-test", seven).codes;
+        let main = codes("127.0.0.1:8303", false);
+        assert_eq!(main, ["AfL2b6cjAUPgPnFa", "fqAjZS2GSd2NndT2"]);
+        assert_eq!(
+            codes("[::1]:8303", true),
+            ["cmo24LHm8XafVSjF", "e62ANP4pjmCZRBTG"]
+        );
+        assert_ne!(main, codes("127.0.0.1:8304", false));
+        assert_ne!(main, codes("127.0.0.1:8303", true));
+    }
+    #[test]
     fn separate_expressions_and_command_share_one_timeout_packet() {
-        let code = Uuid::nil();
+        let code = "example";
         let mut settings = JoinSettings::default();
-        let timeout = format!("timeout {}", code.simple());
+        let timeout = format!("timeout {code}");
         assert_eq!(settings.message(code, 0), format!("/{timeout}"));
         settings.eyes = [2, 0];
         assert_eq!(settings.message(code, 1), format!("/mc;{timeout}"));

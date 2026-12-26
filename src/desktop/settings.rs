@@ -106,7 +106,10 @@ impl App {
         if key == "snd_enable_music" && v == 1 && self.levels.music == 0 {
             self.levels.music = 15;
         }
-        if matches!(key, "cl_hook_coll_tip_color" | "cl_chat_background_color") {
+        if matches!(
+            key,
+            "cl_hook_coll_tip_color" | "cl_chat_background_color" | "ui_color"
+        ) {
             if let Err(e) = self.command(&format!("{key} {}", v as u32)) {
                 self.settings.error = e.to_string();
             }
@@ -139,11 +142,15 @@ impl App {
         let c = &r.canvas;
         let tr = language(self.ru);
         let tab = self.options.ui_settings_page as usize;
-        c.rounded(Rect::new(27., 35., 772., 649.), 15., BLACK.with_alpha(0.74));
+        c.rounded(
+            Rect::new(27., 35., 772., 649.),
+            15.,
+            self.hud.menu_color(true),
+        );
         c.rounded(
             Rect::new(804., 35., 193., 649.),
             15.,
-            BLACK.with_alpha(0.45),
+            self.hud.menu_color(false),
         );
         text(c, tr("Settings", "Настройки"), 53., 83., 29, WHITE);
         let (en, ru) = TABS[tab];
@@ -598,6 +605,22 @@ impl App {
         if matches!(tab, 1 | 3) {
             self.file_buttons(c, m, tab == 3);
         }
+        if tab == 8
+            && button(
+                &self.keys,
+                c,
+                Rect::new(388., 607., 388., 39.),
+                tr(
+                    "New random timeout code",
+                    "Новый случайный код восстановления",
+                ),
+                m,
+                false,
+            )
+            && let Err(e) = self.command("reset cl_timeout_seed")
+        {
+            self.settings.error = e.to_string();
+        }
         let preview = tab == 4 && matches!(self.settings.sub, 3 | 5);
         if preview {
             self.preview_lines(c, m, &items);
@@ -607,7 +630,7 @@ impl App {
                 c,
                 hint,
                 270.,
-                if matches!(tab, 1 | 3 | 7) || preview {
+                if matches!(tab, 1 | 3 | 7 | 8) || preview {
                     665.
                 } else {
                     635.
@@ -756,7 +779,7 @@ impl App {
         }
         let tip = matches!(
             row.key,
-            "cl_hook_coll_tip_color" | "cl_chat_background_color"
+            "cl_hook_coll_tip_color" | "cl_chat_background_color" | "ui_color"
         );
         if row.max == 0xffffff || tip {
             let tr = language(self.ru);
@@ -772,6 +795,8 @@ impl App {
             }
             let tint = if row.key.ends_with("_body") || row.key.ends_with("_feet") {
                 skin::tint(value)
+            } else if tip {
+                color(value).with_alpha((value as u32 >> 24) as f32 / 255.)
             } else {
                 color(value)
             };
@@ -859,6 +884,8 @@ impl App {
         }
         let label = if editing {
             fit(c, &self.settings.draft, 78., 16)
+        } else if value == 0 && row.infinite_min().is_some() {
+            "∞".into()
         } else {
             value.to_string()
         };
@@ -875,6 +902,15 @@ impl App {
         }
         let next = if self.settings.drag == Some((row.key, 0)) {
             row.absolute((m.x - track.x) / track.w)
+        } else if let Some(min) = row.infinite_min() {
+            match (dec, inc, value) {
+                (true, _, 0) => 1000,
+                (_, true, 1000) => 0,
+                (_, true, 0) => 0,
+                (true, _, n) => (n - 1).max(min.min(n)),
+                (_, true, n) => (n + 1).clamp(min, row.max),
+                _ => value,
+            }
         } else {
             (value + i32::from(inc) - i32::from(dec)).clamp(row.min, row.max)
         };

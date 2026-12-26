@@ -60,6 +60,12 @@ impl Preferences {
         let v = &self.0;
         app.hud.load(v);
         app.options.load(v);
+        if let Some(seed) = v["cl_timeout_seed"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() < 64 && !s.chars().any(char::is_control))
+        {
+            app.config.timeout_seed = seed.to_owned();
+        }
         if let Some(url) = v["cl_map_download_url"].as_str() {
             let _ = app.config.map_download.set_base(url);
         }
@@ -430,6 +436,7 @@ impl Preferences {
         let Some(path) = path() else { return Ok(()) };
         let v = &mut self.0;
         Self::collect(app, v);
+        v["cl_timeout_seed"] = json!(app.config.timeout_seed);
         if let Some(obj) = v.as_object_mut() {
             obj.remove("cl_save_settings");
             obj.remove("password");
@@ -437,8 +444,19 @@ impl Preferences {
         }
         fs::create_dir_all(path.parent().unwrap())?;
         let temp = path.with_extension(uuid::Uuid::new_v4().to_string());
-        fs::write(&temp, serde_json::to_vec_pretty(v)?)?;
-        if let Err(e) = fs::rename(&temp, path) {
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp)?;
+        use std::io::Write;
+        if let Err(e) = file
+            .write_all(&serde_json::to_vec_pretty(v)?)
+            .and_then(|_| fs::rename(&temp, path))
+        {
             let _ = fs::remove_file(temp);
             return Err(e.into());
         }
@@ -465,6 +483,41 @@ mod tests {
         assert_eq!(a.zoom_target(), 1.);
         Preferences(v).apply(&mut a);
         assert_eq!(a.zoom_target(), far);
+        Ok(())
+    }
+    #[test]
+    fn timeout_seed_is_private_and_reset_rotates_it() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, false);
+        Preferences(json!({"cl_timeout_seed":"saved"})).apply(&mut a);
+        assert_eq!(a.config.timeout_seed, "saved");
+        a.command("cl_timeout_seed local-test")?;
+        assert!(
+            a.command(&format!("cl_timeout_seed {}", "x".repeat(64)))
+                .is_err()
+        );
+        assert_eq!(a.config.timeout_seed, "local-test");
+        assert!(Preferences::panel(&a).get("cl_timeout_seed").is_none());
+        a.command("reset cl_timeout_seed")?;
+        assert_ne!(a.config.timeout_seed, "local-test");
+        assert!(!a.config.timeout_seed.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn menu_color_and_vote_policy_survive_restart_and_reset() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        a.command("ui_color 0x8000ff80")?;
+        a.command("ui_close_window_after_changing_setting 0")?;
+        let mut v = json!({});
+        Preferences::collect(&a, &mut v);
+        a.command("reset ui_color")?;
+        a.command("reset ui_close_window_after_changing_setting")?;
+        assert_eq!(a.hud.packed_colors[5], 0xe4a046af);
+        assert_eq!(a.options.ui_close_window_after_changing_setting, 1);
+        Preferences(v).apply(&mut a);
+        assert_eq!(a.options.ui_close_window_after_changing_setting, 0);
+        assert_eq!(a.hud.packed_colors[5], 0x8000ff80);
+        assert_eq!(a.hud.menu_color(true).0[3], 128. / 255.);
+        assert_eq!(a.hud.menu_color(false).0[3], 128. / 255. * 0.8);
         Ok(())
     }
     #[test]

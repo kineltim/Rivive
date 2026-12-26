@@ -2,7 +2,6 @@
 //! the server's reckoning tick without modifying the delta base.
 use crate::{Input, codec::Reader, map::Map};
 use anyhow::Result;
-pub(crate) const MAX_PREDICTION_TICKS: i32 = 25;
 mod contacts;
 use contacts::Contacts;
 mod entities;
@@ -318,7 +317,12 @@ impl Hook {
                     let t = i as f32 / steps as f32;
                     let p = std::array::from_fn(|k| self.pos[k] + delta[k] * t);
                     if let Some(&[number, 15]) = map.tele.get(index(map, p[0], p[1])) {
-                        if let Some(dest) = map.exit(number, 27) {
+                        let dest = if PREVIEW {
+                            map.exit(number, 27)
+                        } else {
+                            map.hook_exits.get(&number).copied()
+                        };
+                        if let Some(dest) = dest {
                             exit = Some(dest);
                             end = p;
                             break;
@@ -402,6 +406,7 @@ pub(crate) struct Body {
     just_thawed: bool,
     predict_freeze: bool,
     move_in_freeze: bool,
+    previous_tile_pos: Option<[f32; 2]>,
     zone_override: Option<u8>,
     checkpoint: u8,
     refill: bool,
@@ -431,6 +436,7 @@ impl Body {
             just_thawed: false,
             predict_freeze: true,
             move_in_freeze: false,
+            previous_tile_pos: None,
             zone_override: None,
             checkpoint: 0,
             refill: false,
@@ -537,7 +543,6 @@ impl Body {
         dash: Option<ninja::Dash>,
     ) {
         let t = &tune.0;
-        let start = self.peer();
         if let Some(dash) = dash {
             self.dash(dash, map, tune);
         }
@@ -560,7 +565,13 @@ impl Body {
             if let Some(&boost) = map.speedup.get(index(map, self.x, self.y)) {
                 self.speedup(boost, tune);
             }
+            // DDRacePostCoreTick visits the previous movement segment before
+            // TickDeferred moves the tee. Entering freeze still allows this tick's input.
+            let from = self.previous_tile_pos.unwrap_or([self.x, self.y]);
+            self.race_tiles(map, from, switches);
+            self.previous_tile_pos = Some([self.x, self.y]);
         }
+        let start = self.peer();
         self.restrict(map, switches);
         self.wall = false;
         let speed = self.vx.hypot(self.vy) * 50.;
@@ -569,9 +580,6 @@ impl Body {
         self.vy = self.vy.clamp(-100., 100.);
         self.move_box(map, tune);
         self.collide_path(start, peers, tune);
-        if !peers.is_empty() || input.is_some() {
-            self.race_tiles(map, start.pos, switches);
-        }
         self.hook.quantize();
         self.x = self.x.round();
         self.y = self.y.round();
@@ -922,6 +930,28 @@ mod race_tests {
         assert!(b.vx < -4. && b.x < 48.);
     }
     #[test]
+    fn freeze_entry_preserves_input_until_post_core_tick() {
+        let (mut map, tune, mut b) = setup();
+        map.tiles[50] = 9;
+        b.x = 62.;
+        b.vx = 5.;
+        let input = Input {
+            direction: 1,
+            ..Default::default()
+        };
+        b.tick = 100;
+        b.step(&map, &tune, Some(input), &[]);
+        assert!(b.x >= 64.);
+        assert_eq!(b.freeze_end, 0);
+        b.tick += 1;
+        b.step(&map, &tune, Some(input), &[]);
+        assert_eq!((b.direction, b.freeze_start), (1, 101));
+        b.tick += 1;
+        b.step(&map, &tune, Some(input), &[]);
+        assert_eq!(b.direction, 0);
+    }
+
+    #[test]
     fn crossing_tiles_and_deterministic_portals() {
         let (mut map, tune, mut b) = setup();
         map.tiles[50] = 9;
@@ -952,6 +982,9 @@ mod race_tests {
         map.tele[61] = [2, 27];
         map.index_exits();
         assert_eq!(map.exit(2, 27), None);
+        let (_, _, mut tee) = setup();
+        tee.step(&map, &tune, Some(AIM), &[]);
+        assert_eq!(tee.hook.portal, Some([[128., 80.], [400., 80.]]));
         let path = tune
             .hook_path(&map, [48, 80], [1, 0], b.peer(), &[])
             .unwrap();

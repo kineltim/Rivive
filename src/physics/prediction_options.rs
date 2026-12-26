@@ -61,6 +61,23 @@ impl PredictionOptions {
     pub(crate) fn margin(self) -> i32 {
         self.cl_prediction_margin
     }
+    pub(crate) fn with_server_margin(mut self, sync_weapon_input: bool) -> Self {
+        if !sync_weapon_input {
+            self.cl_prediction_margin = 10;
+        }
+        self
+    }
+    pub(crate) fn latency_ticks(self) -> i32 {
+        50 + self.margin() / 20
+    }
+    pub(crate) fn prediction_steps(self, lead: i32) -> i32 {
+        // CClient calls OnPredict only strictly inside MaxLatencyTicks.
+        if (1..self.latency_ticks()).contains(&lead) {
+            lead
+        } else {
+            0
+        }
+    }
     pub(crate) fn smooth(self) -> bool {
         self.players() != 0 && self.cl_antiping_smooth != 0
     }
@@ -90,6 +107,17 @@ impl PredictionOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prediction_window_requires_server_support_for_extra_margin() {
+        let mut options = PredictionOptions::default();
+        options.set("cl_prediction_margin", 300).unwrap();
+        for (sync, max) in [(false, 49), (true, 64)] {
+            let effective = options.with_server_margin(sync);
+            assert_eq!(effective.prediction_steps(-1), 0);
+            assert_eq!(effective.prediction_steps(max), max);
+            assert_eq!(effective.prediction_steps(max + 1), 0);
+        }
+    }
     #[test]
     fn bounded_prediction_delay() -> Result<()> {
         let mut s = PredictionOptions::default();

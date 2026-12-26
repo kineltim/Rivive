@@ -118,7 +118,7 @@ impl Shot {
         let position = pos(age);
         let prev = pos(age - 0.05);
         let angle = if self.weapon == 3 {
-            (age * 0.08).rem_euclid(std::f32::consts::TAU)
+            ((tick / 50. * std::f64::consts::TAU * 2.).rem_euclid(std::f64::consts::TAU)) as f32
         } else {
             (position[1] - prev[1]).atan2(position[0] - prev[0])
         };
@@ -134,6 +134,8 @@ impl Shot {
             position,
             angle,
             trail,
+            smoke_velocity: std::array::from_fn(|i| prev[i] - position[i]),
+            trail_gap: None,
         })
     }
 }
@@ -144,6 +146,10 @@ pub struct Projectile {
     pub position: [f32; 2],
     pub angle: f32,
     pub trail: [Option<[f32; 2]>; 6],
+    /// Backward displacement over one millisecond, as used by CItems.
+    pub smoke_velocity: [f32; 2],
+    /// Network item, start of the current ballistic leg and missing 10 ms intervals.
+    pub trail_gap: Option<(i32, i32, u8)>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct WeaponCue {
@@ -423,6 +429,7 @@ impl LocalWeapon {
     pub(super) fn teleport(&mut self, body: &mut Body) {
         if let Some(dest) = self.destination.take() {
             dest.apply(body);
+            body.previous_tile_pos = None;
         }
     }
     pub(super) fn apply(
@@ -736,7 +743,9 @@ impl Client {
                 return None;
             }
             s.get(crate::snapshot::CHARACTER, s.local_id()?)?;
-            let steps = (self.last_input_tick()? - s.tick).clamp(0, super::MAX_PREDICTION_TICKS);
+            let steps = self
+                .effective_prediction()
+                .prediction_steps(self.last_input_tick()?.saturating_sub(s.tick));
             if steps == 0 {
                 return None;
             }
@@ -805,7 +814,21 @@ impl Client {
                         }
                         _ => &self.tuning,
                     };
-                    shot.sample(tune, time)
+                    let mut frame = shot.sample(tune, time)?;
+                    if shot.weapon == 3 {
+                        frame.angle += id as f32;
+                    }
+                    if render
+                        && time > tick
+                        && self.prediction_options().gunfire()
+                        && (shot.owner.is_none() || shot.owner != s.local_id())
+                        && (shot.weapon != 2 || shot.owner.is_some())
+                        && (shot.velocity[0].hypot(shot.velocity[1]) - 1.).abs() < 0.02
+                    {
+                        let span = time - tick.max(f64::from(shot.start));
+                        frame.trail_gap = Some((id, shot.start, (span * 2.) as u8));
+                    }
+                    Some(frame)
                 })
         })
     }
@@ -996,6 +1019,14 @@ mod tests {
         assert!(w.cues.is_empty() && w.hits.is_empty());
     }
 
+    #[test]
+    fn grenade_rotates_twice_per_second_and_smoke_uses_one_millisecond() {
+        let tune = Tuning::default();
+        let shot = Shot::unpack(&[0, 0, 100, 0, 3, 0], Format::Vanilla, 0).unwrap();
+        let frame = shot.sample(&tune, 12.5).unwrap();
+        assert!((frame.angle - std::f32::consts::PI).abs() < 0.001);
+        assert!((frame.smoke_velocity[0] + tune.0[24] * 0.001).abs() < 0.001);
+    }
     #[test]
     fn projectile_formats_and_half_tick() {
         let tune = Tuning::default();

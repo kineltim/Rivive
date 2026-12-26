@@ -20,6 +20,7 @@ mod tee7;
 mod weapon;
 use tee::Stance;
 struct Nameplate {
+    bar_label_y: f32,
     movement: (i32, bool),
     id: i32,
     position: Vec2,
@@ -387,6 +388,7 @@ impl Renderer {
             if alpha > 0. {
                 self.tee(("x_spec", None, alpha), p, z, 0., Stance::default(), 5);
                 labels.push(Nameplate {
+                    bar_label_y: 0.,
                     id,
                     position: p,
                     alpha: alpha * 0.4,
@@ -573,6 +575,7 @@ impl Renderer {
                 (ch[6], ch[7] & 1 != 0)
             };
             labels.push(Nameplate {
+                bar_label_y: 0.,
                 movement,
                 id,
                 position: p,
@@ -585,21 +588,26 @@ impl Renderer {
         labels
     }
 
-    fn nameplates(&self, labels: Vec<Nameplate>, app: &App, c: &Client, s: &Snapshot, z: f32) {
+    fn nameplates(
+        &self,
+        mut labels: Vec<Nameplate>,
+        app: &App,
+        c: &Client,
+        s: &Snapshot,
+        view: View,
+    ) {
+        let z = view.scale;
         let layout = plates::Layout::new(app, c, s, z);
-        for label in labels {
+        let opt = &app.hud;
+        for label in &mut labels {
             let Nameplate {
                 id,
                 position: p,
-                freeze,
-                freeze_start,
-                tick,
                 alpha,
                 ..
-            } = label;
-            let opt = &app.hud;
-            let size = (18. * z).clamp(13., 24.) as u16;
-            let y = self.draw_plate(&layout, &label);
+            } = *label;
+            let y = self.draw_plate(&layout, label);
+            label.bar_label_y = y;
             if opt.cl_showemotes != 0
                 && let Some(&(icon, time)) = c.emoticons.get(&id)
                 && c.chat.show_emoticon(s, id)
@@ -608,7 +616,22 @@ impl Renderer {
                 let scale = (t * 8.).min((2. - t) * 5.).clamp(0., 1.);
                 self.icon(icon, vec2(p.x, y - 42. * z), 55. * z * scale, alpha);
             }
+        }
+        self.fx.draw(self, view, particles::Layer::Extra);
+        self.fx.draw(self, view, particles::Layer::General);
+        for Nameplate {
+            id,
+            position: p,
+            freeze,
+            freeze_start,
+            tick,
+            alpha,
+            bar_label_y: y,
+            ..
+        } in labels
+        {
             if freeze > tick && freeze_start > 0 && freeze_start < freeze {
+                let size = (18. * z).clamp(13., 24.) as u16;
                 let alpha = opt.bar_alpha(
                     s.extended_get(DDNET_CHARACTER, id).unwrap_or_default(),
                     alpha,
@@ -693,7 +716,8 @@ impl Renderer {
             self.entity_view(view, m, &app.options, alpha);
         }
         self.begin_effects(c, s, app);
-        self.fx.draw(self, view, true);
+        self.fx.draw(self, view, particles::Layer::Trail);
+        self.fx.draw(self, view, particles::Layer::TrailExtra);
         for (id, l) in s
             .objects(3)
             .chain(s.extended(DDNET_LASER).filter(|(_, l)| l.len() >= 5))
@@ -812,11 +836,11 @@ impl Renderer {
             }
         }
         let labels = self.players(s, c, view, app, now);
-        self.fx.draw(self, view, false);
         if let Some(scene) = map {
             scene.draw(&self.canvas, view, app.view_zoom(), time, true);
         }
-        self.nameplates(labels, app, c, s, z);
+        self.fx.draw(self, view, particles::Layer::Explosion);
+        self.nameplates(labels, app, c, s, view);
         let visible = if app.exporting {
             app.hud.cl_video_showhud != 0
         } else {

@@ -310,14 +310,16 @@ impl Dummy {
                     return;
                 }
                 self.other.input.target = [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])];
+                // DDNet keeps fire held between presses. A partner's hammer can
+                // thaw us on any tick, allowing an immediate return hit.
                 if self
                     .last_hit
                     .is_none_or(|last| tick.saturating_sub(last) >= 25)
                 {
                     self.last_hit = Some(tick);
+                    self.other.input.set_fire(false);
+                    self.other.input.set_fire(true);
                 }
-                // A press must survive until the next packet on this socket.
-                self.other.input.set_fire(self.last_hit == Some(tick));
             }
         }
     }
@@ -609,9 +611,11 @@ impl App {
             }
         } else {
             if controlling_dummy {
+                d.client.receive_partner_notices(main)?;
                 main.sounds.clear();
                 main.stop_map_sounds()
             } else {
+                main.receive_partner_notices(&mut d.client)?;
                 d.client.sounds.clear();
                 d.client.stop_map_sounds()
             }
@@ -1133,6 +1137,81 @@ mod tests {
             }
         }
         anyhow::bail!("missing secondary inputs: {seen:?}")
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn frozen_auto_hammer_returns_the_launch_hit() -> Result<()> {
+        let mut map = rivive::map::Document::new(32, 40)?;
+        map.set(34 * 32 + 2, [192, 0])?;
+        map.set_layer_cell(
+            rivive::map::PhysicsLayer::Front,
+            36 * 32 + 2,
+            [9, 0, 0, 0, 0, 0],
+        )?;
+        let (_server, addr) =
+            crate::test_server::start_map(&[], Some(("FrozenFly", &map.playtest()?)))?;
+        let mut main = Client::connect(
+            addr,
+            Config {
+                cache: None,
+                ..Default::default()
+            },
+        )?;
+        let mut controls = Controls::default();
+        let mut keys = Keys::new(vec2(800., 600.));
+        keys.focused = true;
+        let start = Instant::now();
+        while main.snapshots < 10 {
+            ensure!(start.elapsed().as_secs() < 6, "main offline");
+            main.update(&Input {
+                wanted_weapon: 1,
+                ..Default::default()
+            })?;
+            sleep(Duration::from_millis(2));
+        }
+        let mut d = Dummy::new(main.connect_dummy()?);
+        d.active = true;
+        controls.select_weapon(1);
+        controls.input.target = [0, 100];
+        let mut launch = None;
+        while start.elapsed().as_secs() < 10 {
+            if launch.is_none()
+                && d.client.snapshots >= 12
+                && weapon_in_hand(&d.client) == Some(1)
+                && weapon_in_hand(&main) == Some(1)
+            {
+                assert!(main.predicted_freeze().is_some_and(|(_, end, t)| end > t));
+                d.mode = Mode::Hammer;
+                launch = Some(main.last_input_tick().unwrap() + 6);
+            }
+            if let Some(t) = launch {
+                controls
+                    .input
+                    .set_fire(main.last_input_tick().unwrap() >= t);
+            }
+            d.prepare(&main, &controls, &keys, true);
+            d.other.send(&mut main)?;
+            controls.send_input(&mut d.client, Some(&main))?;
+            d.client.sync_dummy_map(&main)?;
+            main.share_partner_input(&d.client);
+            d.client.share_partner_input(&main);
+            if let Some(t) = launch
+                && let Some(s) = main.snapshot()
+                && s.tick >= t + 9
+            {
+                let hit = |id| s.get(CHARACTER, id).unwrap()[21];
+                let upper = hit(d.client.snapshot().unwrap().local_id().unwrap());
+                let lower = hit(s.local_id().unwrap());
+                ensure!(
+                    upper >= t - 2 && lower.abs_diff(upper) <= 1,
+                    "launch {t}, manual hit {upper}, automatic return {lower}"
+                );
+                return Ok(());
+            }
+            sleep(Duration::from_millis(2));
+        }
+        anyhow::bail!("frozen pair never ready")
     }
 
     #[test]

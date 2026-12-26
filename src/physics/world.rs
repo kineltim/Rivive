@@ -357,9 +357,7 @@ impl Prediction {
             && !s.get(6, 0).is_some_and(|g| g[1] & 5 != 0)
             && let Some(&(last, _)) = inputs.back()
         {
-            let steps = last
-                .saturating_sub(s.tick)
-                .clamp(0, super::MAX_PREDICTION_TICKS);
+            let steps = options.prediction_steps(last.saturating_sub(s.tick));
             if steps > 0 && result.weapons_enabled {
                 result.entities = entities::Entities::read(s, &result.bodies, options);
                 if options.cl_antiping_grenade != 0 {

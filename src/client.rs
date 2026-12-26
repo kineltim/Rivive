@@ -69,6 +69,8 @@ pub struct Config {
     pub connection: crate::ConnectionSettings,
     pub sixup: bool,
     pub join: JoinSettings,
+    /// Private to the local profile. Only derived codes go on the wire.
+    pub timeout_seed: String,
     pub name: String,
     pub foes: crate::Contacts,
     pub dummy_name: String,
@@ -122,6 +124,7 @@ impl Default for Config {
             connection: Default::default(),
             sixup: false,
             join: JoinSettings::default(),
+            timeout_seed: Uuid::new_v4().simple().to_string(),
             name: "Rust tee".into(),
             foes: Default::default(),
             dummy_name: String::new(),
@@ -462,7 +465,7 @@ impl Client {
             peer,
             connection_id: Uuid::new_v4(),
             is_dummy: false,
-            resume: Resume::new(peer),
+            resume: Resume::new(peer, &config.timeout_seed, config.sixup),
             supports_timeout: false,
             any_player_flag: false,
             probes: ping::Probes::default(),
@@ -598,10 +601,12 @@ impl Client {
             return None;
         }
         let base = self.snapshot()?.tick;
-        let tick = self
-            .last_input_tick()?
-            .min(base.saturating_add(crate::physics::MAX_PREDICTION_TICKS));
-        if tick <= base {
+        let tick = self.last_input_tick()?;
+        if self
+            .effective_prediction()
+            .prediction_steps(tick.saturating_sub(base))
+            == 0
+        {
             return None;
         }
         Some(f64::from(tick - 1) + self.input_fraction(now)?)
@@ -664,12 +669,13 @@ impl Client {
             self.prediction.take();
         }
     }
+    pub(crate) fn effective_prediction(&self) -> crate::PredictionOptions {
+        self.config
+            .prediction_options
+            .with_server_margin(self.sync_weapon_input)
+    }
     fn prediction_margin(&self) -> i32 {
-        if self.sync_weapon_input {
-            self.config.prediction_options.margin()
-        } else {
-            10
-        }
+        self.effective_prediction().margin()
     }
     pub fn set_connection_settings(&mut self, settings: crate::ConnectionSettings) {
         self.config.connection = settings;
@@ -683,7 +689,7 @@ impl Client {
     /// Like CNetClient::GotProblems, use accepted UDP traffic, including
     /// keepalives. A pause in snapshots alone does not mean a stalled link.
     pub fn connection_problems(&self) -> bool {
-        let ticks = 50 + self.prediction_margin() / 20;
+        let ticks = self.effective_prediction().latency_ticks();
         self.state == State::Online
             && self.playback.is_none()
             && self
@@ -738,7 +744,7 @@ impl Client {
                 &self.inputs,
                 &self.preinputs,
                 {
-                    let mut opts = self.config.prediction_options;
+                    let mut opts = self.effective_prediction();
                     opts.weapons = self.config.predict_weapons;
                     opts
                 },
@@ -971,6 +977,9 @@ impl Client {
             playback.demo.poll_recording(Instant::now())?;
             return self.advance_demo(false);
         }
+        if let Some(session) = &mut self.sixup {
+            session.personal.clear();
+        }
         for event in self.net.0.as_mut().context("no transport")?.poll()? {
             match event {
                 Event::Connected => {
@@ -1071,13 +1080,14 @@ impl Client {
         }
         if self.state == State::Online {
             let frame = self.snapshot().context("missing frame")?.tick;
+            let limit = self.effective_prediction().latency_ticks();
             let next = if let Some(primary) =
                 main.filter(|p| p.state == State::Online && p.map_generation == self.map_generation)
             {
                 self.predicted_time
-                    .follow(&primary.predicted_time, now, frame)
+                    .follow(&primary.predicted_time, now, frame, limit)
             } else {
-                self.predicted_time.advance(now, frame)
+                self.predicted_time.advance(now, frame, limit)
             };
             if let Some(tick) = next {
                 self.prediction.take();

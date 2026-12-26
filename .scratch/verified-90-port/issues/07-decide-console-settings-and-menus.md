@@ -1,7 +1,7 @@
 # 07: Decide console commands, settings, and menu audit closure
 
 Type: grilling
-Status: open
+Status: claimed
 Blocked by: 01, 04
 
 ## Question
@@ -10,3 +10,9 @@ Using the classification from [04: Research missing console commands and 38 sett
 
 1. Which of the 3 missing commands (`benchmark_quit`, `dbg_lognetwork`, `leak_ip_address_to_all_servers`) and 38 missing settings do we implement vs formally document as `Out of scope` / Vulkan-inapplicable?
 2. What closes the `docs/MENUS.md` button/range audit so menu/settings **Registry Groups** can move to **Verified Group**?
+
+## Implementation notes
+
+**2026-12-26.** All three commands already exist. The benchmark now writes DDNet frame records in microseconds. The three P1 settings in [04](../research/04-commands-and-settings-audit.md) are implemented. The current inventory has 388 of 423 settings. Keep the remaining 35 visible until their individual exclusions or implementations are checked. In particular, Vulkan uses both the texture LOD bias and render thread count in DDNet.
+
+**Evidence.** [Port log](../../../docs/PORT-LOG.md) covers timeout recovery with a fresh client, authorized option forcing, and six unlimited sliders. Verification still requires the affected menu actions, limits, reset and restart paths. Keep the issue claimed while the remaining settings, modal dialogs, touch editor and browser actions are under review.

@@ -1051,6 +1051,7 @@ impl App {
         ] {
             let r = Rect::new(x, 19., w, 44.);
             let active = tab == Some(self.pause.tab);
+            c.rounded(r, 7., self.hud.menu_color(active));
             if button(&self.keys, c, r, label, m, active) {
                 if let Some(tab) = tab {
                     self.pause.tab = tab;

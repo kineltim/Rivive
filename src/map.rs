@@ -24,6 +24,7 @@ pub struct Map {
     pub tune: Vec<[u8; 2]>,
     pub zone_settings: ZoneSettings,
     pub exits: std::collections::BTreeMap<(u8, u8), Option<[f32; 2]>>,
+    pub hook_exits: std::collections::BTreeMap<u8, [f32; 2]>,
 }
 fn word(data: &[u8], index: usize) -> Result<usize> {
     let bytes = data
@@ -241,10 +242,15 @@ impl Map {
     }
     pub(crate) fn index_exits(&mut self) {
         self.exits.clear();
+        self.hook_exits.clear();
         for (i, &[number, kind]) in self.tele.iter().take(self.tiles.len()).enumerate() {
             if number > 0 && matches!(kind, 27 | 30) {
                 let pos = [i % self.width, i / self.width].map(|v| (v * 32 + 16) as f32);
-                // Ambiguous exits are chosen by the server.
+                // DDNet predicts exit zero for hooks. Other teleports and
+                // the aim preview still need to distinguish ambiguous exits.
+                if kind == 27 {
+                    self.hook_exits.entry(number).or_insert(pos);
+                }
                 self.exits
                     .entry((number, kind))
                     .and_modify(|p| *p = None)

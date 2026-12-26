@@ -36,12 +36,14 @@ impl PredictionClock {
     pub fn fraction(&self, now: Instant) -> Option<f64> {
         Some((self.time(now) - f64::from(self.last_tick?) + 1.).clamp(0., 1.))
     }
-    pub fn advance(&mut self, now: Instant, snapshot: i32) -> Option<i32> {
-        let distance = self.time(now) - f64::from(snapshot);
-        if self.anchor.is_none() || distance < -25. || distance > 55. && self.sent.is_empty() {
+    pub fn advance(&mut self, now: Instant, snapshot: i32, limit: i32) -> Option<i32> {
+        let next = (self.time(now).floor() as i32).saturating_add(1);
+        if self.anchor.is_none() || next.abs_diff(snapshot) > limit as u32 {
             *self = Self {
                 anchor: Some(now),
                 phase: f64::from(snapshot) + 2.,
+                // Never send the same input tick twice after a network stall.
+                last_tick: self.last_tick,
                 ..Self::default()
             };
         }
@@ -50,12 +52,12 @@ impl PredictionClock {
     }
     // Main and dummy are updated sequentially. Sample the main clock once
     // per frame so crossing a tick boundary between sockets cannot split a pair.
-    pub fn follow(&mut self, main: &Self, now: Instant, snapshot: i32) -> Option<i32> {
+    pub fn follow(&mut self, main: &Self, now: Instant, snapshot: i32, limit: i32) -> Option<i32> {
         let Some(tick) = main
             .last_tick
-            .filter(|t| (-2..=25).contains(&t.saturating_sub(snapshot)))
+            .filter(|t| (-2..limit).contains(&t.saturating_sub(snapshot)))
         else {
-            return self.advance(now, snapshot);
+            return self.advance(now, snapshot, limit);
         };
         self.phase = main.phase;
         self.anchor = main.anchor;
@@ -111,16 +113,30 @@ impl PredictionClock {
 mod tests {
     use super::*;
     #[test]
+    fn dummy_follows_long_lead_and_stall_does_not_resend_old_ticks() {
+        let start = Instant::now();
+        let mut main = PredictionClock::default();
+        let mut dummy = PredictionClock::default();
+        main.advance(start, 100, 65);
+        let later = start + Duration::from_millis(1100);
+        let tick = main.advance(later, 100, 65).unwrap();
+        assert!(tick > 150);
+        assert_eq!(dummy.follow(&main, later, 100, 65), Some(tick));
+        let stalled = start + Duration::from_secs(2);
+        assert_eq!(main.advance(stalled, 100, 65), None);
+        assert_eq!(main.time(stalled), 102.);
+    }
+    #[test]
     fn dummy_uses_primary_tick_across_frame_boundary() {
         let start = Instant::now();
         let mut main = PredictionClock::default();
         let mut other = PredictionClock::default();
-        let tick = main.advance(start, 100).unwrap();
+        let tick = main.advance(start, 100, 50).unwrap();
         let late = start + Duration::from_millis(21);
-        assert_eq!(other.follow(&main, late, 100), Some(tick));
-        assert_eq!(other.follow(&main, late, 100), None);
-        assert_eq!(main.advance(late, 100), Some(tick + 1));
-        assert_eq!(other.follow(&main, late, 100), Some(tick + 1));
+        assert_eq!(other.follow(&main, late, 100, 50), Some(tick));
+        assert_eq!(other.follow(&main, late, 100, 50), None);
+        assert_eq!(main.advance(late, 100, 50), Some(tick + 1));
+        assert_eq!(other.follow(&main, late, 100, 50), Some(tick + 1));
         assert_eq!(main.fraction(late), other.fraction(late));
         assert_eq!(other.sent.len(), 2);
     }
@@ -128,9 +144,9 @@ mod tests {
     fn reordered_feedback_and_single_spike_do_not_move_clock() {
         let mut clock = PredictionClock::default();
         let start = Instant::now();
-        let a = clock.advance(start, 100).unwrap();
+        let a = clock.advance(start, 100, 50).unwrap();
         let b = clock
-            .advance(start + Duration::from_millis(20), 100)
+            .advance(start + Duration::from_millis(20), 100, 50)
             .unwrap();
         let now = start + Duration::from_millis(45);
         let before = clock.time(now);
@@ -154,7 +170,7 @@ mod tests {
                 clock.feedback(now, t, if ms < 1800 { -22 } else { 52 }, 10);
                 replies.pop_front();
             }
-            if let Some(t) = clock.advance(now, 100 + (ms / 40) as i32 * 2) {
+            if let Some(t) = clock.advance(now, 100 + (ms / 40) as i32 * 2, 50) {
                 if let Some(last) = tick {
                     assert_eq!(t, last + 1);
                 }

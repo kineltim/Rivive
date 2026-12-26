@@ -8,10 +8,10 @@
 
 | Компонент | Вызовы | Имена с совпадением | Прочие имена |
 | --- | ---: | ---: | ---: |
-| [menus](#menus) | 73 | 11 | 9 |
+| [menus](#menus) | 73 | 12 | 8 |
 | [menus_browser](#menus_browser) | 43 | 2 | 24 |
 | [menus_demo](#menus_demo) | 32 | 4 | 5 |
-| [menus_ingame](#menus_ingame) | 48 | 7 | 4 |
+| [menus_ingame](#menus_ingame) | 48 | 8 | 3 |
 | [menus_ingame_touch_controls](#menus_ingame_touch_controls) | 60 | 0 | 0 |
 | [menus_settings](#menus_settings) | 3 | 1 | 0 |
 | [menus_settings_appearance](#menus_settings_appearance) | 79 | 81 | 1 |
@@ -20,7 +20,7 @@
 | [menus_settings_credits](#menus_settings_credits) | 1 | 0 | 0 |
 | [menus_settings_ddnet](#menus_settings_ddnet) | 35 | 26 | 1 |
 | [menus_settings_general](#menus_settings_general) | 19 | 17 | 0 |
-| [menus_settings_graphics](#menus_settings_graphics) | 10 | 9 | 10 |
+| [menus_settings_graphics](#menus_settings_graphics) | 10 | 10 | 9 |
 | [menus_settings_language](#menus_settings_language) | 0 | 0 | 1 |
 | [menus_settings_player](#menus_settings_player) | 6 | 6 | 0 |
 | [menus_settings_sound](#menus_settings_sound) | 15 | 15 | 0 |
@@ -35,11 +35,11 @@
 
 **Имена с совпадением**
 
-`cl_confirm_quit_time`, `cl_skip_start_menu`, `cl_threadsoundloading`, `cl_video_showchat`, `cl_video_showhud`, `cl_video_sound_enable`, `gfx_refresh_rate`, `gfx_vsync`, `player_name`, `snd_enable`, `snd_enable_music`
+`cl_confirm_quit_time`, `cl_skip_start_menu`, `cl_threadsoundloading`, `cl_video_showchat`, `cl_video_showhud`, `cl_video_sound_enable`, `gfx_refresh_rate`, `gfx_vsync`, `player_name`, `snd_enable`, `snd_enable_music`, `ui_color`
 
 **Прочие имена**
 
-`br_indicate_finished`, `cl_background_entities`, `cl_editor`, `cl_show_welcome`, `debug`, `password`, `ui_color`, `ui_page`, `ui_unread_news`
+`br_indicate_finished`, `cl_background_entities`, `cl_editor`, `cl_show_welcome`, `debug`, `password`, `ui_page`, `ui_unread_news`
 
 | Строка | Элемент | Подпись | Имена в строке |
 | ---: | --- | --- | --- |
@@ -228,11 +228,11 @@
 
 **Имена с совпадением**
 
-`cl_confirm_disconnect_time`, `cl_race_ghost_save_best`, `cl_show_chat_friends`, `cl_spec_auto_sync`, `cl_touch_controls`, `gh_sort`, `gh_sort_order`
+`cl_confirm_disconnect_time`, `cl_race_ghost_save_best`, `cl_show_chat_friends`, `cl_spec_auto_sync`, `cl_touch_controls`, `gh_sort`, `gh_sort_order`, `ui_close_window_after_changing_setting`
 
 **Прочие имена**
 
-`cl_dummy`, `sv_solo_server`, `ui_close_window_after_changing_setting`, `ui_page`
+`cl_dummy`, `sv_solo_server`, `ui_page`
 
 | Строка | Элемент | Подпись | Имена в строке |
 | ---: | --- | --- | --- |
@@ -628,11 +628,11 @@
 
 **Имена с совпадением**
 
-`cl_showfps`, `gfx_borderless`, `gfx_display_all_video_modes`, `gfx_fsaa_samples`, `gfx_fullscreen`, `gfx_high_detail`, `gfx_refresh_rate`, `gfx_screen`, `gfx_vsync`
+`cl_showfps`, `gfx_borderless`, `gfx_display_all_video_modes`, `gfx_fsaa_samples`, `gfx_fullscreen`, `gfx_high_detail`, `gfx_refresh_rate`, `gfx_screen`, `gfx_vsync`, `ui_color`
 
 **Прочие имена**
 
-`gfx_backend`, `gfx_driver_is_blocked`, `gfx_gl_major`, `gfx_gl_minor`, `gfx_gl_patch`, `gfx_gpu_name`, `gfx_screen_height`, `gfx_screen_refresh_rate`, `gfx_screen_width`, `ui_color`
+`gfx_backend`, `gfx_driver_is_blocked`, `gfx_gl_major`, `gfx_gl_minor`, `gfx_gl_patch`, `gfx_gpu_name`, `gfx_screen_height`, `gfx_screen_refresh_rate`, `gfx_screen_width`
 
 | Строка | Элемент | Подпись | Имена в строке |
 | ---: | --- | --- | --- |

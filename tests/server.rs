@@ -640,6 +640,16 @@ fn check_console(sixup: bool) -> Result<()> {
 #[test]
 #[ignore = "requires DDNET_SERVER, FIFO and loopback UDP"]
 fn resume_after_packet_loss() -> Result<()> {
+    check_resume(false)
+}
+
+#[test]
+#[ignore = "requires DDNET_SERVER, FIFO and loopback UDP"]
+fn resume_after_restart() -> Result<()> {
+    check_resume(true)
+}
+
+fn check_resume(restart: bool) -> Result<()> {
     let (server, addr) = support::start()?;
     fs::write(server.1.join("test.fifo"), "conn_timeout 5\n")?;
     let config = Config {
@@ -667,7 +677,19 @@ fn resume_after_packet_loss() -> Result<()> {
     // Simulate link loss. Keep the old socket open without polling or sending
     // a disconnect packet so the original server enters timeout protection.
     sleep(Duration::from_millis(5800));
-    let mut new = ticket.reconnect(config)?;
+    let mut new = if restart {
+        Client::connect(
+            addr,
+            Config {
+                timeout_seed: config.timeout_seed,
+                name: config.name,
+                cache: None,
+                ..Config::default()
+            },
+        )?
+    } else {
+        ticket.reconnect(config)?
+    };
     let start = Instant::now();
     let mut temporary = None;
     while start.elapsed() < Duration::from_secs(8) {

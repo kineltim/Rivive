@@ -77,7 +77,7 @@ impl PreInputs {
                 && !frame.get(6, 0).is_some_and(|g| g[1] & 5 != 0)
         };
         let previous = history.previous().filter(|p| {
-            (1..=MAX_PREDICTION_TICKS).contains(&(s.tick - p.tick))
+            (1..=25).contains(&(s.tick - p.tick))
                 && p.local_id() == s.local_id()
                 && playing(p)
                 && playing(s)

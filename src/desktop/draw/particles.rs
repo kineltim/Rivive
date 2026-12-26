@@ -6,6 +6,14 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const LIMIT: usize = 4096;
 const DT: f32 = 0.01;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Layer {
+    Trail,
+    TrailExtra,
+    Explosion,
+    Extra,
+    General,
+}
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sprite {
     Slice,
@@ -95,7 +103,7 @@ impl Particle {
             vel: Vec2::ZERO,
         }
     }
-    fn step(&mut self, map: Option<&Map>) -> bool {
+    fn step(&mut self, map: Option<&Map>, rng: &mut Random) -> bool {
         self.ticks += 1;
         if self.ticks as f32 * DT >= self.life {
             return false;
@@ -118,11 +126,12 @@ impl Particle {
         {
             let hit_x = solid(m, vec2(target.x, self.pos.y));
             let hit_y = solid(m, vec2(self.pos.x, target.y));
+            let bounce = -rng.range(0.1, 1.);
             if hit_x || !hit_y {
-                self.vel.x *= -0.3
+                self.vel.x *= bounce
             }
             if hit_y || !hit_x {
-                self.vel.y *= -0.3
+                self.vel.y *= bounce
             }
         } else {
             self.pos = target;
@@ -166,7 +175,9 @@ pub(super) struct System {
     steps: u64,
     foreground: Vec<Particle>,
     trails: Vec<Particle>,
+    seen: std::collections::BTreeMap<i32, (i32, u64)>,
     rng: Random,
+    bounces: Random,
 }
 impl System {
     fn begin(&mut self, now: Instant, epoch: Instant, map: Option<&Map>, paused: bool) {
@@ -174,11 +185,13 @@ impl System {
         if self.epoch != Some(epoch) || now < last {
             self.foreground.clear();
             self.trails.clear();
+            self.seen.clear();
             self.serial = 0;
             self.epoch = Some(epoch);
             self.tick = 0;
             self.remainder = Default::default();
             self.rng = Default::default();
+            self.bounces = Default::default();
             self.last = Some(now);
             self.steps = 0;
             return;
@@ -196,6 +209,7 @@ impl System {
         self.remainder =
             std::time::Duration::from_nanos((self.remainder.as_nanos() % 10_000_000) as u64);
         self.tick += n as u64;
+        self.seen.retain(|_, (_, last)| self.tick - *last <= 150);
         // Limit continuous emissions after a stall, never extend old particle lifetimes.
         self.steps = n.min(10) as u64;
         for list in [&mut self.foreground, &mut self.trails] {
@@ -203,7 +217,7 @@ impl System {
                 list.clear();
                 continue;
             }
-            list.retain_mut(|p| (0..n).all(|_| p.step(map)));
+            list.retain_mut(|p| (0..n).all(|_| p.step(map, &mut self.bounces)));
         }
     }
     pub(super) fn stepped(&self) -> bool {
@@ -216,7 +230,10 @@ impl System {
         let pos = Vec2::from_array(event.position);
         let items = &mut self.foreground;
         let mut add = |mut p: Particle| {
-            if items.len() < LIMIT && age < p.life && (0..(age / DT) as u16).all(|_| p.step(map)) {
+            if items.len() < LIMIT
+                && age < p.life
+                && (0..(age / DT) as u16).all(|_| p.step(map, &mut self.bounces))
+            {
                 items.push(p)
             }
         };
@@ -401,12 +418,13 @@ impl System {
             self.emit(p);
         }
     }
-    fn smoke(&mut self, pos: Vec2, v: Vec2, size: f32, color: Color) {
+    fn smoke(&mut self, pos: Vec2, v: Vec2, size: f32, color: Color, ticks: u16) {
         let r = &mut self.rng;
         let mut p = Particle::new(Sprite::Smoke, pos, size, r.range(0.5, 1.), color);
         p.vel = v + r.dir() * 50.;
         p.gravity = r.range(-500., 0.);
         p.drag = 0.7;
+        p.ticks = ticks;
         self.emit(p);
     }
     pub(super) fn skid(&mut self, pos: Vec2, dir: f32, speed: f32, alpha: f32) {
@@ -417,6 +435,7 @@ impl System {
                 vec2(-dir * 100. * speed, -50.),
                 size,
                 Color([0.75, 0.75, 0.75, alpha]),
+                0,
             );
         }
     }
@@ -424,8 +443,14 @@ impl System {
         let smoke = shot.weapon == 3;
         let period = if smoke { 2 } else { 1 };
         let end = Vec2::from_array(shot.position);
-        let delta = shot.trail[0].map_or(Vec2::ZERO, |p| Vec2::from_array(p) - end);
-        for i in 0..self.count(period) {
+        let mut count = self.count(period);
+        if let Some((id, start, gap)) = shot.trail_gap {
+            let old = self.seen.insert(id, (start, self.tick));
+            if old.is_none_or(|(prev, _)| prev != start) {
+                count = count.max(u64::from(gap) / period);
+            }
+        }
+        for i in 0..count {
             // A projectile's history is truncated at portals and at its creation.
             let age = (i * period + self.tick % period) as f32 + self.remainder.as_secs_f32() / DT;
             let t = age / if smoke { 3. } else { 0.7 };
@@ -445,20 +470,33 @@ impl System {
             let pos = a.lerp(point(k + 1).unwrap_or(a), t.fract());
             if smoke {
                 let size = self.rng.range(12., 20.);
-                self.smoke(pos, delta * (0.05 / 0.03), size, tint);
+                self.smoke(pos, shot.smoke_velocity.into(), size, tint, age as u16);
             } else {
                 let life = self.rng.range(0.25, 0.5);
-                self.emit(Particle::new(Sprite::Ball, pos, 8., life, tint));
+                let mut p = Particle::new(Sprite::Ball, pos, 8., life, tint);
+                p.ticks = age as u16;
+                self.emit(p);
             }
         }
     }
-    pub(super) fn draw(&self, r: &Renderer, view: View, behind: bool) {
+    pub(super) fn draw(&self, r: &Renderer, view: View, layer: Layer) {
         let sub = self.remainder.as_secs_f32();
+        let behind = matches!(layer, Layer::Trail | Layer::TrailExtra);
         for p in if behind {
             &self.trails
         } else {
             &self.foreground
         } {
+            let group = match p.sprite {
+                Sprite::Sparkle => Layer::TrailExtra,
+                _ if behind => Layer::Trail,
+                Sprite::Hammer | Sprite::Explosion => Layer::Explosion,
+                Sprite::Snow => Layer::Extra,
+                _ => Layer::General,
+            };
+            if layer != group {
+                continue;
+            }
             let age = p.ticks as f32 * DT + sub;
             let t = age / p.life;
             if t >= 1. {
@@ -631,21 +669,22 @@ mod tests {
         let map = Map::read(&Document::new(24, 16)?.playtest()?)?;
         assert_eq!(outside(Some(&map), vec2(31., 80.)), vec2(32., 80.));
         let mut p = Particle::new(Sprite::Smoke, vec2(35., 80.), 32., 0.5, WHITE);
+        let mut rng = Random::default();
         p.vel.x = -500.;
         p.gravity = 500.;
         p.drag = 0.7;
-        assert!(p.step(Some(&map)));
+        assert!(p.step(Some(&map), &mut rng));
         assert!(p.vel.x > 0. && p.vel.y > 0.);
         assert_eq!(p.pos.x, 35.);
         let speed = p.vel.x;
         for _ in 0..4 {
-            p.step(Some(&map));
+            p.step(Some(&map), &mut rng);
         }
         assert_eq!(p.vel.x, speed * 0.7);
         p.sprite = Sprite::Snow;
         p.pos.x = 35.;
         p.vel.x = -500.;
-        p.step(Some(&map));
+        p.step(Some(&map), &mut rng);
         assert!(p.pos.x < 32.);
         Ok(())
     }
@@ -662,6 +701,8 @@ mod tests {
             weapon: 1,
             trail: [None; 6],
             angle: 0.,
+            smoke_velocity: [-1., 0.],
+            trail_gap: None,
         };
         sys.trail(&shot, WHITE);
         assert_eq!(sys.trails.len(), 1);
@@ -675,5 +716,12 @@ mod tests {
                 .iter()
                 .all(|p| p.sprite == Sprite::Smoke && p.pos.x >= 470. && p.pos.x <= 500.)
         );
+        sys.steps = 0;
+        shot.trail_gap = Some((5, 23, 12));
+        sys.trail(&shot, WHITE);
+        assert_eq!(sys.trails.len(), 9);
+        assert!(sys.trails.last().unwrap().ticks >= 10);
+        sys.trail(&shot, WHITE);
+        assert_eq!(sys.trails.len(), 9, "duplicate reconstruction");
     }
 }

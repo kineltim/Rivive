@@ -187,6 +187,7 @@ fn pack_text(s: &str, count: usize, out: &mut Vec<i32>) {
 #[derive(Default)]
 pub(crate) struct Session {
     raw: History,
+    pub(crate) personal: Vec<Message>,
     demo_tune: Option<[i32; 32]>,
     full_demo_tune: bool,
     local: Option<i32>,
@@ -211,7 +212,10 @@ impl Session {
         Ok(())
     }
     pub fn packet(&mut self, data: &[u8], vital: bool) -> Result<[Option<Message>; 2]> {
-        self.incoming(data, vital, &mut None)
+        let messages = self.incoming(data, vital, &mut None);
+        // Demo playback has no second live HUD.
+        self.personal.clear();
+        messages
     }
 
     pub fn incoming(
@@ -249,7 +253,7 @@ impl Session {
         let result = self.translate(data, vital, h, r, demo_event);
         // A bad optional profile or team announcement must not terminate
         // an otherwise healthy connection. Parse before mutating state.
-        if h & 1 == 0 && matches!(h >> 1, 4 | 17..=20 | 33) {
+        if h & 1 == 0 && matches!(h >> 1, 4 | 5 | 17..=20 | 33) {
             return Ok([result.unwrap_or_default(), None]);
         }
         Ok([result?, None])
@@ -331,7 +335,21 @@ impl Session {
                 }
                 return Ok(None);
             }
-            5 => Message::game(4).bytes(r.0),
+            5 => {
+                let killer = r.int()?;
+                let victim = r.size(127)? as i32;
+                let weapon = r.int()?;
+                let special = r.int()?;
+                ensure!(
+                    (-2..=127).contains(&killer) && (-3..=5).contains(&weapon),
+                    "invalid 0.7 kill"
+                );
+                Message::game(4)
+                    .int(if killer < 0 { victim } else { killer })
+                    .int(victim)
+                    .int(weapon)
+                    .int(special)
+            }
             17 => return Ok(self.settings_message(r)),
             18 => {
                 let cid = r.size(127)? as i32;
