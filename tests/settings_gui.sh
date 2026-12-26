@@ -91,8 +91,8 @@ sleep .4
 xdotool key Return
 snap ru
 tab 3; snap tee
-click 905 210; click 615 257; snap colors
-click 811 147; snap skins
+click 53 219; click 365 282; snap colors
+xdotool key F6; snap skins
 xdotool key Escape; sleep .42
 tab 4; snap hud
 xdotool key Page_Down; snap hudextra

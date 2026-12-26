@@ -21,6 +21,13 @@ impl App {
             return;
         }
         let c = &r.canvas;
+        if self.player_tabs(c, m, left, right) {
+            return;
+        }
+        self.player_fields(r, m, left, right);
+    }
+
+    pub(super) fn player_tabs(&mut self, c: &Canvas, m: Vec2, left: f32, right: f32) -> bool {
         let tr = language(self.ru);
         let w = (right - left - 24.) / 4.;
         for (i, label) in [tr("Player", "Игрок"), "Dummy"].into_iter().enumerate() {
@@ -42,9 +49,14 @@ impl App {
             {
                 self.edit_dummy = i == 1;
                 self.settings = Panel::default();
-                return;
+                return true;
             }
         }
+        false
+    }
+    fn player_fields(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
+        let c = &r.canvas;
+        let tr = language(self.ru);
         let cfg = &self.config;
         let (name, clan, code) = if self.edit_dummy {
             (

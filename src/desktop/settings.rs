@@ -16,6 +16,7 @@ mod options;
 mod packs;
 mod player;
 mod rows;
+mod tee;
 mod themes;
 pub(super) use options::{NAMES, Options, color};
 pub(super) use packs::{ASSETS, Packs};
@@ -30,6 +31,7 @@ pub(super) struct Panel {
     drag: Option<(&'static str, usize)>,
     field: Option<usize>,
     flags: player::FlagList,
+    skins: tee::SkinList,
     theme_scroll: f32,
     theme_grab: Option<f32>,
     number: Option<(&'static str, i32, i32)>,
@@ -321,6 +323,7 @@ impl App {
             }
             1 => self.general_page(r, m, left + 24., sidebar - 24.),
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
+            3 => self.tee_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m, left + 24., sidebar - 24.),
