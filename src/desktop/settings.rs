@@ -4,6 +4,7 @@ use super::{
     ui::{MINT, MUTED, button, center, checkbox, fit, text},
     *,
 };
+mod appearance;
 mod background;
 mod display;
 pub(super) use background::Background;
@@ -28,6 +29,8 @@ pub(super) struct Panel {
     field: Option<usize>,
     number: Option<(&'static str, i32, i32)>,
     hook_pressed: bool,
+    preview_dummy: bool,
+    swatch: Option<&'static str>,
     draft: String,
     pub(super) error: String,
     pub(super) values: Value,
@@ -142,6 +145,38 @@ impl App {
         let c = &r.canvas;
         let tr = language(self.ru);
         let tab = self.options.ui_settings_page as usize;
+        if let Some(key) = self.settings.swatch {
+            if self.keys.pressed(KeyCode::Escape)
+                || self.keys.enter()
+                || self.keys.clicked() && !Rect::new(130., 295., 764., 130.).contains(m)
+            {
+                self.settings.swatch = None;
+                self.settings.drag = None;
+                self.keys.reset();
+                return;
+            }
+            if !self.keys.left_down() {
+                self.settings.drag = None;
+            }
+            let items = rows(self, tab as i32, self.settings.sub);
+            if let Some(row) = items.iter().find(|row| row.key == key) {
+                if self.settings.values.is_null() {
+                    self.settings.values = prefs::Preferences::panel(self);
+                }
+                c.rounded(
+                    Rect::new(130., 295., 764., 130.),
+                    12.,
+                    BLACK.with_alpha(0.85),
+                );
+                center(c, row.label, 512., 331., 22, WHITE);
+                if let Some(value) = self.setting_row(c, m, row, Rect::new(148., 350., 720., 46.)) {
+                    self.set_row(key, value);
+                }
+            } else {
+                self.settings.swatch = None;
+            }
+            return;
+        }
         let online = self.client.is_some();
         let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
         let left = 512. - edge;
@@ -283,6 +318,7 @@ impl App {
                 );
             }
             2 => self.profile_page(r, m),
+            4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m),
             10 => credits(c, &self.keys, m, &mut self.settings),
             _ => self.option_page(r, m, tab as i32),
@@ -536,31 +572,6 @@ impl App {
                 );
             }
             y = 172.;
-        } else if tab == 4 {
-            for (i, label) in [
-                "HUD",
-                tr("Chat", "Чат"),
-                tr("Name plates", "Имена"),
-                tr("Hook", "Хук"),
-                tr("Messages", "События"),
-                tr("Laser", "Лазер"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if button(
-                    &self.keys,
-                    c,
-                    Rect::new(54. + i as f32 * 121., 114., 116., 42.),
-                    label,
-                    m,
-                    self.settings.sub == i,
-                ) {
-                    self.settings.sub = i;
-                    self.settings.page = 0;
-                }
-            }
-            y = 169.;
         } else if tab == 5 {
             if button(
                 &self.keys,
@@ -664,16 +675,12 @@ impl App {
         {
             self.settings.error = e.to_string();
         }
-        let preview = tab == 4 && matches!(self.settings.sub, 3 | 5);
-        if preview {
-            self.preview_lines(c, m, &items);
-        }
         if self.settings.error.is_empty() {
             text(
                 c,
                 hint,
                 270.,
-                if matches!(tab, 1 | 3 | 7 | 8) || preview {
+                if matches!(tab, 1 | 3 | 7 | 8) {
                     665.
                 } else {
                     635.
@@ -697,81 +704,6 @@ impl App {
         }
     }
 
-    fn preview_lines(&mut self, c: &Canvas, m: Vec2, items: &[Row]) {
-        let tr = language(self.ru);
-        let y = 620.;
-        if self.settings.sub == 5 {
-            for i in 0..5 {
-                let x = 62. + i as f32 * 67.;
-                let (outer, inner) = self.options.laser(i, 0);
-                c.draw_line(x, y, x + 47., y, 13., outer);
-                c.draw_line(x, y, x + 47., y, 6., inner);
-                c.draw_circle(x + 47., y, 10., outer);
-                c.draw_circle(x + 47., y, 6., inner);
-            }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(401., 599., 177., 42.),
-                tr("Set all to Rifle", "Все как у лазера"),
-                m,
-                false,
-            ) {
-                self.set_lasers(items, true);
-            }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(584., 599., 192., 42.),
-                tr("Reset to defaults", "По умолчанию"),
-                m,
-                false,
-            ) {
-                self.set_lasers(items, false);
-            }
-        } else {
-            if button(
-                &self.keys,
-                c,
-                Rect::new(490., 599., 286., 42.),
-                tr("Preview +showhookcoll", "Инверсия при нажатии S"),
-                m,
-                self.settings.hook_pressed,
-            ) {
-                self.settings.hook_pressed = !self.settings.hook_pressed;
-            }
-            let p = &self.hud.plates;
-            let alpha = p.cl_hook_coll_alpha as f32 / 100.;
-            for (i, &packed) in self.hud.packed_colors[..4].iter().enumerate() {
-                let x = 61. + i as f32 * 106.;
-                let mut col = color(packed as i32);
-                if self.settings.hook_pressed {
-                    for channel in &mut col.0[..3] {
-                        *channel = 1. - *channel;
-                    }
-                }
-                let width = if i == 2 {
-                    p.cl_hook_coll_size_other
-                } else {
-                    p.cl_hook_coll_size
-                };
-                let opacity = if i == 3 {
-                    (packed >> 24) as f32 / 255.
-                } else {
-                    1.
-                };
-                c.draw_line(
-                    x,
-                    y,
-                    x + 86.,
-                    y,
-                    1. + width as f32 * 0.5,
-                    col.with_alpha(alpha * opacity),
-                );
-            }
-        }
-    }
-
     fn setting_row(&mut self, c: &Canvas, m: Vec2, row: &Row, r: Rect) -> Option<i32> {
         let k = &self.keys;
         let hot = r.contains(m);
@@ -786,7 +718,11 @@ impl App {
             c,
             &fit(
                 c,
-                row.label,
+                if self.settings.swatch.is_some() {
+                    language(self.ru)("Color", "Цвет")
+                } else {
+                    row.label
+                },
                 if row.max >= 0xffffff { 240. } else { 346. },
                 17,
             ),
@@ -815,29 +751,6 @@ impl App {
             ][value as usize];
             center(c, mode, 592., y + 6., 17, MINT);
             return (hot && k.clicked()).then_some((value + 1) % 4);
-        }
-        if matches!(row.key, "cl_show_hook_coll_own" | "cl_show_hook_coll_other") {
-            let tr = language(self.ru);
-            for (i, label) in [
-                tr("Off", "Выкл."),
-                tr("On key", "По клавише"),
-                tr("Always", "Всегда"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if button(
-                    k,
-                    c,
-                    Rect::new(412. + i as f32 * 122., r.y + 2., 118., r.h - 4.),
-                    label,
-                    m,
-                    value == i as i32,
-                ) {
-                    return Some(i as i32);
-                }
-            }
-            return None;
         }
         if row.max == 1 && row.min == 0 {
             checkbox(c, vec2(748., y), 11., value != 0);

@@ -132,7 +132,7 @@ options! {
     cl_print_broadcasts,1,1,"Log broadcasts","Объявления в консоли";
     cl_unpredicted_shadow,0,3,"Unpredicted tee","Тень без предсказания";
     cl_unpredicted_shadow_alpha,10,100,"Shadow opacity (%)","Непрозрачность тени (%)";
-    cl_show_votes_after_voting,1,1,"Votes after choosing","Голоса после выбора";
+    cl_show_votes_after_voting,0,1,"Votes after choosing","Голоса после выбора";
     cl_chat_old,0,1,"Classic chat","Старый чат";
     cl_chat_teamcolors,1,1,"Team colors in chat","Цвета команд в чате";
     cl_showchat,1,2,"Chat","Чат";
@@ -146,7 +146,7 @@ options! {
     cl_video_showchat,1,1,"Chat in videos","Чат в видео";
     cl_video_sound_enable,1,1,"Audio track in videos","Звуковая дорожка в видео";
     cl_video_show_important_alerts,1,1,"Alerts in videos","Предупреждения в видео";
-    cl_video_showhud,1,1,"HUD in video export","HUD при экспорте видео";
+    cl_video_showhud,0,1,"HUD in video export","HUD при экспорте видео";
     cl_show_ids,0,1,"IDs in chat and scoreboard","ID в чате и таблице";
     cl_scoreboard_on_death,1,1,"Scoreboard on death","Таблица после смерти";
     cl_afk_emote,1,1,"AFK indicator","Значок AFK";

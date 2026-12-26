@@ -11,7 +11,13 @@ pub(super) fn blinking(tick: i32, kind: i32) -> bool {
     }
 }
 impl Renderer {
-    fn laser_head(&self, to: Vec2, z: f32, (outer, inner): (Color, Color), tick: f64) {
+    pub(in crate::desktop) fn laser_head(
+        &self,
+        to: Vec2,
+        z: f32,
+        (outer, inner): (Color, Color),
+        tick: f64,
+    ) {
         let u = self.particles.width() / 8.;
         let src = Rect::new((2. + (tick as i32).rem_euclid(3) as f32) * u, 0., u, u);
         for (size, color) in [(24., outer), (20., inner)] {
@@ -26,7 +32,7 @@ impl Renderer {
             );
         }
     }
-    fn laser_body(
+    pub(in crate::desktop) fn laser_body(
         &self,
         [from, to]: [Vec2; 2],
         (outer, inner): (Color, Color),

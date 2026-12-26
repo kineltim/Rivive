@@ -83,6 +83,85 @@ fn font(value: i32, scale: f32) -> u16 {
     ((18. + value as f32 * 0.2) * scale).round().clamp(5., 96.) as u16
 }
 impl Renderer {
+    pub(in crate::desktop) fn preview_plate(&self, app: &App, p: Vec2, dummy: bool) {
+        let cfg = &app.config;
+        let (name, clan, skin, colors) = if dummy {
+            (
+                &cfg.dummy_name,
+                cfg.dummy_clan.as_ref().unwrap_or(&cfg.clan),
+                &cfg.dummy_skin,
+                cfg.dummy_colors,
+            )
+        } else {
+            (&cfg.name, &cfg.clan, &cfg.skin, cfg.colors)
+        };
+        self.tee(
+            (skin, colors.packed(), 1.),
+            p,
+            1.25,
+            0.,
+            Default::default(),
+            0,
+        );
+        let hud = &app.hud;
+        let style = &hud.plates;
+        let z = 1.2;
+        let mut y = p.y - style.cl_nameplates_offset as f32 * z;
+        if style.cl_show_direction != 0 {
+            let side = f32::from(font(style.cl_direction_size, z));
+            for (shift, angle) in [(-1., PI), (0., -FRAC_PI_2), (1., 0.)] {
+                self.canvas.sprite(
+                    &self.direction,
+                    Rect::new(0., 0., 48., 50.),
+                    vec2(p.x + side * shift, y - side * 0.5),
+                    Vec2::splat(side),
+                    angle,
+                    false,
+                    WHITE,
+                );
+            }
+            y -= side * 1.25;
+        }
+        if hud.cl_nameplates != 0 || hud.cl_nameplates_own != 0 {
+            let mut line = |s: &str, size| {
+                let n = font(size, z);
+                let label = ui::fit(&self.canvas, s, 365., n);
+                self.canvas.outlined(
+                    &label,
+                    p.x - self.canvas.width(&label, n) * 0.5,
+                    y,
+                    n,
+                    WHITE,
+                );
+                y -= f32::from(n) * 1.1;
+            };
+            let id = if dummy { "1" } else { "0" };
+            let mut label = name.clone();
+            if hud.cl_nameplates_ids != 0 && style.cl_nameplates_ids_seperate_line == 0 {
+                label = format!("{id}: {name}");
+            }
+            line(&label, style.cl_nameplates_size);
+            if hud.cl_nameplates_clan != 0 && !clan.is_empty() {
+                line(clan, style.cl_nameplates_clan_size);
+            }
+            if hud.cl_nameplates_ids != 0 && style.cl_nameplates_ids_seperate_line != 0 {
+                line(id, style.cl_nameplates_ids_size);
+            }
+        }
+        if style.cl_nameplates_strong != 0 {
+            let side = font(style.cl_nameplates_strong_size, z) as f32;
+            self.canvas.sprite(
+                &self.priority,
+                Rect::new(0., 0., 64., 64.),
+                vec2(p.x, y - side * 0.5),
+                Vec2::splat(side),
+                0.,
+                false,
+                WHITE,
+            );
+        }
+    }
+
     pub(super) fn draw_plate(&self, layout: &Layout<'_>, label: &Nameplate) -> f32 {
         let s = layout.snap;
         let z = layout.scale;

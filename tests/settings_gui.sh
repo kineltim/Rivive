@@ -85,13 +85,18 @@ click 905 210; click 615 257; snap colors
 click 811 147; snap skins
 xdotool key Escape; sleep .42
 tab 4; snap hud
-click 296 148; snap chat
-click 475 144; snap name
-click 603 148
-click 826 210; click 826 257; snap hook
-click 809 147; snap laser
-click 609 690; snap copied
-click 817 689; snap reset
+xdotool key Page_Down; snap hudextra
+xdotool key Page_Up; sleep .3
+click 296 86; snap chat
+click 475 86; snap name
+click 645 86
+click 85 198; click 85 251; snap hook
+click 726 645; snap invert
+click 439 602; snap tip
+xdotool key Escape; sleep .3
+click 995 86; snap laser
+click 323 660; snap copied
+click 323 700; snap reset
 tab 5; snap controls
 click 833 214; xdotool key 3 Return; snap precise
 click 428 147; snap binds
@@ -158,7 +163,7 @@ xdotool key Escape; snap liveback
 tab 8; xdotool key Page_Down; snap layers
 # On DDNet page 2 the overlay percentage follows the six prediction rows.
 click 832 490; xdotool key 5 0 Return; snap half
-tab 4; click 209 146; snap livehud
+tab 4; click 209 86; snap livehud
 xdotool key Escape; snap back
 xdotool key Escape; snap resume
 xdotool key F5; snap artwork

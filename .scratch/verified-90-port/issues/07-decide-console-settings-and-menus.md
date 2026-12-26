@@ -13,6 +13,8 @@ Using the classification from [04: Research missing console commands and 38 sett
 
 ## Implementation notes
 
+**Browser, pause and Appearance.** Compared both clients at 1280x800, including the six Appearance tabs. The local server accepted a connection via the browser address field. `settings_gui.sh` covers the two persistent hook modes and reopening settings in a live game. Font rendering, preview assets, chat examples, modal dialogs, the demo player and other settings pages still differ. The numeric audit now matches 219 of 229 defaults and ranges.
+
 **2026-12-26.** All three commands already exist. The benchmark now writes DDNet frame records in microseconds. The three P1 settings in [04](../research/04-commands-and-settings-audit.md) are implemented. The current inventory has 388 of 423 settings. Keep the remaining 35 visible until their individual exclusions or implementations are checked. In particular, Vulkan uses both the texture LOD bias and render thread count in DDNet.
 
 **Start menu and HUD.** Added the News pane and `ui_unread_news` (389 of 423 settings). At 1280x800 the start menu matches the reference button positions. The language page supports English and Russian. The browser, pause menu, demo panel, nameplates and individual settings pages still need visual comparisons. Tutorial currently opens a filtered server list. The local server test checks the hook preview flag across a Dummy switch. The straight preview through tees is a requested visual difference.

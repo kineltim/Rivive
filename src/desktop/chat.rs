@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 pub(super) const NAMES: &[&str] = &["cl_chat_reset", "cl_chat_size", "cl_chat_width"];
 pub struct Settings {
     pub reset: bool,
-    size: u16,
-    width: u16,
+    pub(super) size: u16,
+    pub(super) width: u16,
 }
 impl Default for Settings {
     fn default() -> Self {

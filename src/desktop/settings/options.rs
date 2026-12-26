@@ -117,7 +117,7 @@ options! {
     cl_autoswitch_weapons,1,1;
     cl_autoswitch_weapons_out_of_ammo,0,1;
     cl_refresh_rate,0,10000;
-    cl_refresh_rate_inactive,60,10000;
+    cl_refresh_rate_inactive,120,10000;
     gfx_screen,0,15;
     gfx_fullscreen,0,3;
     gfx_screen_width,0,65535;

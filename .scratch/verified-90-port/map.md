@@ -13,7 +13,7 @@ Reach a playable Linux/Vulkan DDNet 0.6/0.7 client where **≥ 90% of all In-Sco
 
 ## Decisions so far
 
-- [07: Console and menus](./issues/07-decide-console-settings-and-menus.md#implementation-notes) is in progress. The three P1 settings and `ui_unread_news` are implemented. The current help inventory has 113 commands and 389 settings.
+- [07: Console and menus](./issues/07-decide-console-settings-and-menus.md#implementation-notes) is in progress. The current help inventory has 113 commands and 389 settings. Defaults and bounds match for 219 of 229 numeric settings. Browser, pause and Appearance screenshots have been compared at 1280x800.
 - [06: Prediction and visuals](./issues/06-decide-physics-antiping-and-visuals.md#answer): dynamic lead below 50 to 65 ticks, first predicted hook exit, UDP jitter and matched demo frames. The paired server-position test and DDNet correction comparison are distinct.
 - [05: Network and 0.7](./issues/05-decide-network-07-and-protocol.md#answer): retain executable checksums, exclude example handlers, accept the two-server redirect matrix, normalize world deaths and share addressed notices across Main and Dummy.
 - [01: Scope, verification and delivery order](./issues/01-in-scope-registry-cutoff.md#answer): 50 of 55 groups required, excluding only group 51. Start with networking and audit evidence in wave 7.
