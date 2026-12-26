@@ -122,6 +122,11 @@ fn record_both_sides_and_replay() -> Result<()> {
     assert_eq!(client.active_ghosts().count(), 1);
     fs::write(&wrong, &bad[..bad.len() - 1])?;
     assert!(rivive::ghost::Ghost::open(&wrong).is_err());
+    let [manual, race, automatic, buffered] = client.recording_lengths();
+    assert!(manual.is_some_and(|s| s >= 4));
+    assert!(automatic >= manual);
+    assert_eq!(race, None);
+    assert!(buffered.is_some_and(|s| (4..=10).contains(&s)));
     let job = client.save_replay(&replay, 2)?;
     client.set_replay(false, 10);
     assert!(client.save_replay(&replay, 2).is_err());
@@ -129,6 +134,7 @@ fn record_both_sides_and_replay() -> Result<()> {
     assert!(client.auto_recording());
     client.set_auto_demo(None, 10, false)?;
     assert!(!client.auto_recording());
+    assert_eq!(client.recording_lengths(), [None; 4]);
     let mut automatic = fs::read_dir(server.1.join("auto"))?;
     let auto = automatic.next().context("no auto demo")??.path();
     assert!(automatic.next().is_none());

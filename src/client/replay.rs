@@ -18,6 +18,16 @@ pub(super) struct Replay {
     bytes: usize,
 }
 impl Replay {
+    pub fn seconds(&self) -> Option<u32> {
+        Some(
+            self.frames
+                .back()?
+                .tick
+                .saturating_sub(self.frames.front()?.tick)
+                .max(0) as u32
+                / 50,
+        )
+    }
     fn trim(&mut self, length: u32) {
         let Some(last) = self.frames.back() else {
             return;

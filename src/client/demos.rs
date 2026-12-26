@@ -99,6 +99,15 @@ impl Client {
     pub fn recording(&self) -> bool {
         self.recorder.is_some()
     }
+    /// Seconds available in the manual, race, automatic and rolling replay recordings.
+    pub fn recording_lengths(&self) -> [Option<u32>; 4] {
+        [
+            self.recorder.as_ref().map(Recorder::seconds),
+            self.race_rec.seconds(),
+            self.automatic.seconds(),
+            self.replay.seconds(),
+        ]
+    }
     pub fn stop_recording(&mut self) -> Result<()> {
         self.recorder.take().context("not recording")?.finish()
     }

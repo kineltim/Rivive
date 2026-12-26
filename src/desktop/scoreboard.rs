@@ -373,6 +373,43 @@ impl App {
 }
 
 impl Renderer {
+    fn recording_notification(&self, a: &App) {
+        let Some(client) = a.client.as_ref() else {
+            return;
+        };
+        let tr = language(a.ru);
+        let names = [
+            tr("Manual", "Вруч."),
+            tr("Race", "Забег"),
+            tr("Auto", "Авто"),
+            tr("Replay", "Запись"),
+        ];
+        let mut label = String::new();
+        for (name, seconds) in names.into_iter().zip(client.recording_lengths()) {
+            if let Some(seconds) = seconds {
+                label.push_str(name);
+                label.push(' ');
+                if seconds >= 3600 {
+                    label.push_str(&format!("{:02}:", seconds / 3600));
+                }
+                label.push_str(&format!("{:02}:{:02}  ", seconds / 60 % 60, seconds % 60));
+            }
+        }
+        if label.is_empty() {
+            return;
+        }
+        let c = &self.canvas;
+        let width = (720. * c.size.x / c.size.y).max(1024.);
+        let x = 512. + width / 14. + 12.;
+        let label = fit(c, &label, 512. + width * 0.5 - x - 36., 12);
+        c.rounded(
+            Rect::new(x, -6., c.width(&label, 12) + 36., 36.),
+            6.,
+            BLACK.with_alpha(0.4),
+        );
+        c.draw_circle(x + 18., 15., 6., Color::from_hex(0xff0000));
+        c.outlined(&label, x + 30., 20., 12, WHITE);
+    }
     pub(super) fn scoreboard(&self, a: &App, c: &Client, s: &Snapshot, interactive: bool) {
         let t = &self.canvas;
         t.menu_layout(Vec2::ZERO);
@@ -766,6 +803,7 @@ impl Renderer {
                 MUTED,
             );
         }
+        self.recording_notification(a);
         if interactive && (c.playback().is_none() || layout.race) {
             if let Some(p) = popup {
                 let r = p.rect;

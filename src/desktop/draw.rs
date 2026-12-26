@@ -1409,7 +1409,10 @@ impl Renderer {
             );
             center(canvas, &label, w * 0.5, top + 23., 18, WHITE);
         }
-        if let Some(msg) = Self::recording_label(app, c) {
+        if !app.controls.input.scoreboard
+            && !scoreboard::automatic(app, c, s)
+            && let Some(msg) = Self::recording_label(app, c)
+        {
             let x = (w - canvas.width(msg, 14)) * 0.5;
             let y = if app.hud.cl_showhud_timer != 0
                 || s.round_info().is_some_and(|g| g.sudden_death)

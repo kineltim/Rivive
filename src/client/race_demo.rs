@@ -166,6 +166,9 @@ pub(super) struct RaceRecorder {
     failed: bool,
 }
 impl RaceRecorder {
+    pub fn seconds(&self) -> Option<u32> {
+        self.pending.as_ref().map(|p| p.rec.seconds())
+    }
     pub fn finish(&mut self, tick: i32, time: i32) {
         if let Some(r) = &mut self.pending
             && r.start.is_some()

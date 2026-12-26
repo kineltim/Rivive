@@ -100,6 +100,9 @@ pub(crate) struct Recorder {
     closed: bool,
 }
 impl Recorder {
+    pub(crate) fn seconds(&self) -> u32 {
+        self.base.tick.saturating_sub(self.first).max(0) as u32 / 50
+    }
     pub fn create(path: &Path, name: &str, map: &[u8], initial: &Snapshot) -> Result<Self> {
         Self::create_as(path, name, map, initial, false, false)
     }

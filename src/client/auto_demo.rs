@@ -12,6 +12,9 @@ pub(super) struct Automatic {
     limit: u32,
 }
 impl Automatic {
+    pub fn seconds(&self) -> Option<u32> {
+        self.active.as_ref().map(|(rec, _)| rec.seconds())
+    }
     pub fn recording(&self) -> bool {
         self.active.is_some()
     }

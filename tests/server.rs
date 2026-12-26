@@ -767,6 +767,7 @@ fn race_on_rust_map_and_automatic_ghost() -> Result<()> {
                 ghost.len()
             );
             assert!(client.race_recording());
+            assert!(client.recording_lengths()[1].is_some());
             let best_dir = server.1.join("best");
             let (slower, manual) = {
                 let raw = fs::read(&path)?;
