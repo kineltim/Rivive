@@ -27,7 +27,7 @@ pub(super) fn check(c: &Canvas, rect: Rect, label: &str, checked: bool, hot: boo
     );
 }
 
-fn small_button(c: &Canvas, rect: Rect, label: &str, m: Vec2) -> bool {
+pub(super) fn small_button(c: &Canvas, rect: Rect, label: &str, m: Vec2) -> bool {
     let hot = rect.contains(m);
     c.rounded(rect, 5., WHITE.with_alpha(if hot { 0.5 } else { 0.25 }));
     c.outlined(

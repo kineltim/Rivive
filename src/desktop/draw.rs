@@ -169,7 +169,7 @@ impl Renderer {
             extras: canvas.png(include_bytes!("../../assets/extras.png"))?,
             particles: canvas.png(include_bytes!("../../assets/particles.png"))?,
             icons: canvas.png(include_bytes!("../../assets/emoticons.png"))?,
-            entities: canvas.png(include_bytes!("../../assets/entities.png"))?,
+            entities: canvas.png(include_bytes!("../../assets/entities_default.png"))?,
             entity_grid: Default::default(),
             trap_icons: Default::default(),
             canvas,

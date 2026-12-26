@@ -323,7 +323,7 @@ impl App {
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
-            9 => r.assets_page(self, m),
+            9 => r.assets_page(self, m, left + 24., sidebar - 24.),
             10 => credits(
                 c,
                 &self.keys,

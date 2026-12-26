@@ -131,8 +131,8 @@ xdotool key Page_Down; snap soundextra
 xdotool key Page_Up
 tab 8; snap ddnet
 tab 9; snap assets
-click 321 150; click 362 335; snap game06
-click 800 709
+click 300 85; click 430 214; snap game06
+click 939 747
 tab 10; snap credits
 click 307 83
 click 96 105
@@ -171,7 +171,8 @@ guest=
 head -3 guest.log
 xdotool key Escape; snap pause
 click 1187 29; snap ingame
-tab 9; click 205 148; click 342 278; snap entityset
+tab 9; click 128 85; click 165 227; snap comfort
+click 430 227; snap entityset
 tab 2; snap gameplayer
 tab 5; click 408 146; snap livebind
 xdotool key Escape; snap liveback

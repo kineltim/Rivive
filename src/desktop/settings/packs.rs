@@ -102,23 +102,21 @@ pub struct Packs {
     pending: [Option<image::RgbaImage>; 6],
     choices: Vec<String>,
     tab: usize,
-    page: usize,
+    scroll: f32,
+    grab: Option<f32>,
+    previews: std::collections::HashMap<String, Option<canvas::Texture>>,
     query: String,
 }
 impl Default for Packs {
     fn default() -> Self {
         Self {
-            names: std::array::from_fn(|i| {
-                if i == 0 {
-                    "comfort".into()
-                } else {
-                    "default".into()
-                }
-            }),
+            names: std::array::from_fn(|_| "default".into()),
             pending: Default::default(),
             choices: vec![],
             tab: 0,
-            page: 0,
+            scroll: 0.,
+            grab: None,
+            previews: Default::default(),
             query: String::new(),
         }
     }
@@ -181,9 +179,11 @@ impl Packs {
             }
         }
         self.choices
-            .sort_by_cached_key(|n| (n != "default", n.to_lowercase(), n.clone()));
+            .sort_by_cached_key(|n| (n.to_lowercase(), n.clone()));
         self.choices.dedup();
-        self.page = 0;
+        self.scroll = 0.;
+        self.grab = None;
+        self.previews.clear();
     }
 }
 
@@ -208,11 +208,17 @@ impl Renderer {
             }
         }
     }
-    pub(super) fn assets_page(&self, a: &mut App, m: Vec2) {
+    pub(super) fn assets_page(&self, a: &mut App, m: Vec2, left: f32, right: f32) {
         let c = &self.canvas;
         let tr = language(a.ru);
         let k = &a.keys;
         let packs = &mut a.packs;
+        let w = (right - left) / 6.;
+        c.rounded(
+            Rect::new(left, 64., right - left, 24.),
+            5.,
+            BLACK.with_alpha(0.25),
+        );
         for (i, label) in [
             tr("Entities", "Тайлы"),
             tr("Game", "Игра"),
@@ -224,14 +230,13 @@ impl Renderer {
         .into_iter()
         .enumerate()
         {
-            if button(
-                k,
-                c,
-                Rect::new(54. + i as f32 * 122., 116., 116., 41.),
-                label,
-                m,
-                i == packs.tab,
-            ) {
+            let b = Rect::new(left + i as f32 * w, 64., w, 24.);
+            let hot = b.contains(m);
+            if hot || i == packs.tab {
+                c.rounded(b, 5., if hot { WHITE } else { BLACK }.with_alpha(0.25));
+            }
+            c.outlined(label, b.x + (w - c.width(label, 16)) / 2., 82., 16, WHITE);
+            if hot && k.clicked() {
                 packs.tab = i;
                 packs.query.clear();
                 packs.scan();
@@ -239,63 +244,129 @@ impl Renderer {
             }
         }
         let i = packs.tab;
-        if button(
-            k,
-            c,
-            Rect::new(614., 174., 166., 39.),
-            tr("Refresh  F5", "Обновить  F5"),
-            m,
-            false,
-        ) || k.pressed(KeyCode::F5)
-            || packs.choices.is_empty()
+        let reload = Rect::new(right - 30., 660., 30., 24.);
+        c.rounded(
+            reload,
+            5.,
+            WHITE.with_alpha(if reload.contains(m) { 0.75 } else { 0.5 }),
+        );
+        ui::Icon::Refresh.draw(c, vec2(right - 15., 672.), 12, WHITE);
+        if (reload.contains(m) && k.clicked()) || k.pressed(KeyCode::F5) || packs.choices.is_empty()
         {
             packs.scan();
         }
         let old = packs.query.clone();
+        let clear = Rect::new(left + 240., 660., 24., 24.);
+        if clear.contains(m) && k.clicked() {
+            packs.query.clear();
+        }
         k.edit(&mut packs.query, 48, &mut a.selected);
         if old != packs.query {
-            packs.page = 0;
+            packs.scroll = 0.;
         }
-        c.rounded(Rect::new(54., 174., 551., 39.), 6., WHITE.with_alpha(0.13));
-        if packs.query.is_empty() {
-            text(
-                c,
-                tr("Search assets", "Поиск по названию"),
-                68.,
-                200.,
-                17,
-                MUTED,
-            );
+        c.outlined("\u{f002}", left, 677., 13, WHITE);
+        c.rounded(
+            Rect::new(left + 22., 660., 242., 24.),
+            4.,
+            WHITE.with_alpha(0.5),
+        );
+        c.draw_rectangle(clear.x, clear.y, clear.w, clear.h, BLACK.with_alpha(0.25));
+        c.outlined("×", clear.x + 5., 677., 16, WHITE);
+        let hint = if packs.query.is_empty() {
+            tr("Search", "Поиск")
         } else {
-            text(
-                c,
-                &fit(c, &format!("{}│", packs.query), 520., 17),
-                68.,
-                200.,
-                17,
-                WHITE,
-            );
-        }
+            &packs.query
+        };
+        c.outlined(&fit(c, hint, 207., 16), left + 26., 677., 16, WHITE);
         let query = packs.query.to_lowercase();
         let names: Vec<_> = packs
             .choices
             .iter()
             .filter(|n| n.to_lowercase().contains(&query))
             .collect();
-        let pages = names.len().div_ceil(7).max(1);
+        let height = if i == 1 { 90. } else { 180. };
+        let row = height + 42.;
+        let columns = ((right - left) / 192.).floor().max(1.) as usize;
+        let total = names.len().div_ceil(columns) as f32 * row;
+        let mut grid = Rect::new(left, 100., right - left, 548.);
+        if total > grid.h {
+            let max = total - grid.h;
+            let page =
+                i32::from(k.pressed(KeyCode::PageDown)) - i32::from(k.pressed(KeyCode::PageUp));
+            packs.scroll = (packs.scroll - k.wheel * row + page as f32 * grid.h).clamp(0., max);
+            grid.w -= 24.;
+            let rail = Rect::new(right - 18., 106., 12., grid.h - 12.);
+            let h = (rail.h * grid.h / total).max(18.);
+            let y = rail.y + (rail.h - h) * packs.scroll / max;
+            if !k.left_down() {
+                packs.grab = None;
+            }
+            if k.clicked() && rail.contains(m) {
+                packs.grab = Some(if (y..=y + h).contains(&m.y) {
+                    m.y - y
+                } else {
+                    h / 2.
+                });
+            }
+            if let Some(grab) = packs.grab {
+                packs.scroll = max * ((m.y - rail.y - grab) / (rail.h - h)).clamp(0., 1.);
+            }
+            c.rounded(rail, 6., WHITE.with_alpha(0.25));
+            c.rounded(Rect::new(rail.x, y, rail.w, h), 6., WHITE.with_alpha(0.6));
+        } else {
+            packs.scroll = 0.;
+        }
+        let width = grid.w / columns as f32;
+        let start = (packs.scroll / row).floor() as usize * columns;
+        let end = ((packs.scroll + grid.h) / row).ceil() as usize * columns;
+        let visible = &names[start..end.min(names.len())];
+        packs.previews.retain(|name, _| visible.contains(&name));
+        c.menu_clip(Some(grid));
         let mut pick = None;
-        for (j, name) in names.iter().skip(7 * packs.page).take(7).enumerate() {
-            if button(
-                k,
-                c,
-                Rect::new(54., 231. + j as f32 * 47., 317., 42.),
-                name,
-                m,
-                packs.names[i] == name.as_str(),
-            ) {
-                pick = Some((*name).clone());
+        for (j, &name) in visible.iter().enumerate() {
+            let x = left + (j % columns) as f32 * width;
+            let y = grid.y + ((j + start) / columns) as f32 * row - packs.scroll;
+            let b = Rect::new(x, y, width, row);
+            let hot = grid.contains(m) && b.contains(m);
+            if hot && k.clicked() {
+                pick = Some(name.clone());
+            }
+            if packs.names[i] == *name || hot {
+                c.rounded(
+                    b,
+                    6.,
+                    WHITE.with_alpha(if packs.names[i] == *name { 0.5 } else { 0.2 }),
+                );
+            }
+            let label = fit(c, name, width - 10., 15);
+            c.outlined(
+                &label,
+                x + (width - c.width(&label, 15)) / 2.,
+                y + 21.,
+                15,
+                WHITE,
+            );
+            let tex = packs.previews.entry(name.clone()).or_insert_with(|| {
+                let image = pixels(i, name).ok()?;
+                let preview = image::imageops::thumbnail(&image, 256, 256);
+                Some(
+                    c.gpu
+                        .texture(preview.width(), preview.height(), Some(&preview), false),
+                )
+            });
+            if let Some(tex) = tex {
+                c.sprite(
+                    tex,
+                    Rect::new(0., 0., tex.size.x, tex.size.y),
+                    vec2(x + width / 2., y + 36. + height / 2.),
+                    vec2(180., height),
+                    0.,
+                    false,
+                    WHITE,
+                );
             }
         }
+        c.menu_clip(None);
         if names.is_empty() {
             text(
                 c,
@@ -306,30 +377,6 @@ impl Renderer {
                 MUTED,
             );
         }
-        paginate(c, k, m, &mut packs.page, pages, 54., 568.);
-        let tex = [
-            &self.entities,
-            &self.game,
-            &self.icons,
-            &self.particles,
-            &self.hud_sheet,
-            &self.extras,
-        ][i];
-        c.rounded(
-            Rect::new(385., 231., 395., 376.),
-            9.,
-            BLACK.with_alpha(0.32),
-        );
-        c.sprite(
-            tex,
-            Rect::new(0., 0., tex.size.x, tex.size.y),
-            vec2(582., 409.),
-            vec2(321., 321. * tex.size.y / tex.size.x),
-            0.,
-            false,
-            WHITE,
-        );
-        center(c, &fit(c, &packs.names[i], 368., 16), 582., 593., 16, MINT);
         if let Some(name) = pick {
             a.settings.error = packs
                 .select(i, &name)
@@ -337,29 +384,18 @@ impl Renderer {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
-        if button(
-            k,
+        if appearance::small_button(
             c,
-            Rect::new(556., 619., 222., 40.),
-            tr("Open directory", "Открыть папку"),
+            Rect::new(right - 210., 660., 168., 24.),
+            tr("Assets directory", "Папка ресурсов"),
             m,
-            false,
-        ) {
+        ) && k.clicked()
+        {
             a.settings.error = folder(i)
                 .and_then(files::directory)
                 .err()
                 .map(|e| e.to_string())
                 .unwrap_or_default();
-        }
-        if a.settings.error.is_empty() {
-            text(
-                c,
-                &format!("rivive/assets/{}/", DIRS[i]),
-                55.,
-                652.,
-                15,
-                MUTED,
-            );
         }
     }
 }
