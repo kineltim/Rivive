@@ -354,13 +354,7 @@ impl Session {
             } else {
                 &mut app.console
             };
-            console.draw(
-                &self.renderer.canvas,
-                app.ru,
-                online,
-                app.keys.sensitivity,
-                &app.options,
-            );
+            console.draw(&self.renderer.canvas, app.ru, app.keys.cursor, &app.options);
         }
         app.draw_back(&self.renderer.canvas);
         let hidden = app.demo_panel.hidden && app.keys.focused && !app.keys.overlay_open();

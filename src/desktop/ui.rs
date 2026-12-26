@@ -228,8 +228,10 @@ impl Renderer {
             }
             return true;
         }
-        let quick =
-            app.field.is_some() || app.keys.pressed(KeyCode::Tab) || app.keys.pressed(KeyCode::F7);
+        let quick = !app.keys.console_open
+            && (app.field.is_some()
+                || app.keys.pressed(KeyCode::Tab)
+                || app.keys.pressed(KeyCode::F7));
         art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
         let edge = (360. * c.size.x / c.size.y).max(512.);
         let version = concat!("Rivive ", env!("CARGO_PKG_VERSION"));
@@ -277,7 +279,9 @@ impl Renderer {
                     16,
                     WHITE,
                 );
-                if hot && app.keys.clicked() || i == 0 && app.keys.pressed(KeyCode::KeyN) {
+                if !app.keys.console_open
+                    && (hot && app.keys.clicked() || i == 0 && app.keys.pressed(KeyCode::KeyN))
+                {
                     if i == 0 {
                         app.browser.groups.refresh();
                         app.news_scroll = Some(0);
@@ -334,6 +338,9 @@ impl Renderer {
             if hot && app.keys.clicked() {
                 clicked = Some(i);
             }
+        }
+        if app.keys.console_open {
+            return true;
         }
         if app.keys.pressed(KeyCode::Escape) && app.field.take().is_some() {
             app.selected = false;
@@ -639,6 +646,18 @@ impl Renderer {
         self.menu_camera.advance(app);
         self.backdrop();
         if app.keys.overlay_open() {
+            if app.keys.console_open
+                && !app.browsing
+                && !app.start_settings
+                && app.library.is_none()
+                && app.news_scroll.is_none()
+                && app.practice.is_none()
+                && app.pending.is_none()
+                && app.skin_picker.is_none()
+            {
+                self.canvas.menu_layout(app.keys.cursor);
+                self.start_menu(app, Vec2::splat(-2000.));
+            }
             return true;
         }
         let mouse = self.canvas.menu_layout(app.keys.cursor);

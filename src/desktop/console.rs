@@ -1,6 +1,6 @@
 //! Local console. Only commands entered here are interpreted, never server text.
 use super::{
-    ui::{INK, MINT, MUTED, text},
+    ui::{MINT, MUTED},
     *,
 };
 use anyhow::{bail, ensure};
@@ -344,10 +344,33 @@ fn split(line: &str) -> (&str, &str) {
 }
 
 fn rows(height: f32) -> usize {
-    ((height - 126.) / 22.).max(1.) as usize
+    ((height - 78. * unit(height)) / (10.5 * unit(height))).max(1.) as usize
+}
+fn unit(h: f32) -> f32 {
+    (h / 360.).max(0.9)
 }
 fn height(screen: f32) -> f32 {
-    (screen * 0.48).max(236.).min(screen)
+    screen * 0.6
+}
+fn close_rect(size: Vec2) -> Rect {
+    let u = unit(height(size.y));
+    Rect::new(size.x - 30. * u, 0., 20. * u, 20. * u)
+}
+fn names() -> impl Iterator<Item = &'static str> {
+    COMMANDS
+        .iter()
+        .chain(hud::NAMES)
+        .chain(hud::PLATES)
+        .chain(hud::PACKED_COLORS)
+        .chain(chat::NAMES)
+        .chain(settings::NAMES)
+        .chain(settings::ASSETS)
+        .chain(browser::NAMES)
+        .chain(camera::NAMES)
+        .chain(rivive::PredictionOptions::NAMES)
+        .chain(export::NAMES)
+        .chain(reports::NAMES)
+        .copied()
 }
 
 // Split only at UTF-8 boundaries, preferring a space over cutting a command.
@@ -488,22 +511,7 @@ impl Console {
         } else {
             (
                 String::new(),
-                COMMANDS
-                    .iter()
-                    .chain(hud::NAMES)
-                    .chain(hud::PLATES)
-                    .chain(hud::PACKED_COLORS)
-                    .chain(chat::NAMES)
-                    .chain(settings::NAMES)
-                    .chain(settings::ASSETS)
-                    .chain(browser::NAMES)
-                    .chain(camera::NAMES)
-                    .chain(rivive::PredictionOptions::NAMES)
-                    .chain(export::NAMES)
-                    .chain(reports::NAMES)
-                    .copied()
-                    .filter(|c| c.starts_with(line))
-                    .collect(),
+                names().filter(|c| c.starts_with(line)).collect(),
             )
         };
         match options.as_slice() {
@@ -625,56 +633,46 @@ impl Console {
         Some(command)
     }
 
-    pub fn draw(
-        &mut self,
-        canvas: &Canvas,
-        ru: bool,
-        online: bool,
-        sensitivity: f32,
-        options: &settings::Options,
-    ) {
+    pub fn draw(&mut self, canvas: &Canvas, ru: bool, mouse: Vec2, options: &settings::Options) {
         let tr = language(ru);
         let streamer = options.cl_streamer_mode != 0;
         canvas.screen_layout();
         let w = canvas.size.x;
         let h = height(canvas.size.y);
-        let panel = Color::from_hex(0x162941);
-        canvas.draw_rectangle(0., 0., w, h, INK.with_alpha(0.96));
-        canvas.draw_rectangle(0., 0., w, 42., panel);
-        canvas.draw_rectangle(0., h - 3., w, 3., MINT);
-        text(
-            canvas,
-            match self.prompt {
-                Prompt::Local => tr("LOCAL CONSOLE", "ЛОКАЛЬНАЯ КОНСОЛЬ"),
-                Prompt::Username => tr("RCON   ·   User", "RCON   ·   Имя"),
-                Prompt::Password => tr("RCON   ·   Password", "RCON   ·   Пароль"),
-                Prompt::Remote => tr("RCON   ·   Server", "RCON   ·   Сервер"),
-            },
-            20.,
-            28.,
-            17,
-            MINT,
-        );
-        let status = if online {
-            tr("In game", "В игре")
+        let u = unit(h);
+        let font = (10. * u).round() as u16;
+        let panel = if self.prompt == Prompt::Local {
+            0x202020
         } else {
-            tr("Client", "Клиент")
+            0x402020
         };
-        let status = if self.prompt == Prompt::Local {
-            format!("{status}    ·    {:.0}%    ·    F1", sensitivity * 100.)
-        } else if self.prompt == Prompt::Remote && w > 570. {
-            format!("{}    ·    F2", self.remote_status)
-        } else {
-            format!("{status}    ·    F2")
-        };
-        text(
-            canvas,
-            &status,
-            w - canvas.width(&status, 16) - 20.,
-            27.,
-            16,
-            WHITE,
+        canvas.draw_rectangle(0., 0., w, h, Color::from_hex(panel).with_alpha(0.9));
+        for i in 0..11 {
+            canvas.draw_rectangle(
+                0.,
+                h + i as f32 * u,
+                w,
+                u,
+                BLACK.with_alpha(0.5 - i as f32 * 0.05),
+            );
+        }
+        let close = close_rect(canvas.size);
+        canvas.rounded(
+            close,
+            4. * u,
+            WHITE.with_alpha(if close.contains(mouse) { 0.75 } else { 0.4 }),
         );
+        canvas.outlined("\u{f00d}", close.x + 5. * u, 14. * u, font, WHITE);
+        let version = concat!("Rivive ", env!("CARGO_PKG_VERSION"), " on ");
+        let status = format!(
+            "{version}{} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        let right = close.x - 10. * u - canvas.width(&status, font);
+        if right > w * 0.45 {
+            canvas.outlined(&status, right, 14. * u, font, WHITE);
+        }
         let count = rows(h);
         let lines: Vec<_> = self
             .lines
@@ -686,7 +684,7 @@ impl Console {
                 } else {
                     line.as_str()
                 };
-                wrap(display, w - 42., |glyph| canvas.width(glyph, 17))
+                wrap(display, w - 4. * u, |glyph| canvas.width(glyph, font))
                     .into_iter()
                     .rev()
                     .map(move |part| (part, *color))
@@ -694,13 +692,24 @@ impl Console {
             .take(self.scroll + count)
             .collect();
         self.scroll = self.scroll.min(lines.len().saturating_sub(count));
+        let state = if self.scroll == 0 {
+            tr("Following", "Автопрокрутка")
+        } else {
+            tr("Locked", "Закреплено")
+        };
+        let range = format!(
+            "{} {} - {} ({state})",
+            tr("Lines", "Строки"),
+            self.scroll + 1,
+            lines.len()
+        );
+        canvas.outlined(&range, 10. * u, 14. * u, font, WHITE);
         for (i, (line, color)) in lines.into_iter().skip(self.scroll).enumerate() {
-            text(
-                canvas,
+            canvas.outlined(
                 line,
-                21.,
-                h - 89. - i as f32 * 22.,
-                17,
+                2. * u,
+                h - (41. + i as f32 * 10.5) * u,
+                font,
                 if options.console_enable_colors != 0 {
                     color
                 } else {
@@ -708,21 +717,15 @@ impl Console {
                 },
             );
         }
-        if self.lines.is_empty() && self.prompt == Prompt::Local {
-            text(
-                canvas,
-                tr(
-                    "Type help to list commands",
-                    "Введите help для списка команд",
-                ),
-                20.,
-                h - 90.,
-                18,
-                MUTED,
-            );
-        }
-        canvas.draw_rectangle(14., h - 73., w - 28., 38., panel);
-        text(canvas, "›", 24., h - 47., 26, MINT);
+        let prompt = match self.prompt {
+            Prompt::Local => "> ",
+            Prompt::Username => tr("Enter Username> ", "Введите имя> "),
+            Prompt::Password => tr("Enter Password> ", "Введите пароль> "),
+            Prompt::Remote => "rcon> ",
+        };
+        let y = h - 25. * u;
+        canvas.outlined(prompt, 4. * u, y, font, WHITE);
+        let x = 4. * u + canvas.width(prompt, font);
         let masked;
         let (shown, cursor) = if self.prompt == Prompt::Password
             || remote::sensitive(&self.input)
@@ -733,33 +736,35 @@ impl Console {
         } else {
             (self.input.as_str(), self.cursor)
         };
-        let (line, offset) = canvas.visible_input(shown, cursor, 18, w - 64.);
+        let (line, offset) = canvas.visible_input(shown, cursor, font, (w - x - 6. * u).max(1.));
         if self.selected {
-            canvas.draw_rectangle(44., h - 67., canvas.width(line, 18), 26., BLUE);
+            canvas.draw_rectangle(x, y - 10. * u, canvas.width(line, font), 12. * u, BLUE);
         } else if canvas.start.elapsed().as_millis() % 1000 < 650 {
-            canvas.draw_rectangle(44. + offset, h - 66., 2., 23., MINT);
+            canvas.draw_rectangle(x + offset, y - 9. * u, u, 10. * u, WHITE);
         }
-        text(canvas, line, 44., h - 48., 18, WHITE);
+        canvas.outlined(line, x, y, font, WHITE);
         let prefix = self
             .input
             .trim_start()
             .strip_prefix("toggle ")
             .unwrap_or(self.input.trim_start());
         let hint = if self.prompt == Prompt::Local
-            && prefix.len() >= 2
+            && !prefix.is_empty()
             && !prefix.contains(char::is_whitespace)
-            && ("cl_dummy".starts_with(prefix)
-                || prefix.starts_with("cl_dummy")
-                || "dummy".starts_with(prefix)
-                || prefix.starts_with("dummy"))
+            && !remote::sensitive(&self.input)
         {
-            let names = COMMANDS
-                .iter()
-                .copied()
-                .filter(|n| n.starts_with(prefix))
-                .collect::<Vec<_>>()
-                .join("   ");
-            ui::fit(canvas, &names, w - 42., 15)
+            let mut x = 4. * u;
+            for name in names().filter(|n| n.starts_with(prefix)) {
+                canvas.outlined(prefix, x, h - 7. * u, font, Color::from_hex(0xffcc00));
+                x += canvas.width(prefix, font);
+                let rest = &name[prefix.len()..];
+                canvas.outlined(rest, x, h - 7. * u, font, MUTED);
+                x += canvas.width(rest, font) + 10. * u;
+                if x >= w {
+                    break;
+                }
+            }
+            return;
         } else if self.prompt == Prompt::Local
             && self
                 .input
@@ -782,18 +787,12 @@ impl Console {
             || remote::sensitive(&self.input)
         {
             tr("Unencrypted RCON. Use a trusted server.  Enter · Send   Esc · Cancel","RCON без шифрования. Только для доверенного сервера.  Enter · Отправить   Esc · Отмена").into()
-        } else if self.scroll > 0 {
-            format!("↑ {}    ·    Page Down", self.scroll)
-        } else if w < 690. {
-            "Tab    ·    ↑ ↓    ·    PgUp / PgDn    ·    Esc".into()
+        } else if self.prompt == Prompt::Remote {
+            self.remote_status.clone()
         } else {
-            tr(
-                "Tab  Complete      ↑ ↓  History      PgUp / PgDn  Scroll      Esc  Close",
-                "Tab  Дополнить      ↑ ↓  История      PgUp / PgDn  Прокрутка      Esc  Закрыть",
-            )
-            .into()
+            return;
         };
-        text(canvas, &hint, 21., h - 12., 15, MUTED);
+        canvas.outlined(&hint, 4. * u, h - 7. * u, font, MUTED);
     }
 }
 
@@ -863,7 +862,11 @@ impl App {
                 .is_some_and(|c| c.state() == State::Online && c.playback().is_none())
             && self.controls.chat.is_none();
         let local_key = self.keys.pressed(KeyCode::F1);
-        let esc = self.keys.console_open && self.keys.pressed(KeyCode::Escape);
+        let esc = self.keys.console_open
+            && (self.keys.pressed(KeyCode::Escape)
+                || self.keys.clicked()
+                    && (close_rect(self.keys.size).contains(self.keys.cursor)
+                        || self.keys.cursor.y > height(self.keys.size.y) + 1.));
         if remote_key || local_key || esc {
             let close = esc || (self.keys.console_open && self.remote.open == remote_key);
             self.toggle_console(remote_key, close);
