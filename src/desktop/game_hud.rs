@@ -72,6 +72,113 @@ const MODES: &[(i32, i32, i32)] = &[
 ];
 
 impl Renderer {
+    pub(super) fn vote_hud(&self, app: &App, client: &Client, s: &Snapshot) {
+        let Some(vote) = &client.vote else { return };
+        if vote.choice.is_some()
+            && app.hud.cl_show_votes_after_voting == 0
+            && !app.controls.input.scoreboard
+            && !scoreboard::automatic(app, client, s)
+        {
+            return;
+        }
+        let tr = language(app.ru);
+        let c = &self.canvas;
+        let zoom = app.keys.camera.cl_hud_scale;
+        let u = c.hud_unit(zoom) * c.hud_scale(zoom);
+        let font = (6. * u).round().max(1.) as u16;
+        c.rounded(
+            Rect::new(-3. * u, 60. * u, 123. * u, 38. * u),
+            3. * u,
+            BLACK.with_alpha(0.4),
+        );
+        let now = client.game_now();
+        let secs = vote.until.saturating_duration_since(now).as_secs();
+        let timer = if app.ru {
+            format!("осталось {secs} сек")
+        } else {
+            format!("{secs}s left")
+        };
+        let time_x = 117. * u - c.width(&timer, font);
+        c.outlined(&timer, time_x, 68. * u, font, WHITE);
+        c.outlined(
+            &fit(c, &vote.description, time_x - 13. * u, font),
+            3. * u,
+            68. * u,
+            font,
+            WHITE,
+        );
+        let reason = format!("{} {}", tr("Reason:", "Причина:"), vote.reason);
+        c.outlined(
+            &fit(c, &reason, 114. * u, font),
+            3. * u,
+            77. * u,
+            font,
+            WHITE,
+        );
+        let elapsed = now.saturating_duration_since(vote.opened).as_secs_f32();
+        let duration = vote
+            .until
+            .saturating_duration_since(vote.opened)
+            .as_secs_f32();
+        let progress = (elapsed / duration.max(1.)).min(1.);
+        let center = vec2(time_x - 5. * u, 66. * u);
+        let point = |i: f32| Vec2::from_angle(std::f32::consts::TAU * (i / 64. - 0.25)) * 3. * u;
+        for i in 0..64 {
+            let a = point(i as f32);
+            let b = point((i + 1) as f32);
+            let tint = WHITE.with_alpha(if (i as f32) < progress * 64. { 1. } else { 0.5 });
+            c.draw_triangle(center + a, center + b, center + a * 0.75, tint);
+            c.draw_triangle(center + b, center + b * 0.75, center + a * 0.75, tint);
+        }
+        let yes = Color([0.2, 0.9, 0.2, 0.85]);
+        let no = Color([0.9, 0.2, 0.2, 0.85]);
+        let bar = Rect::new(3. * u, 81. * u, 114. * u, 4. * u);
+        c.rounded(bar, 2. * u, Color([0.8, 0.8, 0.8, 0.5]));
+        c.draw_rectangle(59. * u, bar.y, 2. * u, bar.h, Color([0.4, 0.4, 0.4, 0.5]));
+        if vote.total > 0 {
+            let width = |n: usize| bar.w * n.min(vote.total) as f32 / vote.total as f32;
+            c.rounded(Rect::new(bar.x, bar.y, width(vote.yes), bar.h), 2. * u, yes);
+            c.rounded(
+                Rect::new(bar.x + bar.w - width(vote.no), bar.y, width(vote.no), bar.h),
+                2. * u,
+                no,
+            );
+        }
+        let left = format!(
+            "{} - {}",
+            app.key(Action::Yes).to_lowercase(),
+            tr("Vote yes", "За")
+        );
+        let right = format!(
+            "{} - {}",
+            tr("Vote no", "Против"),
+            app.key(Action::No).to_lowercase()
+        );
+        let left = fit(c, &left, 55. * u, font);
+        let right = fit(c, &right, 55. * u, font);
+        c.outlined(
+            &left,
+            3. * u,
+            93. * u,
+            font,
+            if vote.choice == Some(true) {
+                yes
+            } else {
+                WHITE
+            },
+        );
+        c.outlined(
+            &right,
+            117. * u - c.width(&right, font),
+            93. * u,
+            font,
+            if vote.choice == Some(false) {
+                Color([0.95, 0.25, 0.25, 0.85])
+            } else {
+                WHITE
+            },
+        );
+    }
     pub(super) fn round_status(
         &self,
         app: &App,

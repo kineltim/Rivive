@@ -1,6 +1,6 @@
 use super::{
     assets::SKINS,
-    ui::{INK, MINT, MUTED, center, fit, text},
+    ui::{INK, MINT, center, fit},
     *,
 };
 use rivive::{
@@ -1322,64 +1322,7 @@ impl Renderer {
                 );
             }
         }
-        if let Some(v) = &c.vote
-            && (v.choice.is_none() || opt.cl_show_votes_after_voting != 0)
-        {
-            let top = (status_bottom * scale + 6.).max(75.);
-            canvas.rounded(Rect::new(-8., top, 390., 108.), 10., BLACK.with_alpha(0.60));
-            text(
-                canvas,
-                &fit(canvas, &v.description, 345., 18),
-                23.,
-                top + 24.,
-                18,
-                WHITE,
-            );
-            text(
-                canvas,
-                &fit(canvas, &v.reason, 345., 16),
-                23.,
-                top + 46.,
-                16,
-                MUTED,
-            );
-            let remaining = v.until.saturating_duration_since(c.game_now()).as_secs();
-            text(
-                canvas,
-                &format!(
-                    "{} {}    {} {}    {} {}     {remaining}s",
-                    tr("Yes", "За"),
-                    v.yes,
-                    tr("No", "Против"),
-                    v.no,
-                    tr("Total", "Всего"),
-                    v.total
-                ),
-                23.,
-                top + 71.,
-                17,
-                WHITE,
-            );
-            let choice = match v.choice {
-                None => format!(
-                    "{}  {}        {}  {}",
-                    app.key(Action::Yes),
-                    tr("Yes", "За"),
-                    app.key(Action::No),
-                    tr("No", "Против")
-                ),
-                Some(true) => tr("Voted yes", "Вы за").into(),
-                Some(false) => tr("Voted no", "Вы против").into(),
-            };
-            text(
-                canvas,
-                &fit(canvas, &choice, 345., 17),
-                23.,
-                top + 95.,
-                17,
-                MINT,
-            );
-        }
+        self.vote_hud(app, c, s);
     }
     fn hud(&self, app: &App, c: &Client, s: &Snapshot) {
         let (w, h) = (self.canvas.size.x, self.canvas.size.y);

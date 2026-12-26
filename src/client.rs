@@ -301,6 +301,7 @@ pub struct Vote {
     pub yes: usize,
     pub no: usize,
     pub total: usize,
+    pub opened: Instant,
     pub until: Instant,
     pub choice: Option<bool>,
 }
@@ -315,6 +316,7 @@ impl Vote {
             yes: 0,
             no: 0,
             total: 0,
+            opened: now,
             until: now + Duration::from_secs(duration as u64),
             choice: None,
         }))
@@ -1886,6 +1888,7 @@ mod tests {
         let m = Message::default().int(30).string("Restart").string("test");
         let v = Vote::parse(Reader(&m.0), Instant::now()).unwrap().unwrap();
         assert_eq!(v.description, "Restart");
+        assert_eq!(v.until.duration_since(v.opened), Duration::from_secs(30));
         assert!(v.until > Instant::now());
         assert!(
             Vote::parse(Reader(&[0, 0, 0]), Instant::now())
