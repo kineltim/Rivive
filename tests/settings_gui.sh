@@ -177,6 +177,14 @@ wait "$guest" || true
 guest=
 head -3 guest.log
 xdotool key Escape; snap pause
+click 194 29; snap roster
+click 334 29; snap serverinfo
+click 53 383; snap favorite
+click 608 29; snap ghosts
+click 177 762
+grep -q '/rivive/ghosts$' opened
+click 738 29; snap voting
+click 77 29
 click 1187 29; snap ingame
 tab 9; click 128 85; click 165 227; snap comfort
 click 430 227; snap entityset
@@ -200,7 +208,7 @@ wait "$game"
 trap - EXIT
 settings="$HOME/cfg/rivive/settings.json"
 grep -E 'ui_settings_page|cl_asset|^  "clan"|^  "country"|snd_volume|player_use_custom_color|player_color_body|snd_gun|friends' "$settings"
-python3 - "$settings" <<'CHECK'
+python3 - "$settings" "$port" <<'CHECK'
 import json, sys
 with open(sys.argv[1]) as file:
     prefs = json.load(file)
@@ -220,6 +228,7 @@ for key, value in {
 assert prefs["player_color_body"] != 65408
 assert prefs["binds"]["b"] == "+left", prefs["binds"]
 assert "Ice Runner" in str(prefs["friends"])
+assert f"127.0.0.1:{sys.argv[2]}" in prefs["favorites"], prefs["favorites"]
 CHECK
 grep -q 'Rivive Vulkan' game.log
 tail -5 game.log
