@@ -1017,9 +1017,7 @@ impl Renderer {
         // equipment, reserving physical pixels only for the demo and chat UI.
         let mut bottom = size.y
             - app.touch_margin(true, true) / scale
-            - if c.playback().is_some() && !app.exporting && !app.demo_panel.hidden {
-                138. / scale
-            } else if app.controls.chat.is_some() {
+            - if app.controls.chat.is_some() {
                 60. / scale
             } else {
                 10.

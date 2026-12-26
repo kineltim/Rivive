@@ -25,16 +25,10 @@ struct Cut {
     error: String,
 }
 fn header(area: Rect) -> [Rect; 3] {
-    let x = area.x + area.w;
-    let y = area.y - 30.;
-    [
-        Rect::new(x - 261., y, 103., 26.),
-        Rect::new(x - 153., y, 105., 26.),
-        Rect::new(x - 43., y, 32., 26.),
-    ]
+    [550., 485., 575.].map(|x| control(area, x))
 }
-fn video_button(area: Rect) -> Option<Rect> {
-    (area.w >= 355.).then_some(Rect::new(area.x + area.w - 345., area.y - 30., 79., 26.))
+fn video_button(area: Rect) -> Rect {
+    part(area, 506., 48., 89., 20.)
 }
 struct Dialog {
     outer: Rect,
@@ -159,7 +153,15 @@ impl App {
             return Ok(false);
         }
         let k = &self.keys;
-        let [shortcuts, save, close] = header(timeline(k.size));
+        if self.navigation.dropdown && !self.demo_panel.hidden {
+            if k.pressed(KeyCode::Escape) {
+                self.navigation.dropdown = false;
+                self.keys.reset();
+            }
+            return Ok(false);
+        }
+        let area = timeline(k.size, self.navigation.offset);
+        let [shortcuts, save, close] = header(area);
         let click = |b: Rect| !self.demo_panel.hidden && k.clicked() && b.contains(k.cursor);
         if k.pressed(KeyCode::KeyC) || click(close) {
             self.disconnect();
@@ -171,7 +173,10 @@ impl App {
             self.keys.reset();
         } else if click(shortcuts) {
             self.options.cl_demo_keyboard_shortcuts ^= 1;
-        } else if video_button(timeline(k.size)).is_some_and(click) {
+        } else if click(control(area, 525.)) {
+            self.controls
+                .lock_view(self.client.as_mut().unwrap(), !self.controls.spec_lock)?;
+        } else if click(video_button(area)) {
             let cmd = if self.recorder.active() {
                 "stop_video"
             } else {
@@ -275,39 +280,33 @@ impl Panel {
         let tr = language(app.ru);
         let m = app.keys.cursor;
         let [keys, save, close] = header(area);
-        c.rounded(
-            Rect::new(area.x, area.y - 36., area.w, 43.),
-            7.,
-            INK.with_alpha(0.96),
-        );
-        if let Some(b) = video_button(area) {
+        let z = area.w / 600.;
+        let b = video_button(area);
+        if b.contains(m) || app.recorder.active() {
             let recording = app.recorder.active();
-            let hover = !app.keys.overlay_open() && self.cut.is_none() && b.contains(m);
-            c.rounded(
-                b,
-                4.,
+            Icon::Record.draw(
+                c,
+                vec2(b.x + 9. * z, b.y + 10. * z),
+                (12. * z) as u16,
                 if recording {
-                    Color::from_hex(0xaf3247)
-                } else if hover {
-                    Color::from_hex(0x456685)
+                    Color::from_hex(0xff5050)
                 } else {
-                    Color::from_hex(0x30455a)
+                    WHITE
                 },
             );
-            center(
-                c,
+            c.outlined(
                 if recording {
                     tr("Stop", "Стоп")
                 } else {
                     tr("Record", "Запись")
                 },
-                b.x + b.w / 2.,
-                b.y + 18.,
-                15,
+                b.x + 22. * z,
+                b.y + 14. * z,
+                (11. * z) as u16,
                 WHITE,
             );
         }
-        if area.w > 395. {
+        {
             let label = if app.controls.multi.count() > 0 {
                 format!(
                     "{}  {}/{}   ·   {}  {}",
@@ -345,46 +344,59 @@ impl Panel {
                     self.name
                 )
             } else {
-                self.name.clone()
+                format!(
+                    "{}: {}",
+                    tr("Demofile", "Демо"),
+                    self.name.strip_suffix(".demo").unwrap_or(&self.name)
+                )
             };
-            text(
-                c,
-                &fit(c, &label, area.w - 370., 15),
-                area.x + 15.,
-                area.y - 12.,
-                15,
-                MUTED,
+            let size = (10. * z).round() as u16;
+            c.outlined(
+                &fit(c, &label, 495. * z, size),
+                area.x + 6. * z,
+                area.y + 61. * z,
+                size,
+                WHITE,
             );
         }
-        for (b, label, on) in [
+        for (b, icon, on, hint) in [
             (
                 keys,
-                tr("Shortcuts", "Клавиши"),
+                Icon::Keyboard,
                 app.options.cl_demo_keyboard_shortcuts != 0,
+                tr("Toggle keyboard shortcuts", "Горячие клавиши"),
             ),
-            (save, tr("Save clip", "Сохранить"), false),
-            (close, "×", false),
+            (
+                save,
+                Icon::Save,
+                true,
+                tr("Export cut as a separate demo", "Сохранить фрагмент демо"),
+            ),
+            (
+                close,
+                Icon::Close,
+                true,
+                tr("Close the demo player", "Закрыть демо"),
+            ),
+            (
+                control(area, 525.),
+                Icon::Camera,
+                !app.controls.spec_lock,
+                tr("Toggle camera lock", "Закрепить камеру"),
+            ),
         ] {
-            let hover = !app.keys.overlay_open() && self.cut.is_none() && b.contains(m);
-            c.rounded(
-                b,
-                4.,
-                if hover {
-                    MINT
-                } else if on {
-                    Color::from_hex(0x29615c)
+            button_icon(c, b, m, icon, on);
+            if !app.keys.overlay_open() && self.cut.is_none() && b.contains(m) {
+                let width = c.width(hint, 15) + 20.;
+                let top = if area.y > 36. {
+                    area.y - 33.
                 } else {
-                    Color::from_hex(0x30455a)
-                },
-            );
-            center(
-                c,
-                label,
-                b.x + b.w / 2.,
-                b.y + 18.,
-                15,
-                if hover { INK } else { WHITE },
-            );
+                    area.y + area.h + 4.
+                };
+                let x = (b.x + b.w / 2. - width / 2.).clamp(0., (c.size.x - width).max(0.));
+                c.rounded(Rect::new(x, top, width, 28.), 5., BLACK.with_alpha(0.85));
+                c.outlined(hint, x + 10., top + 20., 15, WHITE);
+            }
         }
     }
     pub(super) fn draw_cut(&self, c: &Canvas, app: &App) {
@@ -530,7 +542,7 @@ mod tests {
             a.client.as_mut().unwrap().pause_demo(paused)?;
             a.keys.press(KeyCode::Escape, false, None);
             assert!(!a.demo_header_input()? && !a.demo_panel.hidden);
-            let save = header(timeline(a.keys.size))[1];
+            let save = header(timeline(a.keys.size, Vec2::ZERO))[1];
             a.keys.cursor = vec2(save.x + 5., save.y + 5.);
             a.keys.event(&WindowEvent::MouseInput {
                 device_id: DeviceId::dummy(),

@@ -1,7 +1,7 @@
 mod navigation;
 mod panel;
 use super::{
-    ui::{INK, MINT, MUTED, center, fit, text},
+    ui::{INK, Icon, MINT, MUTED, center, fit, text},
     *,
 };
 use anyhow::ensure;
@@ -72,17 +72,40 @@ fn demo_path(name: &str) -> Result<PathBuf> {
     Ok(directory()?.join(format!("{stem}.demo")))
 }
 fn live_button(area: Rect) -> Rect {
-    Rect::new(area.x + area.w - 69., area.y + 5., 58., 23.)
+    part(area, 580., 5., 15., 15.)
 }
-fn track_width(area: Rect, live: bool) -> f32 {
-    area.w - 30. - if live { 68. } else { 0. }
+fn part(area: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    let z = area.w / 600.;
+    Rect::new(area.x + x * z, area.y + y * z, w * z, h * z)
+}
+fn control(area: Rect, x: f32) -> Rect {
+    part(area, x, 25., 20., 20.)
+}
+fn seek_bar(area: Rect, live: bool) -> Rect {
+    part(area, 5., 5., if live { 573. } else { 590. }, 15.)
+}
+fn button_icon(c: &Canvas, b: Rect, mouse: Vec2, icon: Icon, enabled: bool) {
+    c.rounded(
+        b,
+        b.h * 0.25,
+        WHITE.with_alpha(if b.contains(mouse) { 0.75 } else { 0.5 }),
+    );
+    icon.draw(
+        c,
+        vec2(b.x + b.w * 0.5, b.y + b.h * 0.5),
+        (b.h * 0.6).round() as u16,
+        WHITE.with_alpha(if enabled { 1. } else { 0.4 }),
+    );
 }
 fn slice_buttons(area: Rect) -> [Rect; 2] {
-    [0., 1.].map(|i| Rect::new(area.x + area.w - 96. + i * 43., area.y + 31., 38., 29.))
+    [435., 460.].map(|x| control(area, x))
 }
-pub(super) fn timeline(size: Vec2) -> Rect {
-    let w = (size.x - 36.).clamp(280., 740.);
-    Rect::new((size.x - w) * 0.5, size.y - 84., w, 69.)
+fn timeline(size: Vec2, offset: Vec2) -> Rect {
+    let z = (size.y / 600.).min(size.x / 600.).max(f32::EPSILON);
+    let extent = vec2(600., 70.) * z;
+    let origin = (vec2(50. * z, size.y - extent.y) + offset * z)
+        .clamp(Vec2::ZERO, (size - extent).max(Vec2::ZERO));
+    Rect::new(origin.x, origin.y, extent.x, extent.y)
 }
 impl App {
     pub(super) fn poll_replay(&mut self) {
@@ -451,8 +474,7 @@ impl App {
                 );
                 *camera += dir.normalize_or_zero() * 940. * keys.dt.clamp(0., 0.1) / scale;
                 let right = winit::event::MouseButton::Right;
-                let area = timeline(keys.size);
-                let panel = Rect::new(area.x, area.y - 36., area.w, area.h + 36.);
+                let panel = timeline(keys.size, self.navigation.offset);
                 if keys.button_pressed(right)
                     && (self.demo_panel.hidden || !panel.contains(keys.cursor))
                 {
@@ -490,124 +512,102 @@ impl App {
 }
 pub(super) fn draw(canvas: &Canvas, client: &Client, app: &App, info: rivive::PlaybackInfo) {
     let ru = app.ru;
-    let tr = language(ru);
     if app.demo_panel.hidden {
         app.demo_panel.draw_indicators(canvas, app, info);
         return;
     }
-    let area = timeline(canvas.size);
+    let area = timeline(canvas.size, app.navigation.offset);
+    let z = area.w / 600.;
+    canvas.rounded(area, 10. * z, app.hud.menu_color(true));
     app.demo_panel.draw_header(canvas, app, area);
-    let (x, y, w) = (area.x, area.y, area.w);
-    canvas.draw_rectangle(x, y, w, area.h, INK.with_alpha(0.96));
     let fraction = if info.duration > 0. {
         (info.seconds / info.duration) as f32
     } else {
         0.
     };
-    let width = track_width(area, info.live);
+    let mouse = if app.keys.overlay_open() || !app.keys.focused {
+        Vec2::splat(-1.)
+    } else {
+        app.keys.cursor
+    };
     if info.live {
         let b = live_button(area);
-        let hover = !app.keys.overlay_open() && b.contains(app.keys.cursor);
         canvas.rounded(
             b,
-            5.,
-            if hover {
-                Color::from_hex(0x40516a)
-            } else {
-                Color::from_hex(0x28374b)
-            },
+            5. * z,
+            WHITE.with_alpha(if b.contains(mouse) { 0.75 } else { 0.5 }),
         );
         canvas.draw_circle(
-            b.x + 11.,
-            b.y + 11.5,
-            4.,
+            b.x + b.w * 0.5,
+            b.y + b.h * 0.5,
+            4. * z,
             if info.near_live {
                 Color::from_hex(0xff5656)
             } else {
                 MUTED
             },
         );
-        center(canvas, tr("LIVE", "ЭФИР"), b.x + 35., b.y + 16., 13, WHITE);
     }
-    canvas.draw_rectangle(x + 15., y + 15., width, 5., Color::from_hex(0x40516a));
-    canvas.draw_rectangle(x + 15., y + 15., width * fraction, 5., MINT);
+    let bar = seek_bar(area, info.live);
+    let width = bar.w - 10. * z;
+    let pos = |n: f32| bar.x + 10. * z + width * n;
+    canvas.rounded(bar, 5. * z, BLACK.with_alpha(0.5));
+    canvas.rounded(
+        Rect::new(bar.x, bar.y, pos(fraction) - bar.x, bar.h),
+        5. * z,
+        WHITE.with_alpha(0.5),
+    );
     let slice = client.demo_slice();
-    let sx = |t: f64| x + 15. + width * (t / info.duration.max(0.02)).clamp(0., 1.) as f32;
+    let sx = |t: f64| pos((t / info.duration.max(0.02)).clamp(0., 1.) as f32);
     let gold = Color::from_hex(0xffcd70);
     if let [Some(a), Some(b)] = slice {
-        canvas.draw_rectangle(sx(a), y + 12., sx(b) - sx(a), 11., gold.with_alpha(0.48));
+        canvas.draw_rectangle(sx(a), bar.y, sx(b) - sx(a), bar.h, gold.with_alpha(0.48));
     }
     for t in slice.into_iter().flatten() {
-        canvas.draw_rectangle(sx(t) - 1.5, y + 7., 3., 21., gold);
+        canvas.draw_rectangle(sx(t), bar.y, 1., bar.h, gold);
     }
     for marker in client.demo_markers() {
-        let mx = x + 15. + width * marker;
-        canvas.draw_rectangle(mx - 1., y + 11., 2., 13., WHITE);
+        canvas.draw_rectangle(pos(marker), bar.y, 1., bar.h, WHITE);
     }
-    canvas.draw_circle(x + 15. + width * fraction, y + 17.5, 6., MINT);
-    let status = if info.paused {
-        tr("Play", "Играть")
-    } else {
-        tr("Pause", "Пауза")
-    };
-    canvas.draw_rectangle(x + 14., y + 31., 88., 29., MINT);
-    center(canvas, status, x + 58., y + 52., 17, INK);
     let clock = |s: f64| {
-        let t = (s * 100.).floor() as u64;
-        if t >= 360000 {
-            format!("{}:{:02}:{:02}", t / 360000, t / 6000 % 60, t / 100 % 60)
+        let t = s as u64;
+        if t >= 3600 {
+            format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
         } else {
-            format!("{:02}:{:02}.{:02}", t / 6000, t / 100 % 60, t % 100)
+            format!("{:02}:{:02}", t / 60, t % 60)
         }
-    };
-    let end = if w >= 730. {
-        w - 430.
-    } else if w >= 440. {
-        w - 106.
-    } else {
-        w - 10.
     };
     let label = format!("{} / {}", clock(info.seconds), clock(info.duration));
-    text(
-        canvas,
-        &fit(canvas, &label, end - 114., 14),
-        x + 114.,
-        y + 43.,
-        14,
+    let size = (10.5 * z).round() as u16;
+    canvas.outlined(
+        &label,
+        bar.x + (bar.w - canvas.width(&label, size)) * 0.5,
+        bar.y + 11. * z,
+        size,
         WHITE,
     );
-    let step = app.navigation.interval_seconds(info.duration);
-    let sub = if w >= 730. {
-        format!("{}×", info.speed)
-    } else {
-        format!("{}×    ±{} {}", info.speed, step, tr("s", "с"))
-    };
-    text(
-        canvas,
-        &fit(canvas, &sub, end - 114., 14),
-        x + 114.,
-        y + 60.,
-        14,
-        MINT,
+    let speed = format!("×{}", info.speed);
+    let size = (14. * z).round() as u16;
+    canvas.outlined(
+        &speed,
+        area.x + 405. * z - canvas.width(&speed, size) * 0.5,
+        area.y + 40. * z,
+        size,
+        WHITE,
     );
-    if w >= 440. {
-        for (i, b) in slice_buttons(area).into_iter().enumerate() {
-            canvas.rounded(b, 4., if slice[i].is_some() { gold } else { MUTED });
-            center(
-                canvas,
-                if i == 0 { "[ A" } else { "B ]" },
-                b.x + b.w * 0.5,
-                b.y + 20.,
-                16,
-                INK,
-            );
-        }
+    for (i, b) in slice_buttons(area).into_iter().enumerate() {
+        button_icon(
+            canvas,
+            b,
+            mouse,
+            if i == 0 {
+                Icon::CutStart
+            } else {
+                Icon::Connect
+            },
+            true,
+        );
     }
-    let mouse = if app.keys.overlay_open() || !app.keys.focused {
-        Vec2::splat(-1.)
-    } else {
-        app.keys.cursor
-    };
     app.navigation.draw(canvas, area, mouse, info, ru);
     app.demo_panel.draw_cut(canvas, app);
 }

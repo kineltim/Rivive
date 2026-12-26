@@ -69,7 +69,7 @@ console dump_local_console
 grep -hE '^demo ' data/rivive/dumps/local_*.txt
 grep -hqE '^demo 0[.]00/.*paused  delayed' data/rivive/dumps/local_*.txt
 press F1
-click 970 733
+click 850 723
 xdotool mousemove --window "$win" 764 105
 sleep .25
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi

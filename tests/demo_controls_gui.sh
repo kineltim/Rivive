@@ -36,11 +36,11 @@ console() { xdotool type --delay 35 -- "$1"; press Return; }
 press period
 press Escape
 press Home
-click 933 760
+click 660 753
 press End
-click 977 760
+click 693 753
 press 5
-click 800 697
+click 813 753
 press 9
 press F1
 console cl_demo_keyboard_shortcuts
@@ -52,7 +52,7 @@ console dump_local_console
 grep -hqE 'cl_demo_keyboard_shortcuts +0$' data/rivive/dumps/local_*.txt
 grep -hE '^demo 3[.]48/6[.]96 .*paused$' data/rivive/dumps/local_*.txt
 press F1
-click 800 697
+click 813 753
 xdotool mousemove --window "$win" 220 100
 sleep .3
 # Headless Gamescope presents Vulkan frames outside the X11 pixmap.
@@ -69,23 +69,23 @@ import -window "$win" restored.png
 python3 - <<'PY'
 from PIL import Image,ImageChops,ImageStat
 def panel(s):
-    return Image.open(s+".png").convert("RGB").crop((285,680,975,780))
+    return Image.open(s+".png").convert("RGB").crop((67,707,867,800))
 def diff(a,b):
     return sum(ImageStat.Stat(ImageChops.difference(panel(a),panel(b))).mean)/3
 print("Hide and restore",diff("shown","hidden"),diff("shown","restored"))
 assert diff("shown","hidden")>25 and diff("shown","restored")<6
 PY
 fi
-click 910 697
+click 727 753
 xdotool type --delay 65 -- 'legacy-ui'
 click 670 398
 press Return
 sleep .5
 "$1" --demo-info data/rivive/demos/legacy-ui.demo |grep -E 'Tutorial .*0[.]6 '
-click 910 697
+click 727 753
 press Escape
 test ! -e data/rivive/demos/ddnet7_81a2cb137-cut.demo
-click 910 697
+click 727 753
 xdotool type --delay 65 -- 'clip-test'
 click 455 398
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
@@ -94,7 +94,7 @@ sleep .5
 test -s data/rivive/demos/clip-test.demo
 "$1" --demo-info data/rivive/demos/clip-test.demo |grep -E 'Tutorial .*0[.]7 '
 cp data/rivive/demos/clip-test.demo saved
-click 910 697
+click 727 753
 xdotool type --delay 65 -- 'clip-test'
 press Return
 cmp saved data/rivive/demos/clip-test.demo

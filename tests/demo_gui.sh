@@ -61,14 +61,14 @@ press F1
 press Escape
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
 # Clear both marks and create a second interval via the timeline buttons.
-xdotool mousemove --window "$win" 933 760 click 3
+xdotool mousemove --window "$win" 660 753 click 3
 sleep .2
-xdotool mousemove --window "$win" 977 760 click 3
+xdotool mousemove --window "$win" 693 753 click 3
 sleep .2
-click 385 733
-click 933 760
-click 790 733
-click 977 760
+click 193 723
+click 660 753
+click 652 723
+click 693 753
 press F1
 console 'demo_clip buttons'
 test -s data/rivive/demos/buttons.demo
@@ -95,9 +95,9 @@ press comma
 press period
 press Home
 press Escape
-xdotool mousemove --window "$win" 300 733 mousedown 1
+xdotool mousemove --window "$win" 100 723 mousedown 1
 sleep .25
-xdotool mousemove --window "$win" 640 733
+xdotool mousemove --window "$win" 467 723
 sleep .25
 xdotool mouseup 1
 sleep .25

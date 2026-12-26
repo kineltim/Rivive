@@ -308,9 +308,6 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     let tee_size = line_height * 7. / 6.;
     let mut y =
         h - (app.touch_margin(false, true) + 12.).max(28. * size * scale / 6.) - line_height * 0.2;
-    if c.playback().is_some() && !app.exporting && !app.demo_panel.hidden {
-        y = y.min(demos::timeline(canvas.size).y - 50.);
-    }
     if let Some(chat) = &controls.chat {
         canvas.draw_rectangle(12., h - 46., w - 24., 34., INK.with_alpha(0.9));
         let header = if controls.team {

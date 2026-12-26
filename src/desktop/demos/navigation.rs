@@ -24,6 +24,7 @@ fn speed(current: f64, faster: bool) -> f64 {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Command {
     Toggle,
+    Stop,
     Frame(bool),
     Marker(bool),
     Skip(bool),
@@ -73,27 +74,49 @@ fn shortcut(k: &Keys) -> Option<Command> {
     .map(|i| Command::Percent(i as u8 * 10))
 }
 
-fn buttons(area: Rect) -> impl Iterator<Item = (Rect, Command, &'static str)> {
-    let mut x = area.x + area.w - 424.;
+fn buttons(area: Rect) -> impl Iterator<Item = (Rect, Command, Icon)> {
     [
-        (Command::Marker(false), "|<"),
-        (Command::Frame(false), "<|"),
-        (Command::Skip(false), "<<"),
-        (Command::Interval(true), ""),
-        (Command::Skip(true), ">>"),
-        (Command::Frame(true), "|>"),
-        (Command::Marker(true), ">|"),
-        (Command::Speed(false), "−"),
-        (Command::Speed(true), "+"),
+        (5., Command::Toggle, Icon::Play),
+        (30., Command::Stop, Icon::Stop),
+        (65., Command::Skip(false), Icon::Back),
+        (90., Command::Interval(true), Icon::Dropdown),
+        (175., Command::Skip(true), Icon::Forward),
+        (210., Command::Frame(false), Icon::PreviousFrame),
+        (235., Command::Frame(true), Icon::NextFrame),
+        (270., Command::Marker(false), Icon::PreviousMarker),
+        (295., Command::Marker(true), Icon::NextMarker),
+        (330., Command::Speed(false), Icon::Slower),
+        (355., Command::Speed(true), Icon::Faster),
     ]
     .into_iter()
-    .take(if area.w >= 730. { 9 } else { 0 })
-    .map(move |(cmd, label)| {
-        let w = if label.is_empty() { 60. } else { 28. };
-        let b = Rect::new(x, area.y + 31., w, 29.);
-        x += w + 4.;
-        (b, cmd, label)
+    .map(move |(x, cmd, icon)| {
+        let b = if matches!(cmd, Command::Interval(_)) {
+            part(area, x, 25., 80., 20.)
+        } else {
+            control(area, x)
+        };
+        (b, cmd, icon)
     })
+}
+
+fn interval_item(area: Rect, max: usize, i: usize) -> Rect {
+    let above = 25. - 20. * (max + 1 - i) as f32;
+    let below = 45. + 20. * i as f32;
+    let y = if area.y < (20. * (max + 1) as f32 - 25.) * area.w / 600. {
+        below
+    } else {
+        above
+    };
+    part(area, 90., y, 80., 20.)
+}
+
+fn duration_label(seconds: f64, ru: bool) -> String {
+    let tr = language(ru);
+    if seconds >= 60. {
+        format!("{} {}", seconds / 60., tr("min.", "мин."))
+    } else {
+        format!("{} {}", seconds, tr("sec.", "сек."))
+    }
 }
 
 struct Drag {
@@ -106,6 +129,9 @@ pub(in super::super) struct Navigation {
     pub(super) shortcuts: bool,
     interval: usize,
     drag: Option<Drag>,
+    pub(in crate::desktop) offset: Vec2,
+    moving: Option<(Vec2, Vec2)>,
+    pub(super) dropdown: bool,
 }
 
 impl Default for Navigation {
@@ -115,6 +141,9 @@ impl Default for Navigation {
             shortcuts: true,
             interval: 3,
             drag: None,
+            offset: Vec2::ZERO,
+            moving: None,
+            dropdown: false,
         }
     }
 }
@@ -124,7 +153,9 @@ fn max_interval(duration: f64) -> usize {
 }
 
 fn fraction(x: f32, area: Rect, live: bool) -> f64 {
-    f64::from(((x - area.x - 15.) / track_width(area, live)).clamp(0., 1.))
+    let bar = seek_bar(area, live);
+    let rounding = area.w / 120.;
+    f64::from(((x - bar.x - rounding) / (bar.w - 2. * rounding)).clamp(0., 1.))
 }
 
 impl Navigation {
@@ -133,6 +164,8 @@ impl Navigation {
     }
 
     pub(super) fn interrupt(&mut self, c: &mut Client, info: PlaybackInfo) -> Result<()> {
+        self.moving = None;
+        self.dropdown = false;
         if let Some(drag) = self.drag.take()
             && drag.resume
             && (info.live || info.seconds < info.duration)
@@ -143,8 +176,8 @@ impl Navigation {
     }
 
     pub(super) fn update(&mut self, c: &mut Client, k: &Keys, info: PlaybackInfo) -> Result<()> {
-        let area = timeline(k.size);
-        if self.hidden && self.drag.is_some() {
+        let area = timeline(k.size, self.offset);
+        if self.hidden && (self.drag.is_some() || self.moving.is_some() || self.dropdown) {
             return self.interrupt(c, info);
         }
         let inside = !self.hidden && area.contains(k.cursor);
@@ -152,13 +185,37 @@ impl Navigation {
         let right = inside && k.button_pressed(MouseButton::Right);
         let max = max_interval(info.duration);
         self.interval = self.interval.min(max);
+        if self.dropdown {
+            if k.clicked() || k.button_pressed(MouseButton::Right) {
+                if let Some(i) = (0..=max).find(|&i| interval_item(area, max, i).contains(k.cursor))
+                {
+                    self.interval = i;
+                }
+                self.dropdown = false;
+            }
+            return Ok(());
+        }
+        let z = area.w / 600.;
+        if click && part(area, 0., 45., 506., 25.).contains(k.cursor) {
+            self.moving = Some((k.cursor, vec2(area.x, area.y)));
+        }
+        if let Some((start, origin)) = self.moving {
+            if !k.left_down() {
+                self.moving = None;
+            } else if start.distance(k.cursor) > 5. * z {
+                let target = (origin + k.cursor - start)
+                    .clamp(Vec2::ZERO, (k.size - vec2(area.w, area.h)).max(Vec2::ZERO));
+                self.offset = (target - vec2(50. * z, k.size.y - area.h)) / z;
+            }
+            return Ok(());
+        }
         if click && info.live && live_button(area).contains(k.cursor) {
             self.drag = None;
             c.demo_live()?;
             c.messages.clear();
             return Ok(());
         }
-        if click && k.cursor.y < area.y + 29. {
+        if click && seek_bar(area, info.live).contains(k.cursor) {
             self.drag = Some(Drag {
                 resume: !info.paused,
                 last_tick: None,
@@ -177,7 +234,7 @@ impl Navigation {
             }
             return Ok(());
         }
-        if area.w >= 440. && (click || right) {
+        if click || right {
             for (i, b) in slice_buttons(area).into_iter().enumerate() {
                 if b.contains(k.cursor) {
                     return c.mark_demo_slice(i == 1, right);
@@ -203,19 +260,17 @@ impl Navigation {
         {
             command = None;
         }
-        if click && Rect::new(area.x + 14., area.y + 31., 88., 29.).contains(k.cursor) {
-            command = Some(Command::Toggle);
-        } else if self.shortcuts && !modified && inside && k.wheel != 0. {
+        if self.shortcuts && !modified && inside && k.wheel != 0. {
             command = Some(Command::Speed(k.wheel > 0.));
         } else if click || right {
             for (b, cmd, _) in buttons(area) {
                 if b.contains(k.cursor) {
                     if matches!(cmd, Command::Interval(_)) {
-                        self.interval = if right {
-                            (self.interval + max) % (max + 1)
+                        if right {
+                            self.interval = (self.interval + max) % (max + 1);
                         } else {
-                            (self.interval + 1) % (max + 1)
-                        };
+                            self.dropdown = true;
+                        }
                         return Ok(());
                     }
                     if click {
@@ -226,6 +281,11 @@ impl Navigation {
         }
         match command {
             Some(Command::Toggle) => c.pause_demo(!info.paused)?,
+            Some(Command::Stop) => {
+                c.pause_demo(true)?;
+                c.seek_demo(0.)?;
+                c.messages.clear();
+            }
             Some(Command::Frame(forward)) => c.seek_demo_frame(forward)?,
             Some(Command::Marker(forward)) => c.seek_demo_marker(forward)?,
             Some(Command::Interval(forward)) => {
@@ -268,36 +328,46 @@ impl Navigation {
     ) {
         let tr = language(ru);
         let seconds = self.interval_seconds(info.duration);
-        let label = if seconds >= 60. {
-            format!("{} {}", seconds / 60., tr("min", "мин"))
-        } else {
-            format!("{} {}", seconds, tr("s", "с"))
-        };
+        let label = duration_label(seconds, ru);
+        let z = area.w / 600.;
         let mut hint = None;
         let mut anchor = mouse.x;
-        for (b, cmd, name) in buttons(area) {
+        for (b, cmd, icon) in buttons(area) {
             let hover = b.contains(mouse);
-            canvas.rounded(
-                b,
-                4.,
-                if hover {
-                    MINT
-                } else {
-                    Color::from_hex(0x30455a)
-                },
-            );
-            center(
-                canvas,
-                if name.is_empty() { &label } else { name },
-                b.x + b.w / 2.,
-                b.y + 20.,
-                14,
-                if hover { INK } else { WHITE },
-            );
+            if matches!(cmd, Command::Interval(_)) {
+                canvas.rounded(b, 5. * z, WHITE.with_alpha(if hover { 0.75 } else { 0.5 }));
+                canvas.outlined(
+                    &label,
+                    b.x + 11. * z,
+                    b.y + 15. * z,
+                    (13. * z).round() as u16,
+                    WHITE,
+                );
+                icon.draw(
+                    canvas,
+                    vec2(b.x + 68. * z, b.y + 10. * z),
+                    (10. * z).round() as u16,
+                    WHITE,
+                );
+            } else {
+                button_icon(
+                    canvas,
+                    b,
+                    mouse,
+                    if cmd == Command::Toggle && !info.paused {
+                        Icon::Pause
+                    } else {
+                        icon
+                    },
+                    true,
+                );
+            }
             if hover {
                 anchor = b.x + b.w / 2.;
                 hint = Some(
                     match cmd {
+                        Command::Toggle => tr("Play or pause", "Воспроизведение или пауза"),
+                        Command::Stop => tr("Stop the current demo", "Остановить демо"),
                         Command::Marker(false) => {
                             tr("Previous marker · Ctrl+J", "Предыдущая метка · Ctrl+J")
                         }
@@ -319,6 +389,31 @@ impl Navigation {
                 );
             }
         }
+        if self.dropdown {
+            let max = max_interval(info.duration);
+            for (i, &step) in STEPS[..=max].iter().enumerate() {
+                let b = interval_item(area, max, i);
+                canvas.draw_rectangle(
+                    b.x,
+                    b.y,
+                    b.w,
+                    b.h,
+                    if b.contains(mouse) {
+                        Color::from_hex(0x707070)
+                    } else {
+                        Color::from_hex(0x292929)
+                    },
+                );
+                canvas.outlined(
+                    &duration_label(step, ru),
+                    b.x + 11. * z,
+                    b.y + 15. * z,
+                    (13. * z).round() as u16,
+                    WHITE,
+                );
+            }
+            return;
+        }
         if info.live && live_button(area).contains(mouse) && self.drag.is_none() {
             hint = Some(
                 if info.near_live {
@@ -328,7 +423,8 @@ impl Navigation {
                 }
                 .to_owned(),
             );
-        } else if self.drag.is_some() || (area.contains(mouse) && mouse.y < area.y + 29.) {
+        } else if self.drag.is_some() || (!self.hidden && seek_bar(area, info.live).contains(mouse))
+        {
             let t = (fraction(mouse.x, area, info.live) * info.duration * 50.).round() as u32;
             hint = Some(format!(
                 "{:02}:{:02}.{:02}",
@@ -340,8 +436,13 @@ impl Navigation {
         if let Some(hint) = hint {
             let w = canvas.width(&hint, 15) + 20.;
             let x = (anchor - w / 2.).clamp(area.x, (area.x + area.w - w).max(area.x));
-            canvas.rounded(Rect::new(x, area.y - 68., w, 28.), 5., INK);
-            center(canvas, &hint, x + w / 2., area.y - 48., 15, WHITE);
+            let y = if area.y > 36. {
+                area.y - 33.
+            } else {
+                area.y + area.h + 4.
+            };
+            canvas.rounded(Rect::new(x, y, w, 28.), 5., BLACK.with_alpha(0.85));
+            center(canvas, &hint, x + w / 2., y + 20., 15, WHITE);
         }
     }
 }
@@ -427,14 +528,15 @@ mod tests {
         let mut c = sample()?;
         let mut k = keys();
         let mut nav = Navigation::default();
-        let area = timeline(k.size);
+        let area = timeline(k.size, Vec2::ZERO);
         let motion = |n: &mut Navigation,
                       c: &mut Client,
                       k: &mut Keys,
                       pos: f32,
                       state: Option<ElementState>| {
             k.finish();
-            k.cursor = vec2(area.x + 15. + pos * (area.w - 30.), area.y + 17.);
+            let margin = area.w / 60.;
+            k.cursor = vec2(area.x + margin + pos * (area.w - 2. * margin), area.y + 17.);
             if let Some(state) = state {
                 k.event(&WindowEvent::MouseInput {
                     device_id: DeviceId::dummy(),
@@ -459,6 +561,21 @@ mod tests {
     }
 
     #[test]
+    fn timeline_fits_after_drag_and_resize() {
+        for size in [vec2(1280., 800.), vec2(640., 480.), vec2(360., 720.)] {
+            for offset in [Vec2::ZERO, Vec2::splat(900.), Vec2::splat(-900.)] {
+                let area = timeline(size, offset);
+                assert!(area.x >= 0. && area.y >= 0.);
+                assert!(area.x + area.w <= size.x + 0.001 && area.y + area.h <= size.y + 0.001);
+                for i in 0..STEPS.len() {
+                    let r = interval_item(area, STEPS.len() - 1, i);
+                    assert!(r.y >= 0. && r.y + r.h <= size.y);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn keyboard_seek_and_button_layout() -> Result<()> {
         let mut k = keys();
         let mut c = sample()?;
@@ -478,9 +595,9 @@ mod tests {
             assert_eq!(c.playback().unwrap().seconds, t);
             assert!(c.messages.is_empty());
         }
-        let area = timeline(k.size);
+        let area = timeline(k.size, Vec2::ZERO);
         let buttons = buttons(area).collect::<Vec<_>>();
-        assert_eq!(buttons.len(), 9);
+        assert_eq!(buttons.len(), 11);
         for w in buttons.windows(2) {
             assert!(w[0].0.x + w[0].0.w < w[1].0.x);
         }
