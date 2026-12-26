@@ -124,7 +124,9 @@ tab 9; snap assets
 click 321 150; click 362 335; snap game06
 click 800 709
 tab 10; snap credits
-click 260 155
+click 307 83
+click 96 105
+grep -q '^https://ddnet.org/releases/$' opened
 grep -q '/rivive/assets/game$' opened
 grep -q '^https://ddnet.org/staff$' opened
 xdotool key Escape; sleep .4

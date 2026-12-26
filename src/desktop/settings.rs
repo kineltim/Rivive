@@ -318,7 +318,14 @@ impl App {
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m),
-            10 => credits(c, &self.keys, m, &mut self.settings),
+            10 => credits(
+                c,
+                &self.keys,
+                m,
+                &mut self.settings,
+                left + 24.,
+                sidebar - 24.,
+            ),
             _ => self.option_page(r, m, tab as i32),
         }
         if !self.settings.error.is_empty() {
@@ -903,37 +910,64 @@ fn default_color(key: &str) -> i32 {
     }
 }
 
-fn credits(c: &Canvas, k: &Keys, m: Vec2, p: &mut Panel) {
-    let lines = include_str!("../../assets/credits.txt")
-        .lines()
-        .flat_map(|line| chat::wrap(line, 706., |s| c.width(s, 16)))
-        .collect::<Vec<_>>();
-    paginate(c, k, m, &mut p.page, lines.len().div_ceil(17), 54., 609.);
-    for (i, line) in lines.into_iter().skip(17 * p.page).take(17).enumerate() {
-        text(c, line, 58., 202. + i as f32 * 23., 16, WHITE);
-    }
-    for (i, (label, url)) in [
-        ("DDNet staff", "https://ddnet.org/staff"),
-        ("DDNet maps", "https://ddnet.org/releases/"),
-        ("Teeworlds", "https://teeworlds.com/"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if button(
-            k,
-            c,
-            Rect::new(54. + i as f32 * 244., 114., 234., 45.),
-            label,
-            m,
-            false,
-        ) {
+fn credits(c: &Canvas, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) {
+    let mut link = |y: f32, prefix: &str, label: &str, suffix: &str, url: &str| {
+        let x = left + c.width(prefix, 19);
+        let width = c.width(label, 19);
+        let hot = Rect::new(x, y - 16., width, 19.).contains(m);
+        let color = if hot {
+            WHITE
+        } else {
+            Color::from_hex(0x66baff)
+        };
+        c.outlined(prefix, left, y, 19, WHITE);
+        c.outlined(label, x, y, 19, color);
+        c.draw_rectangle(x, y + 2., width, 1., color);
+        c.outlined(suffix, x + width, y, 19, WHITE);
+        if hot && k.clicked() {
             p.error = files::open(url)
                 .err()
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
+    };
+    link(
+        80.,
+        "DDNet is run by the ",
+        "DDNet staff",
+        ".",
+        "https://ddnet.org/staff",
+    );
+    link(
+        99.,
+        "",
+        "Great maps",
+        " and many ideas from the community.",
+        "https://ddnet.org/releases/",
+    );
+    let names = include_str!("../../assets/credits.txt")
+        .lines()
+        .next()
+        .unwrap();
+    let mut y = 137.;
+    for line in chat::wrap(names, right - left, |s| c.width(s, 19)) {
+        c.outlined(line, left, y, 19, WHITE);
+        y += 19.;
     }
+    c.outlined(
+        "Based on DDRace by the DDRace developers,",
+        left,
+        y + 19.,
+        19,
+        WHITE,
+    );
+    link(
+        y + 38.,
+        "which is a mod of ",
+        "Teeworlds",
+        " by the Teeworlds developers.",
+        "https://teeworlds.com/",
+    );
 }
 
 #[cfg(test)]
