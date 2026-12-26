@@ -659,6 +659,7 @@ impl Document {
             settings.read(&bytes);
         }
         self.map.zone_settings = settings;
+        self.map.team_settings = crate::map::TeamSettings::read(&bytes);
     }
 
     pub fn art_snapshot(&self) -> MapArtSnapshot {

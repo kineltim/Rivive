@@ -174,6 +174,61 @@ impl Row {
         (self.value + sign * if fine { 1 } else { self.step }).clamp(self.min, self.max)
     }
 }
+fn team_status(info: &[i32], rules: rivive::map::TeamSettings, ru: bool) -> Option<String> {
+    let [_, version, flags, ..] = info else {
+        return None;
+    };
+    if *version < 10 || flags & (1 << 9) == 0 {
+        return None;
+    }
+    let tr = language(ru);
+    let mut status = match rules.mode {
+        0 => tr("forbidden", "запрещены"),
+        1 if !rules.solo => tr("allowed", "разрешены"),
+        2 => tr("required", "обязательны"),
+        _ => tr("solo", "одиночный режим"),
+    }
+    .to_owned();
+    if matches!(rules.mode, 1 | 2) {
+        let size = |index: usize, fallback: u8| {
+            info.get(index)
+                .copied()
+                .filter(|v| *version >= 12 && (1..=128).contains(v))
+                .unwrap_or(i32::from(fallback))
+        };
+        let min = size(3, rules.minimum);
+        let max = size(4, rules.maximum);
+        let mut limits = Vec::new();
+        if min != 2 {
+            limits.push(format!("{} {min}", tr("minimum", "минимум")));
+        }
+        if max != 128 {
+            limits.push(format!("{} {max}", tr("maximum", "максимум")));
+        }
+        if !limits.is_empty() {
+            status.push_str(&format!(" ({})", limits.join(", ")));
+        }
+    }
+    Some(status)
+}
+
+#[test]
+fn team_status_uses_versioned_server_limits_and_map_defaults() {
+    let rules = rivive::map::TeamSettings {
+        minimum: 3,
+        ..Default::default()
+    };
+    assert_eq!(team_status(&[0, 9, 512], rules, false), None);
+    assert_eq!(team_status(&[0, 12, 0], rules, false), None);
+    assert_eq!(
+        team_status(&[0, 10, 512, 2, 4], rules, false).as_deref(),
+        Some("allowed (minimum 3)")
+    );
+    assert_eq!(
+        team_status(&[0, 12, 512, 0, 4], rules, false).as_deref(),
+        Some("allowed (minimum 3, maximum 4)")
+    );
+}
 impl App {
     pub(super) fn pause_input(&mut self) {
         if self.client.is_none() {
@@ -1126,6 +1181,20 @@ impl App {
                     );
                     y += 24.;
                 }
+            }
+            if let Some((_, ex)) = s.extended(rivive::snapshot::GAME_INFO_EX).next()
+                && let Some(status) = team_status(
+                    ex,
+                    client
+                        .map
+                        .as_ref()
+                        .map(|map| map.team_settings)
+                        .unwrap_or_default(),
+                    self.ru,
+                )
+            {
+                line(518., y, tr("Teams", "Команды"), &status);
+                y += 24.;
             }
             let count = s.objects(PLAYER_INFO).count();
             line(

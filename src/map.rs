@@ -23,8 +23,67 @@ pub struct Map {
     pub switch: Vec<[u8; 4]>,
     pub tune: Vec<[u8; 2]>,
     pub zone_settings: ZoneSettings,
+    pub team_settings: TeamSettings,
     pub exits: std::collections::BTreeMap<(u8, u8), Option<[f32; 2]>>,
     pub hook_exits: std::collections::BTreeMap<u8, [f32; 2]>,
+}
+/// DDRace game settings embedded in the map. Only used for server information.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamSettings {
+    pub mode: u8,
+    pub solo: bool,
+    pub minimum: u8,
+    pub maximum: u8,
+}
+impl Default for TeamSettings {
+    fn default() -> Self {
+        Self {
+            mode: 1,
+            solo: false,
+            minimum: 2,
+            maximum: 128,
+        }
+    }
+}
+impl TeamSettings {
+    fn read(data: &[u8]) -> Self {
+        let mut settings = Self::default();
+        for line in data.split(|&v| v == 0).take(32768) {
+            let Ok(line) = std::str::from_utf8(line) else {
+                continue;
+            };
+            let mut fields = line.split_ascii_whitespace().map(|s| s.trim_matches('"'));
+            let (Some(key), Some(value)) = (
+                fields.next(),
+                fields.next().and_then(|v| v.parse::<i32>().ok()),
+            ) else {
+                continue;
+            };
+            if key.eq_ignore_ascii_case("sv_team") {
+                settings.mode = value.clamp(0, 3) as u8;
+            } else if key.eq_ignore_ascii_case("sv_solo_server") {
+                settings.solo = value > 0;
+            } else if key.eq_ignore_ascii_case("sv_min_team_size") {
+                settings.minimum = value.clamp(1, 128) as u8;
+            } else if key.eq_ignore_ascii_case("sv_max_team_size") {
+                settings.maximum = value.clamp(1, 128) as u8;
+            }
+        }
+        settings
+    }
+}
+#[test]
+fn map_team_settings_use_last_numeric_value() {
+    let settings=TeamSettings::read(b"sv_team 1\0sv_team \"2\"\0sv_team invalid\0sv_solo_server 1\0sv_min_team_size 3\0sv_max_team_size 999\0");
+    assert_eq!(
+        settings,
+        TeamSettings {
+            mode: 2,
+            solo: true,
+            minimum: 3,
+            maximum: 128
+        }
+    );
 }
 fn word(data: &[u8], index: usize) -> Result<usize> {
     let bytes = data
@@ -157,6 +216,7 @@ impl Map {
                     && let Ok(data) = datafile.block(settings, 1024 * 1024)
                 {
                     map.zone_settings.read(&data);
+                    map.team_settings = TeamSettings::read(&data);
                 }
             }
             if kind != 5 {
