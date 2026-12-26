@@ -345,6 +345,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
     // Stable browser sorts use the original master order to break ties.
     Ok(entries)
 }
+pub(super) const SERVER_ROWS: usize = 25;
+
 #[cfg(test)]
 fn fetch() -> Result<Vec<Entry>> {
     fetch_from(0).map(|(list, _)| list)
@@ -570,7 +572,7 @@ impl Browser {
         if let Some(i) = self.filtered.iter().position(|&id| Some(id) == selected) {
             self.selected = i;
             self.first = first.min(i);
-            self.select(0, 12);
+            self.select(0, SERVER_ROWS);
             self.motion.advance(self.first, 0, 0.);
             self.details = details;
         }

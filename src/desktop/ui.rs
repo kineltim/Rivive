@@ -857,7 +857,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         server_details(renderer, b, &app.keys, mouse, app.ru);
         return;
     }
-    const ROWS: usize = 25;
+    use super::browser::SERVER_ROWS as ROWS;
     if b.input == 0 && b.filter.is_empty()
         || app.keys.alt_pressed(KeyCode::ArrowLeft)
         || app.keys.alt_pressed(KeyCode::ArrowRight)
