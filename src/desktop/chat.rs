@@ -1,5 +1,5 @@
 use super::{
-    ui::{INK, MINT, fit, text},
+    ui::{MINT, text},
     *,
 };
 use std::collections::VecDeque;
@@ -284,6 +284,26 @@ fn mask_input(line: &str, cursor: usize) -> Option<(String, usize)> {
     Some((display, caret))
 }
 
+fn input_lines(
+    input: &str,
+    caret: usize,
+    limit: f32,
+    width: impl Fn(&str) -> f32,
+) -> (Vec<&str>, usize, f32) {
+    let mut parts = wrap(input, limit, &width);
+    if parts.is_empty() {
+        parts.push(input);
+    }
+    let start = |part: &str| part.as_ptr() as usize - input.as_ptr() as usize;
+    let row = parts
+        .partition_point(|part| start(part) <= caret)
+        .saturating_sub(1);
+    let part = parts[row];
+    let end = part.floor_char_boundary(caret.saturating_sub(start(part)).min(part.len()));
+    let offset = width(&part[..end]);
+    (parts, row, offset)
+}
+
 pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     let canvas = &renderer.canvas;
     let (w, h) = (canvas.size.x, canvas.size.y);
@@ -309,14 +329,18 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     let mut y =
         h - (app.touch_margin(false, true) + 12.).max(28. * size * scale / 6.) - line_height * 0.2;
     if let Some(chat) = &controls.chat {
-        canvas.draw_rectangle(12., h - 46., w - 24., 34., INK.with_alpha(0.9));
+        let input_font = (size * scale * 4. / 3.).round().clamp(7., 96.) as u16;
+        let step = f32::from(input_font);
+        let baseline = h
+            - (20. * size * scale / 6.).max(app.touch_margin(false, true) + step * 1.4)
+            + step * 0.85;
         let header = if controls.team {
-            tr("Team   ", "Команда   ")
+            tr("Team: ", "Команда: ")
         } else {
-            tr("Say   ", "Чат   ")
+            tr("All: ", "Все: ")
         };
-        let x = 22. + canvas.width(header, 19);
-        text(canvas, header, 22., h - 23., 19, MINT);
+        let x = margin + canvas.width(header, input_font);
+        canvas.outlined(header, margin, baseline, input_font, WHITE);
         let masked = if app.options.cl_streamer_mode != 0 {
             mask_input(chat, editor.cursor)
         } else {
@@ -327,44 +351,62 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
             .map_or((chat.as_str(), editor.cursor), |(s, pos)| {
                 (s.as_str(), *pos)
             });
-        let (shown, offset) = canvas.visible_input(input, caret, 19, w - x - 34.);
-        if editor.selected {
-            canvas.draw_rectangle(x, h - 43., canvas.width(shown, 19), 27., BLUE);
-        } else if canvas.start.elapsed().as_millis() % 1000 < 650 {
-            canvas.draw_rectangle(x + offset, h - 41., 2., 24., MINT);
+        let limit = (w - 190. * scale - x + margin).max(step * 2.);
+        let (parts, row, offset) =
+            input_lines(input, caret, limit, |s| canvas.width(s, input_font));
+        let first = row.saturating_sub(1);
+        for (i, part) in parts.iter().skip(first).take(2).enumerate() {
+            let y = baseline + i as f32 * step;
+            if editor.selected {
+                canvas.draw_rectangle(
+                    x,
+                    y - step * 0.85,
+                    canvas.width(part, input_font),
+                    step,
+                    BLUE,
+                );
+            } else if i + first == row && canvas.start.elapsed().as_millis() % 1000 < 650 {
+                canvas.draw_rectangle(x + offset, y - step * 0.85, scale * 0.6, step, WHITE);
+            }
+            canvas.outlined(part, x, y, input_font, WHITE);
         }
-        text(canvas, shown, x, h - 23., 19, WHITE);
-        if let Some(cmd) = chat
-            .strip_prefix('/')
-            .map(|s| s.split_once(' ').map_or(s, |(name, _)| name))
-        {
-            let help = if c.chat.receiving_commands() {
-                super::language(app.ru)("Loading chat commands…", "Загрузка команд чата…")
-                    .to_owned()
-            } else if let Some((args, help)) = c.chat.commands.get(cmd) {
-                format!("/{cmd} {args}    {help}")
+        let help = input.strip_prefix('/').and_then(|cmd| {
+            if c.chat.receiving_commands() {
+                Some(tr("Loading chat commands…", "Загрузка команд чата…").to_owned())
             } else {
+                let (name, _) = cmd.split_once(' ')?;
                 c.chat
                     .commands
-                    .keys()
-                    .filter(|n| n.starts_with(cmd))
-                    .take(8)
-                    .map(|n| format!("/{n}"))
-                    .collect::<Vec<_>>()
-                    .join("   ")
-            };
-            if !help.is_empty() {
-                let line = fit(canvas, &help, w - 56., 16);
-                canvas.draw_rectangle(
-                    12.,
-                    y - 17.,
-                    canvas.width(&line, 16) + 14.,
-                    21.,
-                    INK.with_alpha(0.9),
-                );
-                text(canvas, &line, 19., y, 16, MINT);
-                y -= 25.;
+                    .get(name)
+                    .map(|(args, help)| format!("/{name} {args}    {help}"))
             }
+        });
+        if let Some(help) = help {
+            canvas.outlined(
+                &canvas.fit(&help, w - 2. * margin, font),
+                margin,
+                y,
+                font,
+                MINT,
+            );
+            y -= line_height + pad;
+        } else if caret == input.len()
+            && masked.is_none()
+            && let Some(prefix) = input.strip_prefix('/').filter(|s| !s.is_empty())
+            && let Some(rest) = c
+                .chat
+                .commands
+                .keys()
+                .find_map(|name| name.strip_prefix(prefix))
+        {
+            let suffix = canvas.fit(rest, (limit - offset).max(0.), input_font);
+            canvas.outlined(
+                &suffix,
+                x + offset,
+                baseline + (row - first) as f32 * step,
+                input_font,
+                WHITE.with_alpha(0.5),
+            );
         }
         if editor.scroll > 0 {
             text(
@@ -489,6 +531,11 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
             } else {
                 line.push_str("***");
             }
+        } else if msg.server
+            && let Some(body) = msg.strip_prefix("***: ")
+        {
+            line.push_str("*** ");
+            line.push_str(body);
         } else {
             line.push_str(msg);
         }
@@ -498,6 +545,11 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
         let avatar = modern && identity.is_some();
         let indent = if avatar { tee_size + 0.5 * scale } else { 0. };
         let x = margin + padding * 0.5 + indent;
+        let hanging = if line.starts_with("*** ") {
+            canvas.width("*** ", font)
+        } else {
+            0.
+        };
         let wrapped = wrap(&line, (width - indent).max(30.), |t| canvas.width(t, font));
         let count = wrapped.len();
         let first_y = y - (count.saturating_sub(1) as f32) * line_height;
@@ -509,7 +561,8 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
             if bg.0[3] > 0. {
                 let width = wrapped
                     .iter()
-                    .map(|t| canvas.width(t, font))
+                    .enumerate()
+                    .map(|(i, t)| canvas.width(t, font) + if i > 0 { hanging } else { 0. })
                     .fold(0., f32::max);
                 canvas.rounded(
                     Rect::new(
@@ -538,6 +591,7 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
         }
         for part in wrapped.iter().rev() {
             let start = part.as_ptr() as usize - line.as_ptr() as usize;
+            let x = if start > 0 { x + hanging } else { x };
             let (head, body) = part.split_at(name_end.saturating_sub(start).min(part.len()));
             if !head.is_empty() {
                 canvas.outlined(head, x, y, font, tint.with_alpha(alpha));
@@ -617,6 +671,23 @@ mod tests {
             name_tint(Some(1), None, false).0
         );
     }
+    #[test]
+    fn wrapped_input_caret_uses_utf8_offsets() {
+        let measure = |s: &str| s.chars().count() as f32;
+        assert_eq!(input_lines("", 0, 4., measure), (vec![""], 0, 0.));
+        let input = "мир test abc";
+        for (prefix, row, x) in [
+            ("мир", 0, 3.),
+            ("мир ", 1, 0.),
+            ("мир te", 1, 2.),
+            (input, 2, 3.),
+        ] {
+            let (lines, r, offset) = input_lines(input, prefix.len(), 4., measure);
+            assert_eq!(lines, ["мир", "test", "abc"]);
+            assert_eq!((r, offset), (row, x));
+        }
+    }
+
     #[test]
     fn wrapping() {
         assert_eq!(wrap("тест hello", 4., |_| 1.), ["тест", "hell", "o"]);
