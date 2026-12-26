@@ -885,34 +885,56 @@ impl App {
         let tr = language(self.ru);
         let client = self.active_client();
         let snap = client.snapshot()?;
-        let mut players: Vec<_> = snap.objects(PLAYER_INFO).collect();
-        players.sort_by_key(|(id, p)| (p[2] < 0, client.race_team(*id), *id));
-        let pages = players.len().div_ceil(10).max(1);
-        let mut page = self.pause.page.min(pages - 1);
+        let mut players: Vec<_> = snap
+            .objects(PLAYER_INFO)
+            .filter(|(id, _)| Some(*id) != snap.local_id())
+            .collect();
+        players.sort_by_cached_key(|(id, _)| (snap.name(*id).to_lowercase(), *id));
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let left = 512. - edge + 24.;
+        let right = 512. + edge - 24.;
+        const VISIBLE: usize = 20;
+        let max = players.len().saturating_sub(VISIBLE);
+        let delta = (isize::from(self.keys.pressed(KeyCode::PageDown))
+            - isize::from(self.keys.pressed(KeyCode::PageUp)))
+            * VISIBLE as isize
+            - (self.keys.wheel * 3.) as isize;
+        let mut page = self.pause.page.saturating_add_signed(delta).min(max);
         use PlayerAction::*;
         let ops = [MuteChat, MuteEmotes, Friend];
-        let op_x = |i: usize| 806. + i as f32 * 68.;
-        let mut hint = if watching {
-            tr(
-                "Click a player to follow",
-                "Нажмите на игрока, чтобы следить за ним",
-            )
-        } else {
-            tr(
-                "Switch to spectator mode to follow a player",
-                "Для выбора игрока перейдите в зрители",
-            )
-        }
-        .to_owned();
-        c.rounded(Rect::new(32., 81., 960., 598.), 15., BLACK.with_alpha(0.65));
-        for (title, x) in [
-            ("ID", 60.),
-            (tr("Player", "Игрок"), 136.),
-            (tr("Clan", "Клан"), 355.),
-            (tr("Team", "Команда"), 515.),
-            (tr("Ping", "Пинг"), 616.),
-        ] {
-            text(c, title, x, 120., 17, WHITE);
+        let op_x = |i: usize| right - 238.8 + i as f32 * 100.8;
+        let mut hint = String::new();
+        c.rounded(
+            Rect::new(left - 24., 40., edge * 2., 668.),
+            12.,
+            self.hud.menu_color(true),
+        );
+        c.rounded(
+            Rect::new(left - 12., 52., right - left + 24., 644.),
+            12.,
+            WHITE.with_alpha(0.25),
+        );
+        c.outlined(tr("Player", "Игрок"), left, 95., 29, WHITE);
+        let area = Rect::new(left, 105., right - left, 579.);
+        c.rounded(area, 6., BLACK.with_alpha(0.15));
+        if max > 0 {
+            let rail = Rect::new(right - 18., 111., 12., 567.);
+            let h = rail.h * VISIBLE as f32 / players.len() as f32;
+            if rail.contains(m) && self.keys.left_down() {
+                page = (((m.y - rail.y - h / 2.) / (rail.h - h)).clamp(0., 1.) * max as f32).round()
+                    as usize;
+            }
+            c.rounded(rail, 6., WHITE.with_alpha(0.25));
+            c.rounded(
+                Rect::new(
+                    rail.x,
+                    rail.y + (rail.h - h) * page as f32 / max as f32,
+                    rail.w,
+                    h,
+                ),
+                6.,
+                WHITE.with_alpha(0.7),
+            );
         }
         let icon = renderer.gui_icons.size;
         for (i, label) in [
@@ -927,78 +949,57 @@ impl App {
             c.sprite(
                 &renderer.gui_icons,
                 Rect::new(i as f32 * icon.x / 3., 0., icon.x / 3., icon.y),
-                vec2(x, 108.),
-                vec2(56., 28.),
+                vec2(x, 84.),
+                vec2(76.8, 38.4),
                 0.,
                 false,
                 WHITE,
             );
-            if Rect::new(x - 30., 89., 60., 42.).contains(m) {
+            if Rect::new(x - 38., 64., 76., 41.).contains(m) {
                 hint = label.to_string();
             }
         }
         let mut action = None;
-        for (i, (id, p)) in players.into_iter().skip(page * 10).take(10).enumerate() {
-            let r = Rect::new(45., 135. + i as f32 * 45., 934., 42.);
-            let own = snap.local_id() == Some(id);
+        for (i, (id, p)) in players.into_iter().skip(page).take(VISIBLE).enumerate() {
+            let r = Rect::new(
+                left,
+                105. + i as f32 * 28.8,
+                right - left - if max > 0 { 24. } else { 0. },
+                28.8,
+            );
             let name = snap.name(id);
             let clan = snap.clan(id);
-            let skin = snap.skin_label(id);
-            let friend = self.browser.friends.contains(&name, &clan);
-            let hot = watching && !own && p[2] >= 0 && r.contains(m) && m.x < 770.;
+            let hot = watching && p[2] >= 0 && r.contains(m) && m.x < right - 300.;
             if hot && self.keys.clicked() {
                 action = Some(MenuAction::Follow(id));
             }
-            c.rounded(
-                r,
-                6.,
-                WHITE.with_alpha(if hot {
-                    0.29
-                } else if own {
-                    0.18
-                } else {
-                    0.055
-                }),
-            );
-            let y = r.y + 27.;
-            center(c, &id.to_string(), 68., y, 16, WHITE);
-            let pt = vec2(106., y - 6.);
-            renderer.player_tee(
-                (snap, id, 1.),
-                pt,
-                0.82,
-                (m - pt).to_angle(),
-                Default::default(),
-                0,
-            );
-            if (m - pt).length() < 20. {
-                hint = format!("{}    {skin}", tr("Skin", "Скин"));
+            if hot || (i + page).is_multiple_of(2) {
+                c.rounded(r, 6., WHITE.with_alpha(if hot { 0.4 } else { 0.25 }));
             }
-            text(
-                c,
-                &fit(c, &name, 212., 17),
-                136.,
+            let y = r.y + 21.;
+            let pt = vec2(left + 14.4, r.y + 17.);
+            renderer.player_tee((snap, id, 1.), pt, 0.6, 0., Default::default(), 0);
+            if (m - pt).length() < 20. {
+                hint = snap.skin_label(id).to_string();
+            }
+            let column = (right - left - 384. - 33.6) / 2.;
+            c.outlined(&fit(c, &name, column - 6., 17), left + 33.6, y, 17, WHITE);
+            c.outlined(
+                &fit(c, &clan, column - 6., 17),
+                left + 33.6 + column,
                 y,
                 17,
-                if friend { ui::MINT } else { WHITE },
+                WHITE,
             );
-            text(c, &fit(c, &clan, 148., 16), 355., y, 16, WHITE);
-            let team = if p[2] < 0 {
-                tr("Spec", "Зритель").into()
-            } else {
-                client.race_team(id).unwrap_or_default().to_string()
-            };
-            center(c, &team, 553., y, 16, WHITE);
-            center(c, &p[4].to_string(), 639., y, 16, WHITE);
-            renderer
-                .flags
-                .draw(c, snap.country(id).unwrap_or(-1), vec2(722., y - 6.), 54.);
-            if own {
-                continue;
-            }
+            renderer.flags.draw(
+                c,
+                snap.country(id).unwrap_or(-1),
+                vec2(right - 338.4, y - 6.),
+                43.2,
+            );
             for (j, op) in ops.iter().copied().enumerate() {
                 let x = op_x(j);
-                let hit = Rect::new(x - 28., r.y, 56., r.h);
+                let hit = Rect::new(x - 12., r.y + 2.4, 24., 24.);
                 let (checked, enabled, msg) = self.player_button(id, &name, &clan, op);
                 if hit.contains(m) {
                     hint = format!("{msg}    ·    {name}");
@@ -1019,33 +1020,12 @@ impl App {
                 }
             }
         }
-        text(c, &fit(c, &hint, 615., 17), 66., 637., 17, WHITE);
-        if pages > 1 {
-            if button(
-                &self.keys,
-                c,
-                Rect::new(712., 607., 46., 42.),
-                "‹",
-                m,
-                false,
-            ) || self.keys.wheel > 0.
-                || self.keys.pressed(KeyCode::PageUp)
-            {
-                page = page.saturating_sub(1);
-            }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(865., 607., 46., 42.),
-                "›",
-                m,
-                false,
-            ) || self.keys.wheel < 0.
-                || self.keys.pressed(KeyCode::PageDown)
-            {
-                page = (page + 1).min(pages - 1);
-            }
-            center(c, &format!("{} / {pages}", page + 1), 812., 634., 17, WHITE);
+        if !hint.is_empty() {
+            let width = c.width(&hint, 16) + 16.;
+            let x = (m.x + 12.).min(right - width);
+            let y = (m.y + 20.).min(680.);
+            c.rounded(Rect::new(x, y, width, 26.), 5., BLACK.with_alpha(0.8));
+            c.outlined(&hint, x + 8., y + 19., 16, WHITE);
         }
         self.pause.page = page;
         action
@@ -1130,7 +1110,7 @@ impl App {
         let c = &renderer.canvas;
         let tr = language(self.ru);
         c.screen_layout();
-        if !matches!(self.pause.tab, Tab::Game | Tab::Browser) {
+        if !matches!(self.pause.tab, Tab::Game | Tab::Browser | Tab::Players) {
             c.clear_background(BLACK.with_alpha(0.42));
         }
         let m = c.menu_layout(self.keys.cursor);
