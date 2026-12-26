@@ -36,6 +36,8 @@ pub(super) struct Panel {
     skins: tee::SkinList,
     theme_scroll: f32,
     theme_grab: Option<f32>,
+    theme_shown: Option<String>,
+    theme_icons: std::collections::HashMap<String, Option<Texture>>,
     video_menu: Option<usize>,
     mode_scroll: usize,
     bindings: bindings::List,

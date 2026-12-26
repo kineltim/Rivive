@@ -69,8 +69,12 @@ xdotool key Page_Down; snap generalextra
 xdotool key Page_Up; sleep .3
 click 258 647
 grep -q '/rivive/themes$' opened
+xdotool key End; snap lasttheme
+xdotool key Home; sleep .4
 click 156 488; snap notheme
-click 156 568; snap autumn
+xdotool key Down; sleep .3
+xdotool key Down; sleep .3
+xdotool key Down; snap autumn
 click 258 747; click 258 714; click 258 680
 test -s cfg/rivive/settings.json
 test -s data/rivive/ddnet-saves.txt
@@ -219,6 +223,7 @@ for key, value in {
     "snd_chat_volume": 30, "snd_game_volume": 30, "snd_background_music_volume": 30,
     "cl_dyncam": 0, "cl_dyncam_smoothness": 0, "cl_dyncam_stabilizing": 50,
     "cl_auto_demo_record": False,
+    "cl_menu_map": "autumn",
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
     "cl_laser_sg_inner_color": 1467241,

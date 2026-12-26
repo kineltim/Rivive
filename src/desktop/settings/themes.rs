@@ -1,7 +1,88 @@
 use super::*;
 use anyhow::{bail, ensure};
 use chrono::{Datelike, Timelike};
+use std::io::BufReader;
 use std::path::PathBuf;
+
+fn custom_icon(c: &Canvas, name: &str) -> Option<Texture> {
+    if matches!(name, "" | "auto" | "rand") || !valid(name) {
+        return None;
+    }
+    let path = directory().ok()?.join(format!("{name}.png"));
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let file = BufReader::new(std::fs::File::open(path).ok()?);
+    let mut reader = image::io::Reader::with_format(file, image::ImageFormat::Png);
+    let mut limits = image::io::Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    reader.limits(limits);
+    let pixels = reader.decode().ok()?.thumbnail(96, 64).into_rgba8();
+    Some(
+        c.gpu
+            .texture(pixels.width(), pixels.height(), Some(&pixels), false),
+    )
+}
+
+fn theme_icon(c: &Canvas, name: &str, icon: Option<&Texture>, x: f32, y: f32) {
+    if let Some(texture) = icon {
+        let scale = (24. / texture.size.x).min(16. / texture.size.y);
+        c.sprite(
+            texture,
+            Rect::new(0., 0., texture.size.x, texture.size.y),
+            vec2(x + 12., y + 8.),
+            texture.size * scale,
+            0.,
+            false,
+            WHITE,
+        );
+        return;
+    }
+    let rect = |dx, dy, w, h, rgb| c.draw_rectangle(x + dx, y + dy, w, h, Color::from_hex(rgb));
+    if name.is_empty() {
+        for i in 0..6 {
+            for j in 0..4 {
+                rect(
+                    i as f32 * 4.,
+                    j as f32 * 4.,
+                    4.,
+                    4.,
+                    if (i + j) % 2 == 0 { 0xcccccc } else { 0x969696 },
+                );
+            }
+        }
+        return;
+    }
+    let (sky, land, symbol) = match name {
+        "auto" => (0x78a9dc, 0x68b652, "\u{f2f1}"),
+        "rand" => (0x57595b, 0x57595b, "\u{f522}"),
+        "autumn" => (0xb7c9cd, 0xb5723a, ""),
+        "heavens" => (0x6799eb, 0xe4eeff, ""),
+        "jungle" => (0x82c654, 0x17603b, "\u{f06c}"),
+        "winter" => (0x5987b7, 0xd4edff, "\u{f2dc}"),
+        "newyear" => (0x282f61, 0x506293, "\u{f005}"),
+        _ => (0x547992, 0x39556d, "\u{f03e}"),
+    };
+    rect(0., 0., 24., 16., sky);
+    if symbol.is_empty() {
+        c.draw_circle(x + 6., y + 5., 3.5, Color::from_hex(0xfff4bc));
+    }
+    for (dx, r) in [(4., 4.), (10., 3.), (16., 4.), (21., 3.)] {
+        c.draw_circle(x + dx, y + 12., r, Color::from_hex(land));
+    }
+    rect(0., 13., 24., 3., land);
+    if !symbol.is_empty() {
+        c.outlined(
+            symbol,
+            x + 12. - c.width(symbol, 13) / 2.,
+            y + 13.,
+            13,
+            WHITE,
+        );
+    }
+}
 
 // Order follows CMenuBackground::POS_* and time checkpoint tiles 35..57.
 const CENTERS: [[f32; 2]; 23] = [
@@ -245,9 +326,39 @@ impl App {
             16,
             WHITE,
         );
+        let order = || [2, 0, 1].into_iter().chain(3..theme.choices.len());
         let total = theme.choices.len() as f32 * 24.;
         let max = (total - area.h).max(0.);
         let scroll = &mut self.settings.theme_scroll;
+        let current = order()
+            .position(|i| theme.choices[i] == theme.name)
+            .unwrap_or(0);
+        let mut next = current;
+        if self.settings.number.is_none() {
+            if self.keys.pressed(KeyCode::Home) {
+                next = 0;
+            } else if self.keys.pressed(KeyCode::End) {
+                next = theme.choices.len() - 1;
+            } else if self.keys.pressed(KeyCode::ArrowDown) {
+                next = (current + 1).min(theme.choices.len() - 1);
+            } else if self.keys.pressed(KeyCode::ArrowUp) {
+                next = current.saturating_sub(1);
+            }
+        }
+        if next != current {
+            theme
+                .name
+                .clone_from(&theme.choices[order().nth(next).unwrap()]);
+            theme.dirty = true;
+            self.settings.error.clear();
+        }
+        if self.settings.theme_shown.as_ref() != Some(&theme.name) || self.keys.pressed(KeyCode::F5)
+        {
+            let top = next as f32 * 24.;
+            *scroll = scroll.clamp(top + 24. - area.h, top);
+            self.settings.theme_shown = Some(theme.name.clone());
+        }
+        *scroll = scroll.clamp(0., max);
         if area.contains(m) {
             *scroll = (*scroll - self.keys.wheel * 72.).clamp(0., max);
         }
@@ -256,7 +367,7 @@ impl App {
         }
         if max > 0. {
             let rail = Rect::new(area.x + area.w - 18., area.y + 6., 12., area.h - 12.);
-            let height = rail.h * area.h / total;
+            let height = (rail.h * area.h / total).max(20.);
             let travel = rail.h - height;
             let y = rail.y + travel * *scroll / max;
             if rail.contains(m) && self.keys.clicked() {
@@ -269,6 +380,7 @@ impl App {
             if let Some(grab) = self.settings.theme_grab {
                 *scroll = max * ((m.y - rail.y - grab) / travel).clamp(0., 1.);
             }
+            let y = rail.y + travel * *scroll / max;
             c.rounded(rail, 6., WHITE.with_alpha(0.25));
             c.rounded(
                 Rect::new(rail.x, y, rail.w, height),
@@ -277,17 +389,16 @@ impl App {
             );
         }
         c.menu_clip(Some(area));
-        for (i, index) in [2, 0, 1]
-            .into_iter()
-            .chain(3..theme.choices.len())
-            .enumerate()
-        {
+        if self.keys.pressed(KeyCode::F5) {
+            self.settings.theme_icons.clear();
+        }
+        for (i, index) in order().enumerate() {
             let name = &theme.choices[index];
             let b = Rect::new(area.x, area.y + i as f32 * 24. - *scroll, area.w - 24., 24.);
             if b.y + b.h <= area.y || b.y >= area.y + area.h {
                 continue;
             }
-            let hot = area.contains(m) && b.contains(m);
+            let hot = area.contains(m) && b.contains(m) && self.settings.theme_grab.is_none();
             if hot && self.keys.clicked() {
                 theme.name.clone_from(name);
                 theme.dirty = true;
@@ -300,6 +411,11 @@ impl App {
                     WHITE.with_alpha(if theme.name == *name { 0.5 } else { 0.2 }),
                 );
             }
+            let icons = &mut self.settings.theme_icons;
+            if !icons.contains_key(name) {
+                icons.insert(name.clone(), custom_icon(c, name));
+            }
+            theme_icon(c, name, icons[name].as_ref(), b.x + 12., b.y + 4.);
             let label = match name.as_str() {
                 "" => tr("(none)", "(нет)"),
                 "auto" => tr("(seasons)", "(по сезону)"),
