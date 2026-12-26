@@ -367,7 +367,7 @@ impl Renderer {
         let Some(game) = s.get(6, 0) else {
             return bottom;
         };
-        if s.game_over() || app.controls.input.scoreboard {
+        if s.game_over() || app.controls.input.scoreboard && !s.time_score() {
             return bottom;
         }
         let canvas = &self.canvas;

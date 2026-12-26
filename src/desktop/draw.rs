@@ -973,13 +973,13 @@ impl Renderer {
                 || scoreboard::automatic(app, c, s))
         {
             let clock = chrono::Local::now().format("%H:%M").to_string();
-            let x = w * 3. / 7. - 65.;
-            canvas.rounded(Rect::new(x, -5., 58., 30.), 7., BLACK.with_alpha(0.4));
+            let x = w * 3. / 7. - 59.;
+            canvas.rounded(Rect::new(x, -5., 49., 30.), 7., BLACK.with_alpha(0.4));
             canvas.outlined(
                 &clock,
-                x + (58. - canvas.width(&clock, 15)) * 0.5,
-                17.,
-                15,
+                x + (49. - canvas.width(&clock, 10)) * 0.5,
+                16.,
+                10,
                 WHITE,
             );
         }
