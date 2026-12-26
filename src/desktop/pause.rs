@@ -17,6 +17,7 @@ enum Tab {
     #[default]
     Game,
     Browser,
+    Server,
     Shortcuts,
     Players,
     Prediction,
@@ -1030,6 +1031,175 @@ impl App {
         self.pause.page = page;
         action
     }
+    fn server_page(&mut self, renderer: &Renderer, m: Vec2) {
+        let c = &renderer.canvas;
+        let tr = language(self.ru);
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let left = 512. - edge + 12.;
+        let w = edge - 18.;
+        c.rounded(
+            Rect::new(left - 12., 40., edge * 2., 668.),
+            12.,
+            self.hud.menu_color(true),
+        );
+        for (x, y, width, title) in [
+            (left, 53., w, tr("Server info", "О сервере")),
+            (518., 53., w, tr("Game info", "Об игре")),
+            (left, 381., w * 2. + 12., "MOTD"),
+        ] {
+            c.rounded(Rect::new(x, y, width, 315.), 10., WHITE.with_alpha(0.25));
+            c.outlined(title, x + 12., y + 44., 38, WHITE);
+        }
+        let client = self.active_client();
+        let Some(addr) = client.server_address() else {
+            return;
+        };
+        let info = client.server_info.as_ref();
+        let snap = client.snapshot();
+        let local = snap.and_then(|s| s.local_id().map(|id| (s, id)));
+        let name = info.map_or("", |s| s.name.as_str());
+        let line = |x, y, label: &str, value: &str| {
+            let msg = if label.is_empty() {
+                value.to_owned()
+            } else {
+                format!("{label}: {value}")
+            };
+            c.outlined(&fit(c, &msg, w - 24., 24), x + 12., y, 24, WHITE);
+        };
+        line(left, 129., "", name);
+        let address = if self.options.cl_streamer_mode != 0 {
+            "***".to_owned()
+        } else {
+            addr.to_string()
+        };
+        line(left, 177., tr("Address", "Адрес"), &address);
+        if let Some((s, id)) = local
+            && let Some(p) = s.get(PLAYER_INFO, id)
+        {
+            line(left, 201., tr("Ping", "Пинг"), &p[4].to_string());
+        }
+        if let Some(info) = info {
+            line(left, 225., tr("Version", "Версия"), &info.version);
+            line(
+                left,
+                249.,
+                tr("Password", "Пароль"),
+                if info.password {
+                    tr("Yes", "Да")
+                } else {
+                    tr("No", "Нет")
+                },
+            );
+            line(518., 129., tr("Game type", "Тип игры"), &info.game_type);
+        }
+        let community = tr("Community", "Сообщество");
+        line(left, 273., community, "");
+        let pos = vec2(left + 61. + c.width(community, 24), 265.);
+        let group = self
+            .browser
+            .entries
+            .iter()
+            .find(|e| e.address == addr || e.addresses.contains(&addr))
+            .map(|e| e.group.id.as_str())
+            .unwrap_or_default();
+        if !self.browser.groups.icons.draw(c, group, pos, true, 46.) {
+            renderer.flags.draw(c, -1, pos, 42.);
+        }
+        line(518., 153., tr("Map", "Карта"), &client.map_name);
+        let mut y = 177.;
+        if let Some(s) = snap {
+            if let Some(round) = s.round_info() {
+                for (title, value) in [
+                    (tr("Score limit", "Лимит очков"), round.score_limit),
+                    (tr("Time limit", "Лимит времени"), round.time_limit),
+                ] {
+                    if value > 0 {
+                        line(518., y, title, &value.to_string());
+                        y += 24.;
+                    }
+                }
+                if round.round > 0 && round.rounds > 0 {
+                    line(
+                        518.,
+                        y,
+                        tr("Round", "Раунд"),
+                        &format!("{}/{}", round.round, round.rounds),
+                    );
+                    y += 24.;
+                }
+            }
+            let count = s.objects(PLAYER_INFO).count();
+            line(
+                518.,
+                y,
+                tr("Players", "Игроки"),
+                &info.map_or_else(
+                    || count.to_string(),
+                    |i| format!("{count}/{}", i.max_clients),
+                ),
+            );
+        }
+        let lines = client
+            .motd
+            .lines()
+            .flat_map(|line| {
+                if line.is_empty() {
+                    vec![""]
+                } else {
+                    chat::wrap(line, w * 2. - 12., |s| c.width(s, 19))
+                }
+            })
+            .collect::<Vec<_>>();
+        let max = lines.len().saturating_sub(12);
+        let offset = self
+            .pause
+            .page
+            .saturating_add_signed((-self.keys.wheel * 3.) as isize)
+            .min(max);
+        for (i, line) in lines.into_iter().skip(offset).take(12).enumerate() {
+            c.outlined(line, left + 14., 452. + i as f32 * 20., 19, WHITE);
+        }
+        let favorite = Rect::new(left + 12., 332., w - 264., 24.);
+        ui::checkbox(
+            c,
+            vec2(favorite.x + 10., 344.),
+            10.,
+            self.browser.favorites.contains(&addr),
+        );
+        c.outlined(
+            tr("Favorite", "Избранное"),
+            favorite.x + 29.,
+            350.,
+            16,
+            WHITE,
+        );
+        let copy = Rect::new(left + w - 252., 332., 240., 24.);
+        let label = tr("Copy info", "Скопировать");
+        c.rounded(
+            copy,
+            5.,
+            WHITE.with_alpha(if copy.contains(m) { 0.75 } else { 0.5 }),
+        );
+        c.outlined(
+            label,
+            copy.x + (copy.w - c.width(label, 16)) / 2.,
+            350.,
+            16,
+            WHITE,
+        );
+        if self.keys.clicked() && copy.contains(m) {
+            let nickname = local.map(|(s, id)| s.name(id)).unwrap_or_default();
+            let value = format!("{name}\nAddress: ddnet://{address}\nMy IGN: {nickname}\n");
+            if !self.browser.copy_text(value) {
+                self.pause.message = tr("Clipboard unavailable", "Буфер обмена недоступен").into();
+            }
+        } else if self.keys.clicked() && favorite.contains(m) {
+            self.browser.favorites.toggle(&[addr], self.config.sixup);
+            self.browser.search();
+        }
+        self.pause.page = offset;
+    }
+
     fn settings_page(&mut self, c: &Canvas, m: Vec2) {
         let tr = language(self.ru);
         c.rounded(
@@ -1110,7 +1280,10 @@ impl App {
         let c = &renderer.canvas;
         let tr = language(self.ru);
         c.screen_layout();
-        if !matches!(self.pause.tab, Tab::Game | Tab::Browser | Tab::Players) {
+        if !matches!(
+            self.pause.tab,
+            Tab::Game | Tab::Browser | Tab::Players | Tab::Server
+        ) {
             c.clear_background(BLACK.with_alpha(0.42));
         }
         let m = c.menu_layout(self.keys.cursor);
@@ -1198,8 +1371,8 @@ impl App {
                 (
                     156.,
                     tr("Server info", "О сервере"),
+                    Some(Tab::Server),
                     None,
-                    Some(MenuAction::Server),
                 ),
                 (108., tr("Browser", "Серверы"), Some(Tab::Browser), None),
                 (108., tr("Ghost", "Призрак"), None, Some(MenuAction::Ghosts)),
@@ -1231,6 +1404,9 @@ impl App {
                 );
                 if hot && self.keys.clicked() {
                     if let Some(tab) = tab {
+                        if self.pause.tab != tab {
+                            self.pause.page = 0;
+                        }
                         self.pause.tab = tab;
                         if tab == Tab::Browser {
                             self.browser.close_tools();
@@ -1288,6 +1464,10 @@ impl App {
                 None
             }
             Tab::Players => self.players_page(renderer, m, watching),
+            Tab::Server => {
+                self.server_page(renderer, m);
+                None
+            }
             _ => {
                 self.settings_page(c, m);
                 None

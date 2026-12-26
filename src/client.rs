@@ -535,6 +535,10 @@ impl Client {
     pub fn local_port(&self) -> Option<u16> {
         self.net.0.as_ref()?.local_port()
     }
+    /// Resolved address of the live server, independent of browser selection.
+    pub fn server_address(&self) -> Option<SocketAddr> {
+        self.net.0.as_ref().map(|_| self.peer)
+    }
     /// Try a preferred UDP source port. A busy port falls back to automatic selection.
     pub fn connect_dummy_from(&self, port: u16) -> Result<Self> {
         self.connect_dummy_bound(self.config.bind.with_port(port))

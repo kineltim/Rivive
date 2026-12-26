@@ -90,14 +90,17 @@ impl Browser {
         } else {
             self.entries[id].endpoint()
         };
+        let copied = self.copy_text(value);
+        self.pages.copied = Some((Instant::now(), map, copied));
+    }
+    pub(in crate::desktop) fn copy_text(&mut self, value: String) -> bool {
         // On X11 the clipboard data belongs to its owner until another app
         // claims the selection. Keep the handle alive after the shortcut.
         let slot = &mut self.pages.clipboard;
         if slot.is_none() {
             *slot = arboard::Clipboard::new().ok();
         }
-        let copied = slot.as_mut().is_some_and(|c| c.set_text(value).is_ok());
-        self.pages.copied = Some((Instant::now(), map, copied));
+        slot.as_mut().is_some_and(|c| c.set_text(value).is_ok())
     }
     pub fn load_pages(&mut self, v: &Value) {
         self.pages.limit = v["br_max_requests"]
