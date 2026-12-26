@@ -430,7 +430,7 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     }
 
     let expanded = open || held || app.hud.cl_showchat == 2;
-    let board = controls.input.scoreboard;
+    let board = controls.input.scoreboard && w / h > 1.7;
     let limit = scale
         * if board {
             180.
@@ -554,8 +554,14 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
         let avatar = modern && identity.is_some();
         let indent = if avatar { tee_size + 0.5 * scale } else { 0. };
         let x = margin + padding * 0.5 + indent;
-        let hanging = if line.starts_with("*** ") {
+        let hanging = if !modern || board {
+            0.
+        } else if line.starts_with("*** ") {
             canvas.width("*** ", font)
+        } else if name_end > 0 && line[name_end..].starts_with(": ") {
+            canvas
+                .width(&line[..name_end + 2], font)
+                .min((width - indent - 30.).max(0.))
         } else {
             0.
         };
