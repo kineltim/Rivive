@@ -61,6 +61,7 @@ press() { xdotool key "$1"; sleep .22; }
 click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
 press period
+press Escape
 press Home
 press F1
 console demo_status

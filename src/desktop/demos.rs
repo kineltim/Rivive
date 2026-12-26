@@ -404,6 +404,7 @@ impl App {
         };
         self.disconnect();
         self.client = Some(c);
+        self.demo_panel.hidden = true;
         self.demo_panel.name = path
             .file_name()
             .unwrap_or_default()

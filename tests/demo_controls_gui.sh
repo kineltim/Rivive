@@ -23,7 +23,7 @@ unset WAYLAND_DISPLAY WAYLAND_SOCKET
 game=$!
 trap 'kill "$game" 2>/dev/null || true' EXIT
 for attempt in {1..100}; do
-    win=$(xdotool search --onlyvisible --name 'Rivive - DDNet Rust' | head -1)
+    win=$(xdotool search --onlyvisible --name 'Rivive - DDNet Rust' | head -1 || true)
     if test -n "$win"; then break; fi
     sleep .1
 done
@@ -34,6 +34,7 @@ press() { xdotool key "$1"; sleep .25; }
 click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .15; xdotool click 1; sleep .2; }
 console() { xdotool type --delay 35 -- "$1"; press Return; }
 press period
+press Escape
 press Home
 click 933 760
 press End

@@ -58,6 +58,7 @@ console dump_local_console
 grep -hE 'demo_slice_|Clip saved' data/rivive/dumps/local_*.txt
 test -s data/rivive/demos/marked.demo
 press F1
+press Escape
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
 # Clear both marks and create a second interval via the timeline buttons.
 xdotool mousemove --window "$win" 933 760 click 3
@@ -93,6 +94,7 @@ press ctrl+Right
 press comma
 press period
 press Home
+press Escape
 xdotool mousemove --window "$win" 300 733 mousedown 1
 sleep .25
 xdotool mousemove --window "$win" 640 733

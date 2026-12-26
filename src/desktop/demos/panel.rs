@@ -501,9 +501,10 @@ mod tests {
     #[test]
     fn escape_toggles_panel_and_shortcuts_can_be_disabled() -> Result<()> {
         let mut a = app()?;
+        assert!(a.demo_panel.hidden);
         a.client.as_mut().unwrap().pause_demo(true)?;
         a.keys.press(KeyCode::Escape, false, None);
-        assert!(!a.demo_header_input()? && a.demo_panel.hidden);
+        assert!(!a.demo_header_input()? && !a.demo_panel.hidden);
         a.command("cl_demo_keyboard_shortcuts 0")?;
         a.keys.press(KeyCode::Digit5, false, None);
         a.update_demo()?;
@@ -515,7 +516,7 @@ mod tests {
         assert_eq!(a.active_client().playback().unwrap().seconds, 3.48);
         a.keys.reset();
         a.keys.press(KeyCode::Escape, false, None);
-        assert!(!a.demo_header_input()? && !a.demo_panel.hidden);
+        assert!(!a.demo_header_input()? && a.demo_panel.hidden);
         a.keys.press(KeyCode::KeyC, false, None);
         assert!(a.demo_header_input()? && a.client.is_none());
         Ok(())
@@ -527,6 +528,8 @@ mod tests {
         for paused in [true, false] {
             let mut a = app()?;
             a.client.as_mut().unwrap().pause_demo(paused)?;
+            a.keys.press(KeyCode::Escape, false, None);
+            assert!(!a.demo_header_input()? && !a.demo_panel.hidden);
             let save = header(timeline(a.keys.size))[1];
             a.keys.cursor = vec2(save.x + 5., save.y + 5.);
             a.keys.event(&WindowEvent::MouseInput {

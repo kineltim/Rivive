@@ -154,7 +154,9 @@ impl Navigation {
         self.interval = self.interval.min(max);
         if click && info.live && live_button(area).contains(k.cursor) {
             self.drag = None;
-            return c.demo_live();
+            c.demo_live()?;
+            c.messages.clear();
+            return Ok(());
         }
         if click && k.cursor.y < area.y + 29. {
             self.drag = Some(Drag {
@@ -167,6 +169,7 @@ impl Navigation {
             let tick = (fraction(k.cursor.x, area, info.live) * info.duration * 50.).round() as i32;
             if drag.last_tick != Some(tick) {
                 c.seek_demo(f64::from(tick) / 50.)?;
+                c.messages.clear();
                 drag.last_tick = Some(tick);
             }
             if !k.left_down() {
@@ -243,6 +246,14 @@ impl Navigation {
             Some(Command::Percent(p)) => c.seek_demo(info.duration * (f64::from(p) / 100.))?,
             Some(Command::Speed(up)) => c.demo_speed(speed(info.speed, up))?,
             None => {}
+        }
+        // The decoder reconstructs messages from the preceding keyframe.
+        // Like CMenus::HandleDemoSeeking, suppress that backlog on UI seeks.
+        if matches!(
+            command,
+            Some(Command::Percent(_) | Command::Skip(_) | Command::Marker(_))
+        ) {
+            c.messages.clear();
         }
         Ok(())
     }
@@ -465,6 +476,7 @@ mod tests {
             let info = c.playback().unwrap();
             n.update(&mut c, &k, info)?;
             assert_eq!(c.playback().unwrap().seconds, t);
+            assert!(c.messages.is_empty());
         }
         let area = timeline(k.size);
         let buttons = buttons(area).collect::<Vec<_>>();
