@@ -80,15 +80,15 @@ impl App {
         {
             return;
         }
-        self.open_ghost_panel();
+        self.keys.ghost_open = self.prepare_ghost_panel();
     }
-    pub(in crate::desktop) fn open_ghost_panel(&mut self) {
+    pub(in crate::desktop) fn prepare_ghost_panel(&mut self) -> bool {
         let Some(client) = self
             .client
             .as_ref()
             .filter(|c| c.state() == State::Online && c.playback().is_none())
         else {
-            return;
+            return false;
         };
         if self.dummy.as_ref().is_some_and(|d| d.active) {
             self.notice = Some((
@@ -99,16 +99,16 @@ impl App {
                 .into(),
                 Instant::now(),
             ));
-            return;
+            return false;
         }
         self.ghost_panel = Panel {
             generation: client.map_generation(),
             ..Default::default()
         };
         self.ghost_panel.refresh(client);
-        self.keys.ghost_open = true;
         self.controls.release();
         self.keys.reset();
+        true
     }
     pub fn ghosts_menu(&mut self, c: &Canvas) {
         let Some(client) = self.client.as_mut() else {
@@ -129,6 +129,7 @@ impl App {
         {
             self.keys.ghost_open = false;
             self.ghost_panel = Panel::default();
+            self.keys.game_menu = false;
             self.keys.reset();
         }
     }
@@ -183,52 +184,87 @@ impl Panel {
         if let Err(e) = self.poll(client) {
             self.error = e.to_string();
         }
-        c.draw_rectangle(58., 48., 908., 624., INK.with_alpha(0.98));
-        c.draw_rectangle(58., 48., 908., 4., MINT);
-        text(
-            c,
-            tr("Race ghosts", "Призраки заездов"),
-            82.,
-            102.,
-            30,
-            WHITE,
-        );
-        text(c, &fit(c, &client.map_name, 235., 19), 435., 100., 19, MINT);
-        if button(
-            k,
-            c,
-            Rect::new(789., 70., 149., 42.),
-            tr("Close  Esc", "Закрыть  Esc"),
-            m,
-            false,
-        ) {
-            return false;
-        }
-        if button(k, c, Rect::new(689., 70., 86., 42.), "F5", m, false) || k.pressed(KeyCode::F5) {
+        let embedded = k.game_menu;
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 18.;
+        let left = 512. - edge;
+        let right = 512. + edge;
+        let control = |x: f32, w: f32, title: &str| {
+            let rect = Rect::new(x, 674., w, 22.);
+            let hot = rect.contains(m);
+            c.rounded(rect, 5., WHITE.with_alpha(if hot { 0.75 } else { 0.5 }));
+            c.outlined(title, x + (w - c.width(title, 15)) * 0.5, 690., 15, WHITE);
+            hot && k.clicked()
+        };
+        let refresh = if embedded {
+            c.rounded(
+                Rect::new(left, 53., edge * 2., 20.4),
+                5.,
+                WHITE.with_alpha(0.25),
+            );
+            c.draw_rectangle(left, 73.4, edge * 2., 595., BLACK.with_alpha(0.15));
+            c.rounded(
+                Rect::new(left, 668.4, edge * 2., 33.6),
+                5.,
+                WHITE.with_alpha(0.25),
+            );
+            if control(left + 42., 210., tr("Ghosts directory", "Папка призраков"))
+                && let Err(e) = directory().and_then(settings::open_directory)
+            {
+                self.error = e.to_string();
+            }
+            control(left + 6., 30., "\u{f2f9}")
+        } else {
+            c.draw_rectangle(58., 48., 908., 624., INK.with_alpha(0.98));
+            c.draw_rectangle(58., 48., 908., 4., MINT);
+            text(
+                c,
+                tr("Race ghosts", "Призраки заездов"),
+                82.,
+                102.,
+                30,
+                WHITE,
+            );
+            text(c, &fit(c, &client.map_name, 235., 19), 435., 100., 19, MINT);
+            if button(
+                k,
+                c,
+                Rect::new(789., 70., 149., 42.),
+                tr("Close  Esc", "Закрыть  Esc"),
+                m,
+                false,
+            ) {
+                return false;
+            }
+            button(k, c, Rect::new(689., 70., 86., 42.), "F5", m, false)
+        };
+        if refresh || k.pressed(KeyCode::F5) {
             self.error.clear();
             self.refresh(client);
         }
         let old = self.filter.clone();
         k.edit(&mut self.filter, 80, &mut self.select);
-        let active = button(
-            k,
-            c,
-            Rect::new(681., 132., 257., 41.),
-            tr("Active only   Tab", "Только активные   Tab"),
-            m,
-            self.active_only,
-        ) || k.pressed(KeyCode::Tab);
+        let active = !embedded
+            && button(
+                k,
+                c,
+                Rect::new(681., 132., 257., 41.),
+                tr("Active only   Tab", "Только активные   Tab"),
+                m,
+                self.active_only,
+            )
+            || k.pressed(KeyCode::Tab);
         if active {
             self.active_only = !self.active_only;
         }
-        let strict = button(
-            k,
-            c,
-            Rect::new(483., 132., 185., 41.),
-            tr("Exact version", "Точная версия"),
-            m,
-            opts.cl_race_ghost_strict_map != 0,
-        );
+        let strict = !embedded
+            && button(
+                k,
+                c,
+                Rect::new(483., 132., 185., 41.),
+                tr("Exact version", "Точная версия"),
+                m,
+                opts.cl_race_ghost_strict_map != 0,
+            );
         if strict {
             opts.cl_race_ghost_strict_map ^= 1;
             client.set_ghost_options(
@@ -241,40 +277,66 @@ impl Panel {
             self.offset = 0;
             self.selected_path = None;
         }
-        c.draw_rectangle(82., 132., 389., 41., Color::from_hex(0x223650));
-        let clipped = fit(c, &self.filter, 360., 18);
-        let hint = tr(
-            "Search player, file, time or date",
-            "Игрок, файл, время или дата",
-        );
-        text(
-            c,
-            if self.filter.is_empty() {
-                hint
+        if !embedded {
+            c.draw_rectangle(82., 132., 389., 41., Color::from_hex(0x223650));
+            let clipped = fit(c, &self.filter, 360., 18);
+            let hint = tr(
+                "Search player, file, time or date",
+                "Игрок, файл, время или дата",
+            );
+            text(
+                c,
+                if self.filter.is_empty() {
+                    hint
+                } else {
+                    &clipped
+                },
+                96.,
+                159.,
+                18,
+                if self.filter.is_empty() { MUTED } else { WHITE },
+            );
+        } else if !self.filter.is_empty() || self.active_only {
+            let label = if self.active_only {
+                tr("Active", "Активные")
             } else {
-                &clipped
-            },
-            96.,
-            159.,
-            18,
-            if self.filter.is_empty() { MUTED } else { WHITE },
-        );
+                tr("Search", "Поиск")
+            };
+            c.outlined(
+                &fit(c, &format!("{label}: {}", self.filter), 300., 15),
+                left + 474.,
+                690.,
+                15,
+                WHITE,
+            );
+        }
         let loaded: std::collections::HashMap<_, _> = client
             .active_ghosts()
             .enumerate()
             .filter_map(|(i, (p, _))| Some((p?.to_owned(), i)))
             .collect();
         let query = self.filter.to_lowercase();
-        for (column, (x, w, title)) in [
-            (133., 220., tr("Player", "Игрок")),
-            (353., 139., tr("Time", "Время")),
-            (492., 174., tr("Date", "Дата")),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let columns = if embedded {
+            [
+                (left + 42., 240., tr("Name", "Имя")),
+                (left + 285., 108., tr("Time", "Время")),
+                (left + 395., 215., tr("Date", "Дата")),
+            ]
+        } else {
+            [
+                (133., 220., tr("Player", "Игрок")),
+                (353., 139., tr("Time", "Время")),
+                (492., 174., tr("Date", "Дата")),
+            ]
+        };
+        for (column, (x, w, title)) in columns.into_iter().enumerate() {
             let column = column as i32;
-            let hot = Rect::new(x, 178., w, 36.).contains(m);
+            let header = if embedded {
+                Rect::new(x, 53., w, 20.4)
+            } else {
+                Rect::new(x, 178., w, 36.)
+            };
+            let hot = header.contains(m);
             if hot && k.clicked() {
                 opts.gh_sort_order = if opts.gh_sort == column {
                     opts.gh_sort_order ^ 1
@@ -284,6 +346,17 @@ impl Panel {
                 opts.gh_sort = column;
             }
             let active = opts.gh_sort == column;
+            if embedded {
+                if active || hot {
+                    c.rounded(
+                        header,
+                        4.,
+                        WHITE.with_alpha(if active { 0.5 } else { 0.25 }),
+                    );
+                }
+                c.outlined(title, x + 9., 69., 16, WHITE);
+                continue;
+            }
             text(
                 c,
                 title,
@@ -307,7 +380,9 @@ impl Panel {
                 );
             }
         }
-        text(c, tr("File", "Файл"), 666., 204., 16, MUTED);
+        if !embedded {
+            text(c, tr("File", "Файл"), 666., 204., 16, MUTED);
+        }
         let sort = (opts.gh_sort, opts.gh_sort_order);
         let reorder = self.sorted != Some(sort);
         if reorder {
@@ -339,24 +414,57 @@ impl Panel {
         {
             self.row = i;
         }
+        let page = if embedded { 29 } else { PAGE };
         let step = |a, b| isize::from(k.pressed(a)) - isize::from(k.pressed(b));
         let delta = step(KeyCode::ArrowDown, KeyCode::ArrowUp)
-            + PAGE as isize * step(KeyCode::PageDown, KeyCode::PageUp)
+            + page as isize * step(KeyCode::PageDown, KeyCode::PageUp)
             + 3 * (isize::from(k.wheel < 0.) - isize::from(k.wheel > 0.));
         self.row = self
             .row
             .saturating_add_signed(delta)
             .min(rows.len().saturating_sub(1));
-        self.offset = self
-            .offset
-            .clamp((self.row + 1).saturating_sub(PAGE), self.row);
-        for (i, e) in rows.iter().enumerate().skip(self.offset).take(PAGE) {
-            let y = 216. + (i - self.offset) as f32 * 36.;
-            let r = Rect::new(82., y, 856., 34.);
+        self.offset = self.offset.clamp(
+            (self.row + 1).saturating_sub(page),
+            self.row.min(rows.len().saturating_sub(page)),
+        );
+        for (i, e) in rows.iter().enumerate().skip(self.offset).take(page) {
+            let r = if embedded {
+                Rect::new(
+                    left,
+                    73.4 + (i - self.offset) as f32 * 20.4,
+                    edge * 2.,
+                    20.4,
+                )
+            } else {
+                Rect::new(82., 216. + (i - self.offset) as f32 * 36., 856., 34.)
+            };
+            let y = r.y;
             if r.contains(m) && k.clicked() {
                 self.row = i;
             }
             let on = loaded.contains_key(&e.path);
+            if embedded {
+                if self.row == i || r.contains(m) {
+                    c.rounded(
+                        r,
+                        5.,
+                        WHITE.with_alpha(if self.row == i { 0.5 } else { 0.2 }),
+                    );
+                }
+                if on {
+                    c.outlined("\u{f00c}", left + 14., y + 16., 15, WHITE);
+                }
+                c.outlined(&fit(c, &e.owner, 230., 15), left + 51., y + 16., 15, WHITE);
+                c.outlined(
+                    &draw::race_time(i64::from(e.time), true),
+                    left + 294.,
+                    y + 16.,
+                    15,
+                    WHITE,
+                );
+                c.outlined(&e.date, left + 404., y + 16., 15, WHITE);
+                continue;
+            }
             c.draw_rectangle(
                 r.x,
                 r.y,
@@ -401,7 +509,7 @@ impl Panel {
             );
         }
         self.selected_path = rows.get(self.row).map(|e| e.path.clone());
-        if rows.is_empty() && self.scan.is_none() {
+        if !embedded && rows.is_empty() && self.scan.is_none() {
             center(
                 c,
                 tr(
@@ -440,14 +548,26 @@ impl Panel {
                 rows.len()
             )
         };
-        text(
-            c,
-            &fit(c, &note, 848., 17),
-            84.,
-            570.,
-            17,
-            if self.error.is_empty() { MUTED } else { PINK },
-        );
+        if embedded {
+            if busy || !self.error.is_empty() || rows.get(self.row).is_some_and(|e| !e.exact) {
+                c.outlined(
+                    &fit(c, &note, edge * 2. - 40., 15),
+                    left + 12.,
+                    662.,
+                    15,
+                    WHITE,
+                );
+            }
+        } else {
+            text(
+                c,
+                &fit(c, &note, 848., 17),
+                84.,
+                570.,
+                17,
+                if self.error.is_empty() { MUTED } else { PINK },
+            );
+        }
         if let Some(e) = rows.get(self.row) {
             let index = loaded.get(&e.path);
             let label = if index.is_some() {
@@ -455,9 +575,20 @@ impl Panel {
             } else {
                 tr("Add   Enter", "Добавить   Enter")
             };
-            if (button(k, c, Rect::new(82., 593., 266., 48.), label, m, false) || k.enter())
-                && !busy
-            {
+            let toggle = if embedded {
+                control(
+                    right - 150.,
+                    144.,
+                    if index.is_some() {
+                        tr("Deactivate", "Отключить")
+                    } else {
+                        tr("Activate", "Включить")
+                    },
+                )
+            } else {
+                button(k, c, Rect::new(82., 593., 266., 48.), label, m, false)
+            };
+            if (toggle || k.enter()) && !busy {
                 self.error.clear();
                 if let Some(&id) = index {
                     if let Err(e) = client.remove_ghost(id) {
@@ -472,26 +603,32 @@ impl Panel {
                 }
             }
         }
-        if button(
-            k,
-            c,
-            Rect::new(362., 593., 241., 48.),
-            tr("Clear all", "Убрать всех"),
-            m,
-            false,
-        ) && !busy
-        {
+        let clear = if embedded {
+            count > 0 && control(left + 258., 210., tr("Deactivate all", "Отключить всех"))
+        } else {
+            button(
+                k,
+                c,
+                Rect::new(362., 593., 241., 48.),
+                tr("Clear all", "Убрать всех"),
+                m,
+                false,
+            )
+        };
+        if clear && !busy {
             client.unload_ghost();
             self.error.clear();
         }
-        if (button(
-            k,
-            c,
-            Rect::new(617., 593., 321., 48.),
-            tr("Play together   F4", "Показать вместе   F4"),
-            m,
-            true,
-        ) || k.pressed(KeyCode::F4))
+        if (!embedded
+            && button(
+                k,
+                c,
+                Rect::new(617., 593., 321., 48.),
+                tr("Play together   F4", "Показать вместе   F4"),
+                m,
+                true,
+            )
+            || k.pressed(KeyCode::F4))
             && !busy
             && visible
         {

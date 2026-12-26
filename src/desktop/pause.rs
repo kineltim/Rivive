@@ -18,6 +18,7 @@ enum Tab {
     Game,
     Browser,
     Server,
+    Ghosts,
     Shortcuts,
     Players,
     Prediction,
@@ -29,7 +30,6 @@ enum MenuAction {
     Settings,
     Resume,
     Kill,
-    Ghosts,
     Disconnect,
     Spectate,
     ChangeTeam,
@@ -532,11 +532,6 @@ impl App {
             Kill => {
                 self.command("kill")?;
                 self.leave_menu();
-            }
-            Ghosts => {
-                self.leave_menu();
-                self.pause.child = true;
-                self.open_ghost_panel();
             }
             Player(id, op) => self.player_action(id, op)?,
             Spectate | ChangeTeam | Join(_) | Ready | Pause | Follow(_) => {
@@ -1282,7 +1277,7 @@ impl App {
         c.screen_layout();
         if !matches!(
             self.pause.tab,
-            Tab::Game | Tab::Browser | Tab::Players | Tab::Server
+            Tab::Game | Tab::Browser | Tab::Players | Tab::Server | Tab::Ghosts
         ) {
             c.clear_background(BLACK.with_alpha(0.42));
         }
@@ -1375,7 +1370,7 @@ impl App {
                     None,
                 ),
                 (108., tr("Browser", "Серверы"), Some(Tab::Browser), None),
-                (108., tr("Ghost", "Призрак"), None, Some(MenuAction::Ghosts)),
+                (108., tr("Ghost", "Призрак"), Some(Tab::Ghosts), None),
                 (
                     120.,
                     tr("Call vote", "Голосование"),
@@ -1405,7 +1400,12 @@ impl App {
                 if hot && self.keys.clicked() {
                     if let Some(tab) = tab {
                         if self.pause.tab != tab {
+                            if tab == Tab::Ghosts && !self.prepare_ghost_panel() {
+                                x += width;
+                                continue;
+                            }
                             self.pause.page = 0;
+                            self.pause.message.clear();
                         }
                         self.pause.tab = tab;
                         if tab == Tab::Browser {
@@ -1447,7 +1447,7 @@ impl App {
                     self.pause.tab = Tab::Shortcuts;
                 }
             }
-            if self.keys.enter() && self.pause.tab != Tab::Browser {
+            if self.keys.enter() && !matches!(self.pause.tab, Tab::Browser | Tab::Ghosts) {
                 action = Some(MenuAction::Resume);
             }
         }
@@ -1464,6 +1464,16 @@ impl App {
                 None
             }
             Tab::Players => self.players_page(renderer, m, watching),
+            Tab::Ghosts => {
+                let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+                c.rounded(
+                    Rect::new(512. - edge, 40., edge * 2., 668.),
+                    12.,
+                    self.hud.menu_color(true),
+                );
+                self.ghosts_menu(c);
+                None
+            }
             Tab::Server => {
                 self.server_page(renderer, m);
                 None
