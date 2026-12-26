@@ -19,6 +19,7 @@ enum Tab {
     Browser,
     Server,
     Ghosts,
+    Vote,
     Shortcuts,
     Players,
     Prediction,
@@ -212,6 +213,9 @@ impl App {
         if self.controls.icons && !self.keys.overlay_open() {
             self.keys.cancel_emote();
             self.controls.icons = false;
+            return;
+        }
+        if self.keys.game_menu && self.pause.tab == Tab::Vote && self.voting.reviewing() {
             return;
         }
         if self.keys.game_menu || !self.keys.overlay_open() {
@@ -1277,7 +1281,7 @@ impl App {
         c.screen_layout();
         if !matches!(
             self.pause.tab,
-            Tab::Game | Tab::Browser | Tab::Players | Tab::Server | Tab::Ghosts
+            Tab::Game | Tab::Browser | Tab::Players | Tab::Server | Tab::Ghosts | Tab::Vote
         ) {
             c.clear_background(BLACK.with_alpha(0.42));
         }
@@ -1360,31 +1364,17 @@ impl App {
             let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
             let right = 512. + edge;
             let mut x = 512. - edge;
-            for (width, label, tab, cmd) in [
-                (108., tr("Game", "Игра"), Some(Tab::Game), None),
-                (108., tr("Players", "Игроки"), Some(Tab::Players), None),
-                (
-                    156.,
-                    tr("Server info", "О сервере"),
-                    Some(Tab::Server),
-                    None,
-                ),
-                (108., tr("Browser", "Серверы"), Some(Tab::Browser), None),
-                (108., tr("Ghost", "Призрак"), Some(Tab::Ghosts), None),
-                (
-                    120.,
-                    tr("Call vote", "Голосование"),
-                    None,
-                    Some(MenuAction::Vote),
-                ),
+            for (width, label, tab) in [
+                (108., tr("Game", "Игра"), Tab::Game),
+                (108., tr("Players", "Игроки"), Tab::Players),
+                (156., tr("Server info", "О сервере"), Tab::Server),
+                (108., tr("Browser", "Серверы"), Tab::Browser),
+                (108., tr("Ghost", "Призрак"), Tab::Ghosts),
+                (120., tr("Call vote", "Голосование"), Tab::Vote),
             ] {
                 let r = Rect::new(x, 12., width, 29.);
                 let hot = r.contains(m);
-                c.rounded(
-                    r,
-                    8.,
-                    self.hud.menu_color(tab == Some(self.pause.tab) || hot),
-                );
+                c.rounded(r, 8., self.hud.menu_color(tab == self.pause.tab || hot));
                 let font = if c.width(label, 19) > width - 5. {
                     16
                 } else {
@@ -1397,25 +1387,23 @@ impl App {
                     font,
                     WHITE,
                 );
-                if hot && self.keys.clicked() {
-                    if let Some(tab) = tab {
-                        if self.pause.tab != tab {
-                            if tab == Tab::Ghosts && !self.prepare_ghost_panel() {
-                                x += width;
-                                continue;
-                            }
-                            self.pause.page = 0;
-                            self.pause.message.clear();
-                        }
-                        self.pause.tab = tab;
-                        if tab == Tab::Browser {
-                            self.browser.close_tools();
-                            if self.browser.entries.is_empty() {
-                                self.browser.refresh();
-                            }
+                if hot
+                    && self.keys.clicked()
+                    && self.pause.tab != tab
+                    && (tab != Tab::Ghosts || self.prepare_ghost_panel())
+                {
+                    if tab == Tab::Vote {
+                        self.prepare_vote_panel(false);
+                    }
+                    self.pause.page = 0;
+                    self.pause.message.clear();
+                    self.pause.tab = tab;
+                    if tab == Tab::Browser {
+                        self.browser.close_tools();
+                        if self.browser.entries.is_empty() {
+                            self.browser.refresh();
                         }
                     }
-                    action = cmd;
                     self.keys.reset();
                 }
                 x += width;
@@ -1447,7 +1435,9 @@ impl App {
                     self.pause.tab = Tab::Shortcuts;
                 }
             }
-            if self.keys.enter() && !matches!(self.pause.tab, Tab::Browser | Tab::Ghosts) {
+            if self.keys.enter()
+                && !matches!(self.pause.tab, Tab::Browser | Tab::Ghosts | Tab::Vote)
+            {
                 action = Some(MenuAction::Resume);
             }
         }
@@ -1464,14 +1454,18 @@ impl App {
                 None
             }
             Tab::Players => self.players_page(renderer, m, watching),
-            Tab::Ghosts => {
+            Tab::Ghosts | Tab::Vote => {
                 let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
                 c.rounded(
                     Rect::new(512. - edge, 40., edge * 2., 668.),
                     12.,
                     self.hud.menu_color(true),
                 );
-                self.ghosts_menu(c);
+                if self.pause.tab == Tab::Vote {
+                    self.voting_menu(c);
+                } else {
+                    self.ghosts_menu(c);
+                }
                 None
             }
             Tab::Server => {

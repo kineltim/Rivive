@@ -139,6 +139,9 @@ impl App {
     }
     pub(super) fn open_vote_panel(&mut self, motd: bool) {
         self.keys.vote_open = true;
+        self.prepare_vote_panel(motd);
+    }
+    pub(super) fn prepare_vote_panel(&mut self, motd: bool) {
         self.voting = Panel {
             motd,
             generation: self.active_client().map_generation(),
@@ -194,6 +197,7 @@ impl App {
                 }
                 Ok(()) => {
                     self.keys.vote_open = false;
+                    self.keys.game_menu = false;
                     self.keys.reset();
                     return;
                 }
@@ -204,51 +208,61 @@ impl App {
     }
 }
 impl Panel {
+    pub(super) fn reviewing(&self) -> bool {
+        self.pending.is_some()
+    }
     fn show(&mut self, c: &Canvas, client: &Client, k: &Keys, ru: bool) -> Option<Choice> {
         let tr = language(ru);
-        c.screen_layout();
-        c.clear_background(BLACK.with_alpha(0.40));
+        if !k.game_menu {
+            c.screen_layout();
+            c.clear_background(BLACK.with_alpha(0.40));
+        }
         let mouse = c.menu_layout(k.cursor);
-        c.rounded(Rect::new(94., 55., 836., 610.), 14., BLACK.with_alpha(0.70));
-        text(c, tr("Server", "Сервер"), 122., 111., 30, WHITE);
-        if button(
-            k,
-            c,
-            Rect::new(758., 78., 144., 42.),
-            tr("Close  Esc", "Закрыть  Esc"),
-            mouse,
-            false,
-        ) || k.pressed(KeyCode::Escape)
-        {
-            if self.pending.take().is_none() {
-                return Some(Choice::Close);
+        if !k.game_menu {
+            c.rounded(Rect::new(94., 55., 836., 610.), 14., BLACK.with_alpha(0.70));
+            text(c, tr("Server", "Сервер"), 122., 111., 30, WHITE);
+            if button(
+                k,
+                c,
+                Rect::new(758., 78., 144., 42.),
+                tr("Close  Esc", "Закрыть  Esc"),
+                mouse,
+                false,
+            ) || k.pressed(KeyCode::Escape)
+            {
+                if self.pending.take().is_none() {
+                    return Some(Choice::Close);
+                }
+                return None;
             }
+            if button(
+                k,
+                c,
+                Rect::new(336., 78., 194., 42.),
+                tr("Voting", "Голосования"),
+                mouse,
+                !self.motd,
+            ) {
+                self.motd = false;
+                self.pending = None;
+                self.offset = 0;
+                self.row = 0;
+            }
+            if button(
+                k,
+                c,
+                Rect::new(543., 78., 201., 42.),
+                tr("Server message", "Сообщение"),
+                mouse,
+                self.motd,
+            ) {
+                self.motd = true;
+                self.pending = None;
+                self.offset = 0;
+            }
+        } else if k.pressed(KeyCode::Escape) {
+            self.pending = None;
             return None;
-        }
-        if button(
-            k,
-            c,
-            Rect::new(336., 78., 194., 42.),
-            tr("Voting", "Голосования"),
-            mouse,
-            !self.motd,
-        ) {
-            self.motd = false;
-            self.pending = None;
-            self.offset = 0;
-            self.row = 0;
-        }
-        if button(
-            k,
-            c,
-            Rect::new(543., 78., 201., 42.),
-            tr("Server message", "Сообщение"),
-            mouse,
-            self.motd,
-        ) {
-            self.motd = true;
-            self.pending = None;
-            self.offset = 0;
         }
         let step = |a, b| isize::from(k.pressed(a)) - isize::from(k.pressed(b));
         let delta = step(KeyCode::ArrowDown, KeyCode::ArrowUp)
@@ -433,45 +447,55 @@ impl Panel {
             .into();
             return None;
         }
+        let edge = if k.game_menu {
+            (360. * c.size.x / c.size.y).max(512.) - 12.
+        } else {
+            410.
+        };
+        let left = 512. - edge;
+        let right = 512. + edge;
+        let top = if k.game_menu { 65. } else { 136. };
+        let bottom = if k.game_menu { 666. } else { 622. };
+        let tab_width = edge * 2. / 3.;
         for (i, (mode, label, key)) in [
-            (None, tr("Options  F5", "Варианты  F5"), KeyCode::F5),
             (
-                Some(PlayerVote::Spectate),
-                tr("Spectators  F6", "В зрители  F6"),
-                KeyCode::F6,
+                None,
+                tr("Change settings", "Изменить настройки"),
+                KeyCode::F5,
             ),
             (
                 Some(PlayerVote::Kick),
-                tr("Kick  F7", "Исключить  F7"),
+                tr("Kick player", "Исключить игрока"),
                 KeyCode::F7,
+            ),
+            (
+                Some(PlayerVote::Spectate),
+                tr("Move player to spectators", "Перевести игрока в зрители"),
+                KeyCode::F6,
             ),
         ]
         .into_iter()
         .enumerate()
         {
-            if mode.is_some_and(|kind| !client.player_vote_enabled(kind)) {
-                let rect = Rect::new(122. + 262. * i as f32, 137., 256., 38.);
-                c.rounded(rect, 7., WHITE.with_alpha(0.035));
-                center(c, label, rect.x + rect.w * 0.5, 162., 17, MUTED);
-                if k.pressed(key) || k.clicked() && rect.contains(mouse) {
-                    self.error = tr(
-                        "Vote disabled by the server",
-                        "Сервер отключил это голосование",
-                    )
-                    .into();
-                }
-                continue;
+            let rect = Rect::new(left + tab_width * i as f32, top, tab_width, 24.);
+            let hot = rect.contains(mouse);
+            if self.mode != mode {
+                c.draw_rectangle(
+                    rect.x,
+                    top,
+                    rect.w,
+                    24.,
+                    WHITE.with_alpha(if hot { 0.4 } else { 0.25 }),
+                );
             }
-            if (button(
-                k,
-                c,
-                Rect::new(122. + 262. * i as f32, 137., 256., 38.),
+            c.outlined(
                 label,
-                mouse,
-                self.mode == mode,
-            ) || k.pressed(key))
-                && mode != self.mode
-            {
+                rect.x + (rect.w - c.width(label, 15)) * 0.5,
+                top + 18.,
+                15,
+                WHITE,
+            );
+            if (hot && k.clicked() || k.pressed(key)) && mode != self.mode {
                 self.mode = mode;
                 self.filter.clear();
                 self.reason.clear();
@@ -486,8 +510,18 @@ impl Panel {
             center(c, &reason, 512., 357., 21, MUTED);
             return None;
         }
-        let search = Rect::new(122., 186., 780., 41.);
-        let reason = Rect::new(122., 540., 780., 41.);
+        let search = Rect::new(left + 40., bottom, 278., 24.);
+        let reason = Rect::new(right - 353., bottom, 160., 24.);
+        let clear = Rect::new(search.x + search.w - 24., bottom, 24., 24.);
+        c.outlined("\u{f002}", left + 19., bottom + 17., 13, WHITE);
+        let prompt = tr("Reason:", "Причина:");
+        c.outlined(
+            prompt,
+            reason.x - 12. - c.width(prompt, 16),
+            bottom + 18.,
+            16,
+            WHITE,
+        );
         if k.pressed(KeyCode::Tab) {
             self.reason_focus = !self.reason_focus;
             self.select = false;
@@ -497,6 +531,9 @@ impl Panel {
             self.select = false;
         }
         let old = self.filter.clone();
+        if clear.contains(mouse) && k.clicked() {
+            self.filter.clear();
+        }
         if self.reason_focus {
             k.edit(&mut self.reason, Client::VOTE_REASON_MAX, &mut self.select);
         } else {
@@ -511,42 +548,42 @@ impl Panel {
                 search,
                 &self.filter,
                 !self.reason_focus,
-                if self.mode.is_some() {
-                    tr(
-                        "Search teammates by name or ID",
-                        "Поиск по имени или ID в своей команде",
-                    )
-                } else {
-                    tr("Search options", "Поиск по списку")
-                },
+                tr("Search", "Поиск"),
             ),
-            (
-                reason,
-                &self.reason,
-                self.reason_focus,
-                tr("Reason (optional)", "Причина (необязательно)"),
-            ),
+            (reason, &self.reason, self.reason_focus, ""),
         ] {
-            c.rounded(r, 6., WHITE.with_alpha(0.13));
-            if focused {
-                c.draw_rectangle(r.x, r.y + r.h - 2., r.w, 2., MINT);
-            }
+            c.rounded(
+                r,
+                4.,
+                WHITE.with_alpha(if r.contains(mouse) { 0.6 } else { 0.4 }),
+            );
             let (s, color) = if value.is_empty() {
-                (hint, MUTED)
+                (hint, WHITE.with_alpha(0.7))
             } else {
                 (value.as_str(), WHITE)
             };
-            text(c, &fit(c, s, 752., 18), r.x + 14., r.y + 27., 18, color);
+            let value_width = r.w - if hint.is_empty() { 9. } else { 33. };
+            let display = fit(c, s, value_width, 16);
+            c.outlined(&display, r.x + 4., bottom + 18., 16, color);
+            if focused && !value.is_empty() {
+                c.draw_rectangle(
+                    r.x + 5. + c.width(&display, 16),
+                    bottom + 3.,
+                    1.,
+                    18.,
+                    WHITE,
+                );
+            }
         }
-        text(
-            c,
-            &format!("{} / {}", self.reason.len(), Client::VOTE_REASON_MAX),
-            820.,
-            567.,
-            16,
-            MUTED,
+        c.rounded(
+            clear,
+            4.,
+            BLACK.with_alpha(if clear.contains(mouse) { 0.27 } else { 0.13 }),
         );
-        const N: usize = 9;
+        c.outlined("×", clear.x + 5., bottom + 18., 16, WHITE);
+        let list = Rect::new(left + 12., top + 36., edge * 2. - 24., bottom - top - 48.);
+        c.rounded(list, 6., BLACK.with_alpha(0.15));
+        let n = (list.h / 22.8) as usize;
         let needle = self.filter.to_lowercase();
         let players = if self.mode.is_some() {
             client.vote_players()
@@ -570,50 +607,65 @@ impl Panel {
         let count = matches.len();
         self.row = self
             .row
-            .saturating_add_signed(delta + page * N as isize)
+            .saturating_add_signed(delta + page * n as isize)
             .min(count.saturating_sub(1));
-        self.offset = self
-            .offset
-            .clamp((self.row + 1).saturating_sub(N), self.row);
-        for (j, (_, name)) in matches.iter().skip(self.offset).take(N).enumerate() {
+        self.offset = self.offset.clamp(
+            (self.row + 1).saturating_sub(n),
+            self.row.min(count.saturating_sub(n)),
+        );
+        let scroll = count > n;
+        if scroll {
+            let rail = Rect::new(right - 30., list.y + 6., 12., list.h - 12.);
+            let h = (rail.h * n as f32 / count as f32).max(24.);
+            let max = count - n;
+            if rail.contains(mouse) && k.left_down() {
+                self.offset = (((mouse.y - rail.y - h / 2.) / (rail.h - h)).clamp(0., 1.)
+                    * max as f32)
+                    .round() as usize;
+                self.row = self.row.clamp(self.offset, self.offset + n - 1);
+            }
+            c.rounded(rail, 6., WHITE.with_alpha(0.25));
+            c.rounded(
+                Rect::new(
+                    rail.x,
+                    rail.y + (rail.h - h) * self.offset as f32 / max as f32,
+                    rail.w,
+                    h,
+                ),
+                6.,
+                WHITE.with_alpha(0.7),
+            );
+        }
+        for (j, (_, name)) in matches.iter().skip(self.offset).take(n).enumerate() {
             let row = self.offset + j;
-            let y = 235. + j as f32 * 33.;
-            let r = Rect::new(122., y, 780., 32.);
+            let y = list.y + j as f32 * 22.8;
+            let r = Rect::new(list.x, y, list.w - if scroll { 24. } else { 0. }, 22.8);
             if r.contains(mouse) && k.clicked() {
                 self.row = row;
             }
             let active = self.row == row;
-            c.draw_rectangle(
-                r.x,
-                y,
-                r.w,
-                r.h,
-                if active {
-                    MINT.with_alpha(0.18)
-                } else {
-                    WHITE.with_alpha(if r.contains(mouse) { 0.14 } else { 0.045 })
-                },
-            );
-            text(
-                c,
-                &fit(c, name, 747., 17),
-                137.,
-                y + 22.,
-                17,
-                if active { MINT } else { WHITE },
-            );
+            if active || r.contains(mouse) {
+                c.rounded(r, 5., WHITE.with_alpha(if active { 0.5 } else { 0.25 }));
+            }
+            c.outlined(&fit(c, name, r.w - 8., 15), r.x + 4., y + 17., 15, WHITE);
         }
         let loading = self.mode.is_none() && client.receiving_vote_options;
         if let Some(&(index, name)) = matches.get(self.row) {
-            if button(
-                k,
-                c,
-                Rect::new(604., 597., 298., 44.),
-                tr("Review vote  Enter", "Проверить выбор  Enter"),
-                mouse,
-                true,
-            ) || k.enter()
-            {
+            let call = Rect::new(right - 168., bottom, 144., 24.);
+            let label = tr("Call vote", "Голосование");
+            c.rounded(
+                call,
+                5.,
+                WHITE.with_alpha(if call.contains(mouse) { 0.7 } else { 0.5 }),
+            );
+            c.outlined(
+                label,
+                call.x + (call.w - c.width(label, 15)) * 0.5,
+                bottom + 18.,
+                15,
+                WHITE,
+            );
+            if (call.contains(mouse) && k.clicked() || k.enter()) && !name.trim().is_empty() {
                 self.pending = Some(if let Some(kind) = self.mode {
                     let (id, player) = &players[index];
                     Proposal::Player(kind, *id, player.clone())
@@ -635,31 +687,14 @@ impl Panel {
         if !self.error.is_empty() {
             text(
                 c,
-                &fit(c, &self.error, 453., 17),
-                129.,
-                626.,
-                17,
+                &fit(c, &self.error, list.w - 30., 15),
+                list.x + 10.,
+                bottom - 17.,
+                15,
                 Color::from_hex(0xff8679),
             );
             return None;
         }
-        text(
-            c,
-            &format!(
-                "{} / {}     Tab   {}",
-                (self.row + 1).min(count),
-                count,
-                if loading {
-                    tr("Loading options…", "Загрузка вариантов…")
-                } else {
-                    tr("Search / reason", "Поиск / причина")
-                }
-            ),
-            129.,
-            626.,
-            17,
-            MUTED,
-        );
         None
     }
 }
