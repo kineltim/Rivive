@@ -59,67 +59,76 @@ impl Dialog {
         let k = &app.keys;
         let tr = language(app.ru);
         c.rounded(
-            Rect::new(164., 221., 696., 278.),
-            14.,
-            BLACK.with_alpha(0.87),
+            Rect::new(128., 192., 768., 336.),
+            19.,
+            BLACK.with_alpha(0.5),
         );
         let label = if self.rename {
-            tr("Rename recording", "Переименовать запись")
+            tr("Rename demo", "Переименовать демо")
         } else {
-            tr(
-                "Permanently delete recording?",
-                "Удалить запись безвозвратно?",
-            )
+            tr("Delete demo", "Удалить демо")
         };
-        text(c, label, 195., 273., 27, WHITE);
+        c.outlined(label, 512. - c.width(label, 29) / 2., 241., 29, WHITE);
         if self.rename {
             k.edit(&mut self.name, 185, &mut self.selected);
-            c.rounded(
-                Rect::new(195., 300., 634., 48.),
-                5.,
-                if self.selected {
-                    MINT.with_alpha(0.25)
-                } else {
-                    WHITE.with_alpha(0.13)
-                },
-            );
-        }
-        let value = if self.rename {
-            self.name.clone()
+            c.outlined(tr("New name:", "Новое имя:"), 200., 397., 22, WHITE);
+            c.rounded(Rect::new(368., 374., 456., 29.), 4., WHITE.with_alpha(0.4));
+            let (line, offset) = c.visible_input(&self.name, self.name.len(), 15, 447.);
+            if self.selected {
+                c.draw_rectangle(372., 378., offset, 21., BLUE);
+            } else if c.start.elapsed().as_millis() % 1000 < 650 {
+                c.draw_rectangle(372. + offset, 378., 1., 21., WHITE);
+            }
+            c.outlined(line, 372., 395., 15, WHITE);
         } else {
-            self.path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        };
-        text(c, &fit(c, &value, 604., 20), 207., 332., 20, WHITE);
+            let file = self.path.file_name().unwrap_or_default().to_string_lossy();
+            let msg = if app.ru {
+                format!("Вы уверены, что хотите удалить демо '{file}'?")
+            } else {
+                format!("Are you sure that you want to delete the demo '{file}'?")
+            };
+            let mut y = 290.;
+            for line in chat::wrap(&msg, 714., |s| c.width(s, 23))
+                .into_iter()
+                .take(5)
+            {
+                c.outlined(line, 155., y, 23, WHITE);
+                y += 28.;
+            }
+        }
         text(
             c,
             &fit(c, &self.error, 630., 16),
-            195.,
-            383.,
+            155.,
+            444.,
             16,
             Color::from_hex(0xffad97),
         );
+        let choice = |x, label: &str| {
+            let area = Rect::new(x, 475., 240., 29.);
+            let hot = area.contains(mouse);
+            c.rounded(area, 5., WHITE.with_alpha(if hot { 0.75 } else { 0.5 }));
+            c.outlined(label, x + 120. - c.width(label, 19) / 2., 497., 19, WHITE);
+            hot && k.clicked()
+        };
         if k.pressed(KeyCode::Escape)
-            || button(
-                k,
-                c,
-                Rect::new(195., 410., 275., 54.),
-                tr("Cancel   Esc", "Отмена   Esc"),
-                mouse,
-                false,
+            || choice(
+                248.,
+                if self.rename {
+                    tr("Abort", "Отмена")
+                } else {
+                    tr("No", "Нет")
+                },
             )
         {
             return Some(Some(self.path.clone()));
         }
         let confirm = if self.rename {
-            tr("Rename   Enter", "Переименовать   Enter")
+            tr("Ok", "Ок")
         } else {
-            tr("Delete   Enter", "Удалить   Enter")
+            tr("Yes", "Да")
         };
-        if k.enter() || button(k, c, Rect::new(552., 410., 277., 54.), confirm, mouse, true) {
+        if k.enter() || choice(536., confirm) {
             match self.apply() {
                 Ok(result) => return Some(result),
                 Err(e) => self.error = e.to_string(),

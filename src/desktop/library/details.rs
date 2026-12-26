@@ -8,6 +8,70 @@ fn size(bytes: u64) -> String {
     }
 }
 
+pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
+    let tr = language(app.ru);
+    let Some(info) = &e.info else {
+        if e.loaded {
+            c.outlined(
+                tr("Invalid demo", "Ошибка чтения демо"),
+                x + 8.,
+                103.,
+                15,
+                WHITE,
+            );
+        }
+        return;
+    };
+    let h = &info.header;
+    let line = |x, y, w, label: &str, value: &str| {
+        c.outlined(label, x, y, 15, WHITE);
+        c.outlined(&fit(c, value, w, 13), x, y + 21., 13, WHITE);
+    };
+    let x = x + 7.;
+    line(x, 96., 148., tr("Created", "Создано"), &e.date);
+    line(x + 152., 96., 80., tr("Size", "Размер"), &size(e.size));
+    line(x, 144., 148., tr("Type", "Тип"), &h.kind);
+    line(
+        x + 152.,
+        144.,
+        80.,
+        tr("Version", "Версия"),
+        &h.version.to_string(),
+    );
+    line(
+        x,
+        192.,
+        148.,
+        tr("Length", "Длина"),
+        &format!("{:02}:{:02}", h.seconds / 60, h.seconds % 60),
+    );
+    line(
+        x + 152.,
+        192.,
+        80.,
+        tr("Markers", "Метки"),
+        &info.markers.to_string(),
+    );
+    line(x, 240., 232., tr("Netversion", "Протокол"), &h.net_version);
+    line(x, 302., 232., tr("Map", "Карта"), &h.map_name);
+    line(
+        x,
+        350.,
+        232.,
+        tr("Map size", "Размер карты"),
+        &if h.map_size == 0 {
+            tr("map not included", "карта не встроена").into()
+        } else {
+            size(h.map_size as u64)
+        },
+    );
+    if let Some(sha) = info.sha {
+        let digest = sha.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        line(x, 398., 232., "SHA256", &digest);
+    } else {
+        line(x, 398., 232., "CRC32", &format!("{:08x}", h.crc));
+    }
+}
 pub(super) fn show(c: &Canvas, app: &App, mouse: Vec2, e: &Entry) -> bool {
     let tr = language(app.ru);
     let k = &app.keys;

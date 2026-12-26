@@ -123,7 +123,9 @@ impl Renderer {
         {
             let r = Rect::new(x, 12., width, 28.);
             let hot = r.contains(mouse);
-            let active = if app.start_settings {
+            let active = if app.library.is_some() {
+                i == 4
+            } else if app.start_settings {
                 i == 6
             } else {
                 (1..=3).contains(&i) && i + 5 == app.browser.page()
@@ -145,6 +147,7 @@ impl Renderer {
                     return true;
                 }
                 app.start_settings = false;
+                app.library = None;
                 app.browsing = false;
                 app.field = None;
                 app.keys.reset();
@@ -726,6 +729,8 @@ impl Renderer {
             if practice.show(canvas, app, mouse) {
                 app.practice = Some(practice);
             }
+        } else if app.library.as_ref().is_some_and(|l| !l.modal()) && self.menu_bar(app, mouse) {
+            return true;
         } else if let Some(mut library) = app.library.take() {
             if library.show(canvas, app, mouse) {
                 app.library = Some(library);

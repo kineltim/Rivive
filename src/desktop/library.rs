@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     thread::JoinHandle,
 };
-const ROWS: usize = 10;
+const ROWS: usize = 27;
 
 struct Info {
     header: DemoHeader,
@@ -31,6 +31,7 @@ impl Info {
     }
 }
 struct Entry {
+    folder: bool,
     path: PathBuf,
     name: String,
     auto: bool,
@@ -45,19 +46,29 @@ struct Entry {
 }
 fn list(root: &Path) -> Result<Vec<Entry>> {
     let mut list = Vec::new();
-    for folder in ["", "auto", "auto/race"] {
-        let auto = !folder.is_empty();
-        let race = folder == "auto/race";
-        let dir = root.join(folder);
-        if !dir.is_dir() {
+    let mut pending = vec![root.to_owned()];
+    let mut budget = 40000;
+    while let Some(dir) = pending.pop() {
+        let relative = dir.strip_prefix(root)?;
+        let auto = relative.starts_with("auto");
+        let race = relative.starts_with("auto/race");
+        if !dir.is_dir() || dir.is_symlink() {
             continue;
         }
-        for item in fs::read_dir(dir)?.flatten().take(10000) {
+        let items = match fs::read_dir(&dir) {
+            Ok(items) => items,
+            Err(_) if dir != root => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for item in items.flatten().take(budget) {
+            budget -= 1;
             let path = item.path();
-            if !item.file_type().is_ok_and(|t| t.is_file())
-                || !path
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("demo"))
+            let folder = item.file_type().is_ok_and(|t| t.is_dir());
+            if !folder
+                && (!item.file_type().is_ok_and(|t| t.is_file())
+                    || !path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("demo")))
             {
                 continue;
             }
@@ -65,23 +76,28 @@ fn list(root: &Path) -> Result<Vec<Entry>> {
                 continue;
             };
             let filename = item.file_name().to_string_lossy().into_owned();
-            let name = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
+            let name = if folder {
+                pending.push(path.clone());
+                filename.clone()
+            } else {
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
+            };
             let search = name.to_lowercase();
             let modified = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
             let date = chrono::DateTime::<chrono::Local>::from(modified)
                 .format("%Y-%m-%d %H:%M:%S")
                 .to_string();
             list.push(Entry {
+                folder,
                 path,
                 name,
                 auto,
                 race,
                 filename,
-                loaded: false,
+                loaded: folder,
                 info: None,
                 search,
                 modified,
@@ -96,6 +112,7 @@ fn list(root: &Path) -> Result<Vec<Entry>> {
 
 #[derive(Default)]
 pub(super) struct Library {
+    directory: Option<PathBuf>,
     details: bool,
     action: Option<files::Dialog>,
     after_refresh: Option<PathBuf>,
@@ -115,14 +132,21 @@ pub(super) struct Library {
     last_click: Option<(usize, Instant)>,
 }
 impl Library {
+    pub(super) fn modal(&self) -> bool {
+        self.action.is_some() || self.export.is_some() || self.details
+    }
     pub(super) fn render_cut(app: &App, path: PathBuf) -> Self {
         let mut library = Self::open();
+        library.directory = path.parent().map(Path::to_owned);
         library.after_refresh = Some(path.clone());
         library.export = Some(export::Dialog::new(app, path));
         library
     }
     pub fn open() -> Self {
-        let mut library = Self::default();
+        let mut library = Self {
+            directory: demos::directory().ok(),
+            ..Self::default()
+        };
         library.refresh();
         library
     }
@@ -144,11 +168,21 @@ impl Library {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| (!self.auto_only || e.auto) && e.search.contains(&query))
+            .filter(|(_, e)| {
+                if self.auto_only || !query.is_empty() || self.directory.is_none() {
+                    !e.folder && (!self.auto_only || e.auto) && e.search.contains(&query)
+                } else {
+                    e.path.parent() == self.directory.as_deref()
+                }
+            })
             .map(|(i, _)| i)
             .collect();
-        self.indices
-            .sort_by(|&a, &b| self.options.compare(&self.entries[a], &self.entries[b]));
+        self.indices.sort_by(|&a, &b| {
+            self.entries[b]
+                .folder
+                .cmp(&self.entries[a].folder)
+                .then_with(|| self.options.compare(&self.entries[a], &self.entries[b]))
+        });
         self.row = keep
             .and_then(|path| {
                 self.indices
@@ -228,7 +262,8 @@ impl Library {
                 let previous = self.selected_path();
                 self.action = None;
                 if result != previous {
-                    if result.is_some() {
+                    if let Some(path) = &result {
+                        self.directory = path.parent().map(Path::to_owned);
                         self.query.clear();
                     }
                     self.after_refresh = result;
@@ -255,7 +290,7 @@ impl Library {
             {
                 Ok(items) => {
                     let keep = self.after_refresh.take().or_else(|| self.selected_path());
-                    self.missing = items.len();
+                    self.missing = items.iter().filter(|e| !e.loaded).count();
                     self.entries = items;
                     self.filter(keep.as_deref());
                 }
@@ -271,113 +306,120 @@ impl Library {
             }
             self.details = false;
         }
-        c.rounded(Rect::new(56., 46., 912., 626.), 14., BLACK.with_alpha(0.73));
-        text(c, tr("Demo browser", "Записи игры"), 83., 99., 32, WHITE);
-        if button(
-            k,
-            c,
-            Rect::new(789., 66., 151., 42.),
-            tr("Back   Esc", "Назад   Esc"),
-            mouse,
-            false,
-        ) || k.pressed(KeyCode::Escape)
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 24.;
+        let left = 512. - edge;
+        let right = 512. + edge;
+        let side = right - 246.;
+        let list_end = side - 6.;
+        let column = list_end - 336.;
+        c.rounded(
+            Rect::new(left - 12., 40., right - left + 24., 668.),
+            12.,
+            BLACK.with_alpha(0.5),
+        );
+        for (x, w) in [(left, list_end - left), (side, 246.)] {
+            c.rounded(Rect::new(x, 53., w, 584.), 6., BLACK.with_alpha(0.15));
+            c.rounded(Rect::new(x, 53., w, 20.), 4., WHITE.with_alpha(0.25));
+        }
+        let action = |b: Rect, label: &str| {
+            let hot = b.contains(mouse);
+            c.rounded(b, 5., WHITE.with_alpha(if hot { 0.75 } else { 0.5 }));
+            c.outlined(
+                label,
+                b.x + (b.w - c.width(label, 16)) / 2.,
+                b.y + 18.,
+                16,
+                WHITE,
+            );
+            hot && k.clicked()
+        };
+        let nested = self
+            .directory
+            .as_ref()
+            .is_some_and(|p| Some(p) != demos::directory().ok().as_ref());
+        if nested
+            && (k.pressed(KeyCode::Escape)
+                || (self.query.is_empty() && k.pressed(KeyCode::Backspace))
+                || action(Rect::new(left + 504., 643., 60., 24.), "↑"))
         {
+            let prev = self.directory.take().unwrap();
+            self.directory = prev.parent().map(Path::to_owned);
+            self.query.clear();
+            self.filter(Some(&prev));
+            return true;
+        }
+        if k.pressed(KeyCode::Escape) {
             return false;
         }
-        if button(
-            k,
-            c,
-            Rect::new(621., 66., 158., 42.),
-            tr("Refresh   F5", "Обновить   F5"),
-            mouse,
-            false,
-        ) || k.pressed(KeyCode::F5)
+        if action(Rect::new(left, 672., 70., 24.), "\u{f01e}")
+            || k.pressed(KeyCode::F5)
+            || k.ctrl_pressed(KeyCode::KeyR)
         {
             self.refresh();
         }
         let old = self.query.clone();
         k.edit(&mut self.query, 80, &mut self.selected);
-        let switch = button(
-            k,
-            c,
-            Rect::new(678., 126., 262., 40.),
-            if self.auto_only {
-                tr("Automatic only   Tab", "Только автозаписи   Tab")
-            } else {
-                tr("All recordings   Tab", "Все записи   Tab")
-            },
-            mouse,
-            false,
-        ) || k.pressed(KeyCode::Tab);
+        let clear = Rect::new(left + 468., 643., 24., 24.);
+        if clear.contains(mouse) && k.clicked() {
+            self.query.clear();
+        }
+        let switch = k.pressed(KeyCode::Tab);
         if switch {
             self.auto_only = !self.auto_only;
         }
         if switch || old != self.query {
             self.filter(None);
         }
-        c.draw_rectangle(83., 126., 584., 40., WHITE.with_alpha(0.12));
-        let placeholder = tr("Search by file or map", "Поиск по имени файла или карте");
-        let (query, color) = if self.query.is_empty() {
-            (placeholder, MUTED)
+        c.outlined("\u{f002}", left, 660., 13, WHITE);
+        c.rounded(
+            Rect::new(left + 21., 643., 471., 24.),
+            4.,
+            WHITE.with_alpha(0.5),
+        );
+        c.draw_rectangle(clear.x, clear.y, clear.w, clear.h, BLACK.with_alpha(0.25));
+        c.outlined("×", clear.x + 5., 660., 16, WHITE);
+        let query = if !self.query.is_empty() {
+            &self.query
+        } else if self.auto_only {
+            tr("Automatic only", "Только автозаписи")
         } else {
-            (self.query.as_str(), WHITE)
+            tr("Search", "Поиск")
         };
-        text(c, &fit(c, query, 550., 19), 98., 152., 19, color);
-        let fetch_area = Rect::new(374., 66., 237., 42.);
+        c.outlined(&fit(c, query, 437., 16), left + 25., 660., 16, WHITE);
+        let fetch_area = Rect::new(left + 82., 672., 164., 24.);
         if fetch_area.contains(mouse) && k.clicked() {
             app.demo_options.fetch ^= true;
         }
-        c.rounded(
-            fetch_area,
-            6.,
-            WHITE.with_alpha(if fetch_area.contains(mouse) {
-                0.18
-            } else {
-                0.08
-            }),
-        );
-        ui::checkbox(c, vec2(393., 87.), 8., app.demo_options.fetch);
-        text(
-            c,
-            tr("Fetch all info", "Загрузить все данные"),
-            412.,
-            93.,
-            16,
+        ui::checkbox(c, vec2(left + 94., 684.), 9., app.demo_options.fetch);
+        c.outlined(
+            tr("Fetch Info", "Загрузить данные"),
+            left + 112.,
+            690.,
+            15,
             WHITE,
         );
-        c.rounded(Rect::new(83., 177., 857., 33.), 4., WHITE.with_alpha(0.09));
         for (x, w, key, label) in [
-            (83., 257., 0, tr("File", "Файл")),
-            (340., 188., 4, tr("Map", "Карта")),
-            (528., 95., 1, tr("Markers", "Метки")),
-            (623., 101., 2, tr("Length", "Длина")),
-            (724., 216., 3, tr("Date", "Дата")),
+            (left + 26., column - left - 26., 0, tr("Demo", "Демо")),
+            (column, 39., 1, "\u{f02e}"),
+            (column + 39., 92., 2, tr("Length", "Длина")),
+            (column + 131., 205., 3, tr("Date", "Дата")),
         ] {
-            let area = Rect::new(x, 177., w, 33.);
-            if key != 4 && area.contains(mouse) {
-                c.rounded(area, 4., WHITE.with_alpha(0.10));
-                if k.clicked() {
-                    app.demo_options.select(key);
-                }
+            let area = Rect::new(x, 53., w, 20.);
+            if area.contains(mouse) && k.clicked() {
+                app.demo_options.select(key);
             }
-            let active = app.demo_options.key == key;
-            let arrow = if active {
-                if app.demo_options.reverse {
-                    " ↓"
-                } else {
-                    " ↑"
-                }
-            } else {
-                ""
-            };
-            text(
-                c,
-                &format!("{label}{arrow}"),
-                x + 9.,
-                200.,
-                16,
-                if active { MINT } else { WHITE },
-            );
+            if app.demo_options.key == key || area.contains(mouse) {
+                c.rounded(
+                    area,
+                    4.,
+                    WHITE.with_alpha(if app.demo_options.key == key {
+                        0.5
+                    } else {
+                        0.2
+                    }),
+                );
+            }
+            c.outlined(label, x + if key == 1 { 13. } else { 7. }, 69., 16, WHITE);
         }
         if self.options != app.demo_options {
             self.options = app.demo_options;
@@ -408,8 +450,8 @@ impl Library {
         for (local, &index) in self.indices.iter().skip(self.offset).take(ROWS).enumerate() {
             let row = self.offset + local;
             let e = &self.entries[index];
-            let y = 212. + local as f32 * 34.;
-            let rect = Rect::new(83., y, 857., 33.);
+            let y = 73. + local as f32 * 20.4;
+            let rect = Rect::new(left, y, list_end - left - 24., 20.4);
             let hover = rect.contains(mouse);
             if hover && k.clicked() {
                 play = self.last_click.is_some_and(|(prev, t)| {
@@ -419,59 +461,94 @@ impl Library {
                 self.error.clear();
                 self.row = row;
             }
-            if self.row == row || hover || local % 2 == 0 {
-                c.draw_rectangle(
-                    rect.x,
-                    y,
-                    rect.w,
-                    rect.h,
-                    if self.row == row {
-                        WHITE.with_alpha(0.2)
-                    } else {
-                        WHITE.with_alpha(if hover { 0.12 } else { 0.04 })
-                    },
+            if self.row == row || hover {
+                c.rounded(
+                    rect,
+                    5.,
+                    WHITE.with_alpha(if self.row == row { 0.5 } else { 0.15 }),
                 );
             }
-            let name = if e.race {
+            let name = if e.folder {
+                format!("{}/", e.name)
+            } else if e.path.parent() == self.directory.as_deref()
+                && !self.auto_only
+                && self.query.is_empty()
+            {
+                e.name.clone()
+            } else if e.race {
                 format!("RACE   {}", e.name)
             } else if e.auto {
                 format!("AUTO  {}", e.name)
             } else {
                 e.name.clone()
             };
-            text(
-                c,
-                &fit(c, &name, 234., 17),
-                96.,
-                y + 23.,
-                17,
-                if self.row == row { MINT } else { WHITE },
+            c.outlined(
+                if e.folder { "\u{f07b}" } else { "\u{f008}" },
+                left + 6.,
+                y + 16.,
+                13,
+                WHITE,
             );
+            c.outlined(
+                &fit(c, &name, column - left - 31., 15),
+                left + 27.,
+                y + 16.,
+                15,
+                WHITE,
+            );
+            if e.folder {
+                continue;
+            }
             if let Some(info) = &e.info {
                 let h = &info.header;
-                text(c, &fit(c, &h.map_name, 173., 16), 349., y + 23., 16, WHITE);
-                text(c, &info.markers.to_string(), 546., y + 23., 16, WHITE);
-                text(
-                    c,
-                    &format!("{:02}:{:02}", h.seconds / 60, h.seconds % 60),
-                    632.,
-                    y + 23.,
-                    16,
+                let markers = info.markers.to_string();
+                let duration = format!("{:02}:{:02}", h.seconds / 60, h.seconds % 60);
+                c.outlined(
+                    &markers,
+                    column + 32. - c.width(&markers, 15),
+                    y + 16.,
+                    15,
+                    WHITE,
+                );
+                c.outlined(
+                    &duration,
+                    column + 124. - c.width(&duration, 15),
+                    y + 16.,
+                    15,
                     WHITE,
                 );
             } else if e.loaded {
-                text(
-                    c,
-                    tr("Unsupported recording", "Запись не поддерживается"),
-                    349.,
-                    y + 23.,
-                    16,
-                    Color::from_hex(0xffad97),
-                );
-            } else {
-                text(c, "—", 349., y + 23., 16, MUTED);
+                c.outlined("!", column + 14., y + 16., 15, Color::from_hex(0xffad97));
             }
-            text(c, &e.date, 733., y + 23., 16, MUTED);
+            c.outlined(
+                &e.date,
+                list_end - 30. - c.width(&e.date, 15),
+                y + 16.,
+                15,
+                WHITE,
+            );
+        }
+        let rail = Rect::new(list_end - 18., 79., 12., 552.);
+        c.rounded(rail, 6., WHITE.with_alpha(0.25));
+        if count > ROWS {
+            let h = (rail.h * ROWS as f32 / count as f32).max(18.);
+            let max = count - ROWS;
+            if rail.contains(mouse) && k.left_down() {
+                self.offset = (((mouse.y - rail.y - h / 2.) / (rail.h - h)).clamp(0., 1.)
+                    * max as f32)
+                    .round() as usize;
+                self.row = self.row.clamp(self.offset, self.offset + ROWS - 1);
+            }
+            c.rounded(
+                Rect::new(
+                    rail.x,
+                    rail.y + (rail.h - h) * self.offset as f32 / max as f32,
+                    rail.w,
+                    h,
+                ),
+                6.,
+                WHITE.with_alpha(0.7),
+            );
         }
         self.fetch();
         if count == 0 {
@@ -482,7 +559,7 @@ impl Library {
                 } else {
                     tr("No recordings found", "Нет подходящих записей")
                 },
-                512.,
+                (left + list_end) / 2.,
                 373.,
                 22,
                 MUTED,
@@ -490,36 +567,38 @@ impl Library {
         }
         if let Some(&index) = self.indices.get(self.row) {
             let e = &self.entries[index];
-            let info = format!(
-                "{} / {}    ·    {:.2} MiB    ·    {}",
-                self.row + 1,
-                count,
-                e.size as f64 / 1048576.,
-                e.path.file_name().unwrap_or_default().to_string_lossy()
+            let title = if e.folder {
+                tr("Folder", "Папка")
+            } else {
+                tr("Demo", "Демо")
+            };
+            c.outlined(
+                title,
+                side + (246. - c.width(title, 16)) / 2.,
+                69.,
+                16,
+                WHITE,
             );
-            text(c, &fit(c, &info, 385., 17), 86., 598., 17, WHITE);
+            if !e.folder {
+                details::sidebar(c, app, side, e);
+            }
             if e.info.is_some()
-                && (button(
-                    k,
-                    c,
-                    Rect::new(484., 566., 203., 52.),
-                    tr("Export MP4   F4", "Экспорт MP4   F4"),
-                    mouse,
-                    false,
-                ) || k.pressed(KeyCode::F4))
+                && (action(Rect::new(right - 70., 643., 70., 24.), "\u{f03d}")
+                    || k.pressed(KeyCode::F4))
             {
                 self.export = Some(export::Dialog::new(app, e.path.clone()));
                 return true;
             }
-            play |= button(
-                k,
-                c,
-                Rect::new(698., 566., 242., 52.),
-                tr("Play   Enter", "Смотреть   Enter"),
-                mouse,
-                true,
+            play |= action(
+                Rect::new(right - 70., 672., 70., 24.),
+                if e.folder { "\u{f07c}" } else { "\u{f04b}" },
             );
             if play {
+                if e.folder {
+                    self.directory = Some(e.path.clone());
+                    self.filter(None);
+                    return true;
+                }
                 match app.open_demo(&e.path) {
                     Ok(()) => self.error.clear(),
                     Err(e) => self.error = e.to_string(),
@@ -529,54 +608,36 @@ impl Library {
         }
         if let Some(&index) = self.indices.get(self.row)
             && self.job.is_none()
+            && !self.entries[index].folder
         {
-            let rename = button(
-                k,
-                c,
-                Rect::new(83., 628., 226., 32.),
-                tr("Rename   F2", "Переименовать   F2"),
-                mouse,
-                false,
-            ) || k.pressed(KeyCode::F2);
-            let delete =
-                button(
-                    k,
-                    c,
-                    Rect::new(317., 628., 173., 32.),
-                    tr("Delete   Del", "Удалить   Del"),
-                    mouse,
-                    false,
-                ) || (old.is_empty() && self.query.is_empty() && k.pressed(KeyCode::Delete));
+            let rename = action(Rect::new(right - 164., 672., 70., 24.), "\u{f303}")
+                || k.pressed(KeyCode::F2);
+            let delete = action(Rect::new(right - 246., 672., 70., 24.), "\u{f2ed}")
+                || (old.is_empty() && self.query.is_empty() && k.pressed(KeyCode::Delete));
             if rename || delete {
                 self.action = Some(files::Dialog::new(&self.entries[index], rename));
             }
         }
-        if button(
-            k,
-            c,
-            Rect::new(498., 628., 201., 32.),
-            tr("Open folder", "Папка записей"),
-            mouse,
-            false,
+        if action(
+            Rect::new(left + 258., 672., 234., 24.),
+            tr("Demos directory", "Папка демо"),
         ) {
             let folder = self
                 .selected_path()
                 .and_then(|path| path.parent().map(Path::to_owned))
+                .or_else(|| self.directory.clone())
                 .map(Ok)
                 .unwrap_or_else(demos::directory);
             if let Err(e) = folder.and_then(settings::open_directory) {
                 self.error = e.to_string();
             }
         }
-        if !self.indices.is_empty()
-            && (button(
-                k,
-                c,
-                Rect::new(707., 628., 233., 32.),
-                tr("Details   F6", "Сведения   F6"),
-                mouse,
-                false,
-            ) || k.pressed(KeyCode::F6))
+        if self
+            .indices
+            .get(self.row)
+            .is_some_and(|&index| !self.entries[index].folder)
+            && (Rect::new(side, 53., 246., 584.).contains(mouse) && k.clicked()
+                || k.pressed(KeyCode::F6))
         {
             self.details = true;
         }
@@ -651,6 +712,35 @@ mod tests {
     }
 
     #[test]
+    fn browse_nested_folders_and_search_across_directories() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("rivive-nested-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("season.2/runs");
+        fs::create_dir_all(&folder)?;
+        let path = folder.join("Run.demo");
+        fs::write(&path, header(4, 1, 95))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, folder.join("loop"))?;
+        let mut library = Library {
+            entries: list(&root)?,
+            directory: Some(root.clone()),
+            ..Default::default()
+        };
+        library.filter(None);
+        assert_eq!(library.indices.len(), 1);
+        assert_eq!(library.entries[library.indices[0]].name, "season.2");
+        library.query = "run".into();
+        library.filter(None);
+        assert_eq!(library.selected_path(), Some(path.clone()));
+        library.query.clear();
+        library.directory = Some(folder);
+        library.filter(None);
+        assert_eq!(library.indices.len(), 1);
+        assert_eq!(library.selected_path(), Some(path));
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn async_browse_search_sort_and_keep_selection() -> Result<()> {
         let root = std::env::temp_dir().join(format!("rivive-library-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("auto/race"))?;
@@ -660,7 +750,7 @@ mod tests {
         fs::write(root.join("zzz.demo"), b"broken")?;
         let entries = list(&root)?;
         let mut l = Library {
-            missing: entries.len(),
+            missing: entries.iter().filter(|e| !e.loaded).count(),
             entries,
             ..Default::default()
         };

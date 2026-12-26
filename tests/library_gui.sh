@@ -50,11 +50,14 @@ console() { xdotool type --delay 22 -- "$1"; press Return; }
 press F8
 press F3
 sleep .5
-click 542 96
-click 712 209
+press Return
+press Escape
+click 130 760
+click 618 69
 sleep .5
-click 712 209
+click 618 69
 press Home
+press Down
 press F5
 sleep .6
 xdotool mousemove --window "$win" 55 36
@@ -71,7 +74,7 @@ press Tab
 press Tab
 xdotool type --delay 35 Run2
 sleep .4
-click 738 715
+click 453 760
 sleep .35
 test "$(cat opened)" = "$HOME/data/rivive/demos"
 press F2
