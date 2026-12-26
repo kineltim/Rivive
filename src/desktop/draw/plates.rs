@@ -83,6 +83,29 @@ fn font(value: i32, scale: f32) -> u16 {
     ((18. + value as f32 * 0.2) * scale).round().clamp(5., 96.) as u16
 }
 impl Renderer {
+    // DDNet keeps the entire direction row in the layout even when no
+    // movement key is pressed (CNamePlatePartDirection::ShiftOnInvis).
+    fn direction_row(&self, base: Vec2, side: f32, visible: [bool; 3], alpha: f32) -> f32 {
+        let height = side * 1.5;
+        for ((shift, angle), show) in [(-1., PI), (0., -FRAC_PI_2), (1., 0.)]
+            .into_iter()
+            .zip(visible)
+        {
+            if show {
+                self.canvas.sprite(
+                    &self.direction,
+                    Rect::new(0., 0., 48., 50.),
+                    base + vec2(side * shift, -height * 0.5),
+                    Vec2::splat(side),
+                    angle,
+                    false,
+                    WHITE.with_alpha(alpha),
+                );
+            }
+        }
+        base.y - height
+    }
+
     pub(in crate::desktop) fn preview_plate(&self, app: &App, p: Vec2, dummy: bool) {
         let cfg = &app.config;
         let (name, clan, skin, colors) = if dummy {
@@ -109,18 +132,7 @@ impl Renderer {
         let mut y = p.y - style.cl_nameplates_offset as f32 * z;
         if style.cl_show_direction != 0 {
             let side = f32::from(font(style.cl_direction_size, z));
-            for (shift, angle) in [(-1., PI), (0., -FRAC_PI_2), (1., 0.)] {
-                self.canvas.sprite(
-                    &self.direction,
-                    Rect::new(0., 0., 48., 50.),
-                    vec2(p.x + side * shift, y - side * 0.5),
-                    Vec2::splat(side),
-                    angle,
-                    false,
-                    WHITE,
-                );
-            }
-            y -= side * 1.25;
+            y = self.direction_row(vec2(p.x, y), side, [true; 3], 1.);
         }
         if hud.cl_nameplates != 0 || hud.cl_nameplates_own != 0 {
             let mut line = |s: &str, size| {
@@ -184,36 +196,17 @@ impl Renderer {
             return y;
         }
         let draw_text = |label: &str, x: f32, y: f32, size: u16, color: Color| {
-            center(
-                &self.canvas,
+            self.canvas.outlined(
                 label,
-                x + 1.,
-                y + 1.,
+                x - self.canvas.width(label, size) * 0.5,
+                y - f32::from(size) * 0.16,
                 size,
-                BLACK.with_alpha(alpha),
+                color.with_alpha(alpha),
             );
-            center(&self.canvas, label, x, y, size, color.with_alpha(alpha));
         };
-        if show_keys(layout.directions, mine) && (dir != 0 || jump) {
+        if show_keys(layout.directions, mine) {
             let side = f32::from(font(style.cl_direction_size, z));
-            for (shift, angle, visible) in [
-                (-1., PI, dir == -1),
-                (0., -FRAC_PI_2, jump),
-                (1., 0., dir == 1),
-            ] {
-                if visible {
-                    self.canvas.sprite(
-                        &self.direction,
-                        Rect::new(0., 0., 48., 50.),
-                        vec2(p.x + side * shift, y - side * 0.5),
-                        Vec2::splat(side),
-                        angle,
-                        false,
-                        WHITE.with_alpha(alpha),
-                    );
-                }
-            }
-            y -= side * 1.25;
+            y = self.direction_row(vec2(p.x, y), side, [dir == -1, jump, dir == 1], alpha);
         }
         let show_name = if mine {
             opt.cl_nameplates_own != 0
