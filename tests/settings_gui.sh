@@ -69,12 +69,12 @@ click 469 693; click 651 693; click 832 693
 test -s cfg/rivive/settings.json
 test -s data/rivive/ddnet-saves.txt
 tab 2; snap player
-click 320 367
+click 258 158
 xdotool type --delay 90 -- 'Oasis'
 sleep .3
 xdotool key Return
 snap clan
-click 405 578
+click 185 747
 sleep .25
 xdotool type --delay 90 -- '643'
 sleep .4

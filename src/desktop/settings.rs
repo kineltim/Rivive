@@ -13,6 +13,7 @@ pub(super) use display::Display;
 pub(super) use files::{directory as open_directory, open as open_link};
 mod options;
 mod packs;
+mod player;
 mod rows;
 mod themes;
 pub(super) use options::{NAMES, Options, color};
@@ -27,6 +28,7 @@ pub(super) struct Panel {
     sub: usize,
     drag: Option<(&'static str, usize)>,
     field: Option<usize>,
+    flags: player::FlagList,
     number: Option<(&'static str, i32, i32)>,
     hook_pressed: bool,
     preview_dummy: bool,
@@ -314,7 +316,7 @@ impl App {
                     WHITE,
                 );
             }
-            2 => self.profile_page(r, m),
+            2 => self.player_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m),

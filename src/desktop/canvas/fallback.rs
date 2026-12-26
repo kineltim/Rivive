@@ -50,11 +50,13 @@ fn load() -> Option<FontVec> {
     paths.iter().flatten().find_map(|p| open(p))
 }
 
+const ICON_RANGE: std::ops::RangeInclusive<char> = '\u{e000}'..='\u{f8ff}';
+
 fn lookup(ch: char) -> Option<(&'static FontVec, GlyphId)> {
     if ch.is_control() {
         return None;
     }
-    let face = if ('\u{e000}'..='\u{f8ff}').contains(&ch) {
+    let face = if ICON_RANGE.contains(&ch) {
         ICONS.get_or_init(|| {
             FontVec::try_from_vec(include_bytes!("../../../assets/fa-solid-900.ttf").to_vec())
                 .expect("bundled Font Awesome Free 6.7.2")
@@ -68,7 +70,7 @@ fn lookup(ch: char) -> Option<(&'static FontVec, GlyphId)> {
 
 pub(super) fn advance(font: &fontdue::Font, ch: char, size: u16) -> f32 {
     let id = font.lookup_glyph_index(ch);
-    if id == 0
+    if (id == 0 || ICON_RANGE.contains(&ch))
         && let Some((face, glyph)) = lookup(ch)
     {
         return face.h_advance_unscaled(glyph) * size as f32 / face.units_per_em().unwrap();
@@ -78,7 +80,7 @@ pub(super) fn advance(font: &fontdue::Font, ch: char, size: u16) -> f32 {
 
 pub(super) fn rasterize(font: &fontdue::Font, ch: char, size: u16) -> (fontdue::Metrics, Vec<u8>) {
     let id = font.lookup_glyph_index(ch);
-    if id == 0
+    if (id == 0 || ICON_RANGE.contains(&ch))
         && let Some((face, glyph)) = lookup(ch)
         && let Some(result) = rasterize_outline(face, glyph, size)
     {

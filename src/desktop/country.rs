@@ -83,6 +83,14 @@ impl Flags {
     pub(super) fn code(&self, name: &str) -> Option<i32> {
         self.index.names.get(name).copied()
     }
+    pub(super) fn matching(&self, query: &str) -> impl Iterator<Item = (&'static str, i32)> {
+        let query = query.trim().to_ascii_uppercase();
+        let number = query.parse::<i32>().ok();
+        self.index.names.iter().filter_map(move |(&name, &code)| {
+            (name.to_ascii_uppercase().contains(&query) || Some(code) == number)
+                .then_some((name, code))
+        })
+    }
     pub(super) fn draw(&self, c: &Canvas, code: i32, center: Vec2, width: f32) {
         let i = self.index.slot(code);
         let src = Rect::new(
