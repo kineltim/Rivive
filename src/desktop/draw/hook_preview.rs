@@ -16,9 +16,13 @@ fn unpack(n: u32, alpha: bool) -> Color {
 fn visible(mode: i32, pressed: bool) -> bool {
     mode == 2 || mode == 1 && pressed
 }
-fn trim(start: Vec2, end: Vec2, radius: f32) -> Vec2 {
-    let ray = end - start;
-    end - ray.normalize_or_zero() * radius.min(ray.length())
+fn invert(mut color: Color, enabled: bool) -> Color {
+    if enabled {
+        for channel in &mut color.0[..3] {
+            *channel = 1. - *channel;
+        }
+    }
+    color
 }
 impl<'a> Overlay<'a> {
     pub(super) fn new(app: &'a App, client: &'a Client, view: View) -> Option<Self> {
@@ -91,12 +95,11 @@ impl<'a> Overlay<'a> {
         } else {
             usize::from(path.attached)
         };
-        let mut color = unpack(colors[index], false).with_alpha(alpha);
-        if path.uncertain ^ (mode == 2 && pressed) {
-            for c in &mut color.0[..3] {
-                *c = 1. - *c;
-            }
-        }
+        let held = mode == 2 && pressed;
+        let color = invert(
+            unpack(colors[index], false).with_alpha(alpha),
+            (path.uncertain && path.player.is_none()) ^ held,
+        );
         let thickness = if width == 0 {
             1.
         } else {
@@ -108,17 +111,11 @@ impl<'a> Overlay<'a> {
             let b = self.view.screen(b);
             canvas.draw_line(a.x, a.y, b.x, b.y, thickness, c);
         };
-        let len = path.segments.len();
-        for (i, [a, b]) in path.segments.into_iter().enumerate() {
-            let a = Vec2::from(a);
-            let mut b = Vec2::from(b);
-            if i + 1 == len && path.player.is_some() {
-                b = trim(a, b, 20.3);
-            }
-            draw(a, b, color);
+        for [a, b] in path.segments {
+            draw(a.into(), b.into(), color);
         }
         if let Some([a, b]) = path.tip {
-            let tip = unpack(colors[3], true);
+            let tip = invert(unpack(colors[3], true), held);
             if tip.0[3] > 0. {
                 draw(a.into(), b.into(), tip.with_alpha(alpha * tip.0[3]));
             }
@@ -130,7 +127,7 @@ impl<'a> Overlay<'a> {
 mod tests {
     use super::*;
     #[test]
-    fn line_modes_packed_colors_and_clipping() {
+    fn line_modes_and_inversion_preserve_alpha() {
         for (i, pair) in [[false, false], [false, true], [true, true]]
             .into_iter()
             .enumerate()
@@ -140,7 +137,8 @@ mod tests {
         assert_eq!(unpack(0x0000ff00, false).0, [0., 0., 0., 1.]);
         assert_eq!(unpack(0x0000ffff, true).0, [1., 1., 1., 0.]);
         assert_eq!(unpack(0x80000000, true).0[3], 128. / 255.);
-        assert_eq!(trim(Vec2::ZERO, vec2(100., 0.), 20.), vec2(80., 0.));
-        assert_eq!(trim(Vec2::ZERO, vec2(2., 0.), 20.), Vec2::ZERO);
+        let tint = Color([0.25, 0.5, 1., 0.75]);
+        assert_eq!(invert(tint, true).0, [0.75, 0.5, 0., 0.75]);
+        assert_eq!(invert(tint, false).0, tint.0);
     }
 }

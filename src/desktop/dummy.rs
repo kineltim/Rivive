@@ -861,6 +861,9 @@ mod tests {
             Ok(())
         };
         assert!(a.active_client().hook_preview_allowed());
+        a.command("cl_show_hook_coll_own 2")?;
+        a.command("cl_show_hook_coll_other 2")?;
+        wait_flags(&mut a, [false, false])?;
         a.keys.press(KeyCode::KeyS, false, None);
         wait_flags(&mut a, [true, false])?;
         for id in [main, dummy] {

@@ -691,7 +691,7 @@ impl App {
                 &self.keys,
                 c,
                 Rect::new(490., 599., 286., 42.),
-                tr("Preview +hookcoll pressed", "Показать нажатие +hookcoll"),
+                tr("Preview +showhookcoll", "Инверсия при нажатии S"),
                 m,
                 self.settings.hook_pressed,
             ) {
@@ -702,7 +702,7 @@ impl App {
             for (i, &packed) in self.hud.packed_colors[..4].iter().enumerate() {
                 let x = 61. + i as f32 * 106.;
                 let mut col = color(packed as i32);
-                if self.settings.hook_pressed && i != 3 {
+                if self.settings.hook_pressed {
                     for channel in &mut col.0[..3] {
                         *channel = 1. - *channel;
                     }
@@ -772,6 +772,29 @@ impl App {
             ][value as usize];
             center(c, mode, 592., y + 6., 17, MINT);
             return (hot && k.clicked()).then_some((value + 1) % 4);
+        }
+        if matches!(row.key, "cl_show_hook_coll_own" | "cl_show_hook_coll_other") {
+            let tr = language(self.ru);
+            for (i, label) in [
+                tr("Off", "Выкл."),
+                tr("On key", "По клавише"),
+                tr("Always", "Всегда"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if button(
+                    k,
+                    c,
+                    Rect::new(412. + i as f32 * 122., r.y + 2., 118., r.h - 4.),
+                    label,
+                    m,
+                    value == i as i32,
+                ) {
+                    return Some(i as i32);
+                }
+            }
+            return None;
         }
         if row.max == 1 && row.min == 0 {
             checkbox(c, vec2(748., y), 11., value != 0);

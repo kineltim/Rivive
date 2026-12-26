@@ -158,7 +158,7 @@ impl Tuning {
                     uncertain,
                     segments,
                     end,
-                    attached: hook.state == ATTACHED,
+                    attached: hook.state == ATTACHED || hook.player >= 0,
                     player: (hook.player >= 0).then_some(hook.player),
                 });
             }
@@ -175,7 +175,7 @@ impl Tuning {
             segments,
             end,
             attached: false,
-            player: None,
+            player: (hook.player >= 0).then_some(hook.player),
             tip: None,
             uncertain: true,
         })
@@ -342,9 +342,17 @@ impl Hook {
                         break;
                     }
                 }
-                if (!too_far || self.base.is_none())
-                    && let Some(peer) = me.intercept(peers, tune, self.pos, end)
-                {
+                // In the preview a tee changes only the color. Continue tracing
+                // the same ray through the map, including portals and the tip.
+                let hit = if (!PREVIEW || self.player < 0) && (!too_far || self.base.is_none()) {
+                    me.intercept(peers, tune, self.pos, end)
+                } else {
+                    None
+                };
+                if PREVIEW && let Some(peer) = hit {
+                    self.player = peer.id;
+                }
+                if let Some(peer) = hit.filter(|_| !PREVIEW) {
                     self.state = ATTACHED;
                     self.player = peer.id;
                     self.pos = peer.pos;
@@ -364,7 +372,7 @@ impl Hook {
             }
             _ => {}
         }
-        if self.state == ATTACHED && self.player >= 0 && !peers.is_empty() {
+        if !PREVIEW && self.state == ATTACHED && self.player >= 0 && !peers.is_empty() {
             if me.flags & (ENDLESS_HOOK | SUPER) != 0 {
                 self.tick = 0;
             }
@@ -804,6 +812,16 @@ mod race_tests {
             ..other
         };
         let peers = [other, near];
+        let preview = |players: &[Peer]| {
+            tune.hook_path(&map, [48, 80], [1, 0], b.peer(), players)
+                .unwrap()
+        };
+        let empty = preview(&[]);
+        let aimed = preview(&peers);
+        assert_eq!(aimed.player, Some(near.id));
+        assert_eq!(aimed.segments, empty.segments);
+        assert_eq!(aimed.tip, empty.tip);
+        assert_eq!(aimed.end, empty.end);
         b.step(&map, &tune, Some(AIM), &peers);
         assert_eq!(b.hook.player, 2);
         assert!(b.vx > 0.);
@@ -825,11 +843,7 @@ mod race_tests {
                 .hook_preview(&map, [48, 80], [1, 0], b.peer(), &[peer])
                 .unwrap();
             assert_eq!(hit.1, allowed);
-            if allowed {
-                assert_eq!(hit.0, peer.pos);
-            } else {
-                assert_eq!(hit.0, [428., 80.]);
-            }
+            assert_eq!(hit.0, [428., 80.]);
         }
         tune.0[32] = 0.;
         assert!(
