@@ -76,6 +76,16 @@ fn outlined_glyph(alpha: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
         let offset = ((y + radius) * stride + x + radius) * 4;
         rgba[offset..offset + 3].fill(a);
     }
+    // DDNet's default outline is black at 30% opacity. Composite the white
+    // glyph over the stroke, then store straight alpha for the sprite shader.
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let ink = u32::from(pixel[0]);
+        let alpha = ink + ((255 - ink) * u32::from(pixel[3]) * 3 + 1275) / 2550;
+        if let Some(channel) = (ink * 255 + alpha / 2).checked_div(alpha) {
+            pixel[..3].fill(channel as u8);
+        }
+        pixel[3] = alpha as u8;
+    }
     rgba
 }
 
@@ -603,7 +613,7 @@ mod tests {
         for i in 0..9 {
             let expected = match i {
                 4 => [255; 4],
-                1 | 3 | 5 | 7 => [0, 0, 0, 255],
+                1 | 3 | 5 | 7 => [0, 0, 0, 77],
                 _ => [0; 4],
             };
             assert_eq!(rgba[i * 4..i * 4 + 4], expected);

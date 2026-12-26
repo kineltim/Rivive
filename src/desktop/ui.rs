@@ -1,6 +1,9 @@
 mod communities;
 mod friends;
+mod navigation;
+mod server_list;
 use super::*;
+use navigation::{Icon, icon};
 
 pub const MINT: Color = Color::from_hex(0xd5edd3);
 pub const INK: Color = BLACK;
@@ -105,16 +108,15 @@ impl Renderer {
         let edge = (360. * self.canvas.size.x / self.canvas.size.y).max(512.) - 12.;
         let left = 512. - edge;
         let right = 512. + edge;
-        let tr = language(app.ru);
-        for (i, (x, width, label)) in [
-            (left, 40., "⌂"),
-            (left + 50., 90., tr("Internet", "Интернет")),
-            (left + 140., 90., "LAN"),
-            (left + 230., 90., "★"),
-            (right - 194., 42., "▶"),
-            (right - 144., 42., "✎"),
-            (right - 94., 42., "⚙"),
-            (right - 44., 42., ""),
+        for (i, (x, width, glyph)) in [
+            (left, 40., Icon::Home),
+            (left + 52., 90., Icon::Internet),
+            (left + 142., 90., Icon::Lan),
+            (left + 232., 90., Icon::Star),
+            (right - 194., 40., Icon::Demos),
+            (right - 143., 40., Icon::Editor),
+            (right - 92., 40., Icon::Settings),
+            (right - 40., 40., Icon::Power),
         ]
         .into_iter()
         .enumerate()
@@ -124,7 +126,7 @@ impl Renderer {
             let active = if app.start_settings {
                 i == 6
             } else {
-                i + 5 == app.browser.page()
+                (1..=3).contains(&i) && i + 5 == app.browser.page()
             };
             self.canvas.rounded(
                 r,
@@ -137,25 +139,7 @@ impl Renderer {
                     0.25
                 }),
             );
-            let size = if width > 50. { 15 } else { 19 };
-            if i == 7 {
-                let center = vec2(x + width * 0.5, 26.);
-                let point = |n: i32| center + Vec2::from_angle(-1. + n as f32 * 0.26) * 6.;
-                for n in 0..20 {
-                    let (a, b) = (point(n), point(n + 1));
-                    self.canvas.draw_line(a.x, a.y, b.x, b.y, 2., WHITE);
-                }
-                self.canvas
-                    .draw_line(center.x, 18., center.x, 26., 2., WHITE);
-            } else {
-                self.canvas.outlined(
-                    label,
-                    x + (width - self.canvas.width(label, size)) * 0.5,
-                    32.,
-                    size,
-                    WHITE,
-                );
-            }
+            icon(&self.canvas, glyph, vec2(x + width * 0.5, 26.));
             if hot && app.keys.clicked() {
                 if active || !app.commit_profile() {
                     return true;
@@ -872,8 +856,8 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         server_details(renderer, b, &app.keys, mouse, app.ru);
         return;
     }
-    const ROWS: usize = 12;
-    if b.filter.is_empty()
+    const ROWS: usize = 25;
+    if b.input == 0 && b.filter.is_empty()
         || app.keys.alt_pressed(KeyCode::ArrowLeft)
         || app.keys.alt_pressed(KeyCode::ArrowRight)
     {
@@ -889,209 +873,82 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         12.,
         BLACK.with_alpha(0.5),
     );
-    let title = match b.page() {
-        7 => "LAN".into(),
-        8 => tr("Favorites", "Избранное").into(),
-        _ => b
-            .groups
-            .active
-            .as_deref()
-            .map_or_else(|| tr("Servers", "Серверы").into(), |id| b.groups.name(id)),
-    };
-    text(canvas, &fit(canvas, &title, 179., 28), 62., 85., 28, WHITE);
-    text(
-        canvas,
-        &format!("{} {}", tr("Found", "Найдено"), b.filtered.len()),
-        247.,
-        86.,
-        15,
-        MINT,
+    let left = 512. - edge + 12.;
+    let right = 512. + edge - 264.;
+    let width = right - left;
+    canvas.rounded(
+        Rect::new(left, 52., width, 565.),
+        5.,
+        BLACK.with_alpha(0.15),
     );
-    use super::browser::{Filter, Sort};
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(379., 54., 123., 40.),
-        tr("★ Only F3", "★ Мои F3"),
-        mouse,
-        b.favorites_only,
-    ) || app.keys.pressed(KeyCode::F3)
-    {
+    if app.keys.pressed(KeyCode::F3) {
         b.set_page(if b.favorites_only { 6 } else { 8 }, true);
     }
-    let category = match b.category {
-        Filter::All => tr("All   F4", "Все   F4"),
-        Filter::Available => tr("Open   F4", "Войти   F4"),
-        Filter::Playing => tr("Playing   F4", "С игрой   F4"),
-        Filter::Friends => tr("Friends  F4", "Друзья  F4"),
-    };
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(512., 54., 146., 40.),
-        category,
-        mouse,
-        b.category != Filter::All,
-    ) || app.keys.pressed(KeyCode::F4)
-    {
+    if app.keys.pressed(KeyCode::F4) {
         b.category = b.category.next();
         b.search();
     }
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(669., 54., 139., 40.),
-        tr("Refresh   F5", "Обновить F5"),
-        mouse,
-        false,
-    ) || app.keys.pressed(KeyCode::F5)
-    {
+    if app.keys.pressed(KeyCode::F5) {
         b.refresh();
     }
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(820., 54., 140., 40.),
-        tr("Back   Esc", "Назад   Esc"),
-        mouse,
-        false,
-    ) || app.keys.pressed(KeyCode::Escape)
-        || app.keys.pressed(KeyCode::F2)
-    {
+    if app.keys.pressed(KeyCode::Escape) || app.keys.pressed(KeyCode::F2) {
         b.cancel_probes();
         app.selected = false;
         app.browsing = false;
         return;
     }
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(688., 115., 134., 42.),
-        if b.lan { "Internet F10" } else { "LAN F10" },
-        mouse,
-        b.lan,
-    ) || app.keys.pressed(KeyCode::F10)
-    {
+    if app.keys.pressed(KeyCode::F10) {
         b.set_page(if b.lan { 6 } else { 7 }, true);
     }
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(831., 115., 129., 42.),
-        tr("Ping F7", "Пинг F7"),
-        mouse,
-        false,
-    ) || app.keys.pressed(KeyCode::F7)
-    {
+    if app.keys.pressed(KeyCode::F7) {
         b.measure();
     }
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(531., 115., 148., 42.),
-        tr("Filters  Tab", "Фильтры  Tab"),
-        mouse,
-        b.filters != browser::Filters::default(),
-    ) || app.keys.pressed(KeyCode::Tab)
-    {
+    if app.keys.pressed(KeyCode::Tab) {
         b.tool(0);
         return;
     }
-    if !b.lan {
-        let label = b.groups.active.as_deref().map_or_else(
-            || tr("Communities", "Сообщества").into(),
-            |id| b.groups.name(id),
-        );
-        if button(
-            &app.keys,
-            canvas,
-            Rect::new(369., 115., 153., 42.),
-            &label,
-            mouse,
-            b.groups.filtered(),
-        ) || app.keys.ctrl_pressed(KeyCode::KeyG)
-        {
-            app.selected = false;
-            b.groups.open = true;
-            return;
-        }
+    if !b.lan && app.keys.ctrl_pressed(KeyCode::KeyG) {
+        app.selected = false;
+        b.groups.open = true;
+        return;
     }
-    let width = if b.lan { 460. } else { 298. };
-    canvas.rounded(Rect::new(62., 115., width, 42.), 6., WHITE.with_alpha(0.12));
-    let prev = b.filter.clone();
-    app.keys.edit(&mut b.filter, 72, &mut app.selected);
-    if prev != b.filter {
-        b.search();
+    if server_list::controls(renderer, app, mouse, left, right) {
+        return;
     }
-    if app.selected {
-        canvas.draw_rectangle(
-            75.,
-            123.,
-            canvas.width(&b.filter, 19).min(width - 30.),
-            24.,
-            BLUE,
-        );
-    }
-    let query = if b.filter.is_empty() {
-        tr("Server, map or player…", "Сервер, карта или игрок…").into()
-    } else {
-        format!("{}│", b.filter)
-    };
-    text(
-        canvas,
-        &fit(canvas, &query, width - 30., 19),
-        76.,
-        143.,
-        19,
-        if b.filter.is_empty() { MUTED } else { WHITE },
-    );
+    let b = &mut app.browser;
+    use super::browser::Sort;
+    canvas.rounded(Rect::new(left, 53., width, 20.), 4., WHITE.with_alpha(0.25));
     for (x, width, label, sort) in [
-        (65., 28., "★", Sort::Favorites),
-        (94., 69., tr("Region", "Страна"), Sort::Country),
-        (166., 220., tr("Server", "Сервер"), Sort::Name),
-        (388., 100., tr("Friends", "Друзья"), Sort::Friends),
-        (493., 177., tr("Map", "Карта"), Sort::Map),
-        (677., 137., tr("Mode", "Режим"), Sort::Mode),
-        (816., 60., tr("Ping", "Пинг"), Sort::Latency),
-        (876., 84., tr("Players", "Игроки"), Sort::Players),
+        (left + 26., 21., "★", Sort::Favorites),
+        (left + 47., 44., "", Sort::Country),
+        (left + 91., width - 505., tr("Name", "Название"), Sort::Name),
+        (right - 414., 60., tr("Type", "Тип"), Sort::Mode),
+        (right - 354., 176., tr("Map", "Карта"), Sort::Map),
+        (right - 178., 22., "♥", Sort::Friends),
+        (right - 154., 72., tr("Players", "Игроки"), Sort::Players),
+        (right - 73., 49., tr("Ping", "Пинг"), Sort::Latency),
     ] {
-        let hover = Rect::new(x, 162., width, 35.).contains(mouse);
+        let rect = Rect::new(x, 53., width, 20.);
+        let hover = rect.contains(mouse);
         if hover && app.keys.clicked() {
             b.sort_by_header(sort);
         }
         let mixed = b.order == 2 && b.sort.combined() && sort.combined();
-        let title = if mixed {
-            format!("{label} ↕")
-        } else if b.sort == sort {
-            let desc = matches!(sort, Sort::Players | Sort::Favorites | Sort::Friends);
-            format!(
-                "{} {}",
-                label,
-                if (b.order != 0) == desc { "↑" } else { "↓" }
-            )
-        } else {
-            label.into()
-        };
-        text(
-            canvas,
-            &title,
-            x,
-            189.,
-            15,
-            if hover || b.sort == sort || mixed {
-                MINT
-            } else {
-                MUTED
-            },
-        );
+        if mixed || b.sort == sort {
+            canvas.rounded(rect, 4., Color([1., 1., 0.5, 0.55]));
+        } else if hover {
+            canvas.rounded(rect, 4., WHITE.with_alpha(0.2));
+        }
+        let font = if width < 80. { 15 } else { 17 };
+        canvas.outlined(label, x + 3., 69., font, WHITE);
     }
     let wheel = app.keys.wheel;
     let mut delta = 0;
     for (key, n) in [
         (KeyCode::ArrowUp, -1),
         (KeyCode::ArrowDown, 1),
-        (KeyCode::PageUp, -12),
-        (KeyCode::PageDown, 12),
+        (KeyCode::PageUp, -(ROWS as isize)),
+        (KeyCode::PageDown, ROWS as isize),
     ] {
         if app.keys.pressed(key) {
             delta = n;
@@ -1107,7 +964,7 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     if app.keys.pressed(KeyCode::End) {
         b.select(isize::MAX, ROWS);
     }
-    let track = Rect::new(964., 200., 17., ROWS as f32 * 32. - 1.);
+    let track = Rect::new(right - 21., 74., 17., 540.);
     if b.filtered.len() > ROWS {
         let knob = (track.h * ROWS as f32 / b.filtered.len() as f32).max(26.);
         let travel = track.h - knob;
@@ -1127,28 +984,39 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         b.scrolling = false;
     }
 
-    if b.filtered.is_empty() && !b.entries.is_empty() {
+    if b.filtered.is_empty() {
         center(
             canvas,
-            tr("No matching servers", "Нет подходящих серверов"),
-            512.,
-            361.,
-            24,
+            if !b.entries.is_empty() {
+                tr("No matching servers", "Нет подходящих серверов")
+            } else if b.lan {
+                tr("No servers found", "Серверы не найдены")
+            } else {
+                tr(
+                    "Getting server list from master server",
+                    "Загрузка списка серверов",
+                )
+            },
+            left + width * 0.5,
+            353.,
+            19,
             WHITE,
         );
-        if button(
-            &app.keys,
-            canvas,
-            Rect::new(399., 385., 226., 43.),
-            tr("Reset all filters", "Сбросить все фильтры"),
-            mouse,
-            true,
-        ) {
+        if !b.entries.is_empty()
+            && button(
+                &app.keys,
+                canvas,
+                Rect::new(left + width * 0.5 - 113., 380., 226., 32.),
+                tr("Reset all filters", "Сбросить все фильтры"),
+                mouse,
+                true,
+            )
+        {
             b.reset_filters();
             return;
         }
     }
-    let mut choose = app.keys.enter();
+    let mut choose = app.keys.enter() && b.input == 0;
     let mut favorite = None;
     if app.keys.ctrl_pressed(KeyCode::KeyD) {
         favorite = b.filtered.get(b.selected).copied();
@@ -1162,99 +1030,91 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     };
     let top = b.motion.advance(b.first, ms, app.keys.dt);
     let first = top.floor() as usize;
-    let list = Rect::new(62., 200., 898., ROWS as f32 * 32.);
+    let list = Rect::new(left, 74., width - 23., 540.);
     canvas.menu_clip(Some(list));
     for (i, &id) in b.filtered.iter().skip(first).take(ROWS + 1).enumerate() {
         let s = &b.entries[id];
         let index = first + i;
-        let y = 200. + (index as f32 - top) * 32.;
-        let hover = list.contains(mouse) && Rect::new(62., y, 898., 31.).contains(mouse);
-        let star_hover = hover && mouse.x < 94.;
+        let y = list.y + (index as f32 - top) * list.h / ROWS as f32;
+        let row = Rect::new(left, y, list.w, 21.);
+        let hover = list.contains(mouse) && row.contains(mouse);
+        let star_hover = hover && (left + 23. ..left + 48.).contains(&mouse.x);
         if star_hover && app.keys.clicked() {
             favorite = Some(id);
         } else if hover && app.keys.clicked() {
             choose = index == b.selected;
             b.selected = index;
+            b.input = 0;
         }
         let active = index == b.selected;
-        if active || hover || i % 2 == 0 {
-            canvas.draw_rectangle(
-                62.,
-                y,
-                898.,
-                31.,
-                if active {
-                    WHITE.with_alpha(0.23)
-                } else if hover {
-                    WHITE.with_alpha(0.15)
+        if active || hover {
+            canvas.rounded(row, 4., WHITE.with_alpha(if active { 0.5 } else { 0.25 }));
+        }
+        let starred = s.starred(&b.favorites);
+        if starred || hover {
+            center(
+                canvas,
+                if starred { "★" } else { "☆" },
+                left + 36.,
+                y + 16.,
+                16,
+                if starred || star_hover {
+                    Color::from_hex(0xffcd46)
                 } else {
-                    WHITE.with_alpha(0.055)
+                    MUTED
                 },
             );
         }
-        if active {
-            canvas.draw_rectangle(62., y, 3., 31., MINT);
-        }
-        let starred = s.starred(&b.favorites);
-        center(
-            canvas,
-            if starred { "★" } else { "☆" },
-            79.,
-            y + 22.,
-            20,
-            if starred || star_hover {
-                Color::from_hex(0xffcd46)
-            } else {
-                MUTED
-            },
-        );
-        if let Some(code) = renderer.flags.code(&s.country) {
-            renderer.flags.draw(canvas, code, vec2(123., y + 15.5), 46.);
-        } else {
-            text(
+        if s.locked || s.login {
+            center(
                 canvas,
-                &fit(canvas, &s.country, 60., 16),
-                99.,
-                y + 21.,
-                16,
-                MUTED,
+                if s.locked { "●" } else { "@" },
+                left + 12.,
+                y + 16.,
+                15,
+                WHITE,
             );
         }
-        let name = if s.locked {
-            format!("• {}", s.name)
-        } else {
-            s.name.clone()
-        };
-        let logo = b
+        if !b
             .groups
             .icons
-            .draw(canvas, &s.group.id, vec2(183., y + 15.5), true, 35.);
-        let left = if logo { 208. } else { 166. };
+            .draw(canvas, &s.group.id, vec2(left + 68., y + 10.), true, 32.)
+            && let Some(code) = renderer.flags.code(&s.country)
+        {
+            renderer
+                .flags
+                .draw(canvas, code, vec2(left + 68., y + 10.), 28.);
+        }
         let friends = s
             .clients
             .iter()
             .filter(|p| b.friends.contains(&p.name, &p.clan))
             .count();
-        let room = if friends > 0 { 394. } else { 483. } - left;
-        text(
-            canvas,
-            &fit(canvas, &name, room, 17),
-            left,
-            y + 21.,
-            17,
-            if friends > 0 { MINT } else { WHITE },
+        canvas.outlined(
+            &fit(canvas, &s.name, width - 510., 15),
+            left + 94.,
+            y + 16.,
+            15,
+            WHITE,
         );
         if friends > 0 {
-            center(canvas, &format!("♥ {friends}"), 432., y + 21., 16, MINT);
+            center(
+                canvas,
+                "♥",
+                right - 167.,
+                y + 16.,
+                16,
+                Color::from_hex(0xff7777),
+            );
         }
         let finished = !b.lan && b.ranks.finished(&s.group.id, &s.map);
         if finished {
-            canvas.draw_rectangle(493., y + 7., 1.5, 18., WHITE);
+            canvas.draw_rectangle(right - 351., y + 3., 1.5, 15., WHITE);
             for row in 0..3 {
                 for col in 0..4 {
                     canvas.draw_rectangle(
-                        494. + col as f32 * 3.,
-                        y + 7. + row as f32 * 3.,
+                        right - 350. + col as f32 * 3.,
+                        y + 3. + row as f32 * 3.,
                         3.,
                         3.,
                         if (row + col) % 2 == 0 { WHITE } else { BLACK },
@@ -1262,20 +1122,20 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
                 }
             }
         }
-        let map_left = if finished { 511. } else { 493. };
+        let map_left = right - if finished { 333. } else { 351. };
         text(
             canvas,
-            &fit(canvas, &s.map, 670. - map_left, 16),
+            &fit(canvas, &s.map, right - 180. - map_left, 15),
             map_left,
-            y + 21.,
-            16,
+            y + 16.,
+            15,
             WHITE,
         );
         text(
             canvas,
-            &fit(canvas, &s.mode, 133., 15),
-            677.,
-            y + 21.,
+            &fit(canvas, &s.mode, 57., 15),
+            right - 411.,
+            y + 16.,
             15,
             if app.options.ui_colorize_gametype != 0 {
                 s.mode_color
@@ -1292,42 +1152,25 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             Ping::Measured(ms) => ms.to_string(),
         };
         let tint = app.hud.browser_ping(s.ping);
-        text(canvas, &latency, 818., y + 21., 15, tint);
-        text(
+        center(canvas, &latency, right - 49., y + 16., 15, tint);
+        center(
             canvas,
             &format!("{}/{}", b.filters.count(s), b.filters.slots(s).1),
-            882.,
-            y + 21.,
-            16,
-            MINT,
+            right - 118.,
+            y + 16.,
+            15,
+            WHITE,
         );
     }
     canvas.menu_clip(None);
     if let Some(id) = favorite {
         b.favorite(id);
     }
-    if button(
-        &app.keys,
-        canvas,
-        Rect::new(495., 608., 137., 45.),
-        tr("Friends Ctrl+F", "Друзья Ctrl+F"),
-        mouse,
-        false,
-    ) || app.keys.ctrl_pressed(KeyCode::KeyF)
-    {
+    if app.keys.ctrl_pressed(KeyCode::KeyF) {
         b.tool(2);
         return;
     }
-    if (button(
-        &app.keys,
-        canvas,
-        Rect::new(640., 608., 137., 45.),
-        tr("Players  F6", "Игроки  F6"),
-        mouse,
-        false,
-    ) || app.keys.pressed(KeyCode::F6))
-        && b.filtered.get(b.selected).is_some()
-    {
+    if app.keys.pressed(KeyCode::F6) && b.filtered.get(b.selected).is_some() {
         b.tool(1);
         return;
     }
@@ -1340,8 +1183,8 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         if button(
             &app.keys,
             canvas,
-            Rect::new(367., 610., 120., 40.),
-            if seven { "0.7  Ctrl+P" } else { "0.6  Ctrl+P" },
+            Rect::new(left + 421., 672., 56., 24.),
+            if seven { "0.7" } else { "0.6" },
             mouse,
             seven,
         ) || app.keys.ctrl_pressed(KeyCode::KeyP)
@@ -1349,7 +1192,7 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             b.switch_protocol();
         }
     }
-    let status_width = if dual { 290. } else { 424. };
+    let status_width = width - 425.;
     if let Some((_, map, ok)) = b
         .pages
         .copied
@@ -1365,8 +1208,8 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         text(
             canvas,
             &fit(canvas, message, status_width, 17),
-            68.,
-            638.,
+            left + 425.,
+            640.,
             17,
             MINT,
         );
@@ -1379,95 +1222,38 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         text(
             canvas,
             &fit(canvas, status, status_width, 16),
-            68.,
-            638.,
+            left + 425.,
+            640.,
             16,
             MUTED,
         );
-    } else if b.lan && b.entries.is_empty() {
-        text(
-            canvas,
-            tr(
-                "No LAN servers on ports 8303–8310",
-                "Нет локальных серверов на портах 8303–8310",
+    } else {
+        let players: usize = b
+            .filtered
+            .iter()
+            .map(|&id| b.filters.count(&b.entries[id]))
+            .sum();
+        let counts = [
+            format!("{players} {}", tr("players", "игроков")),
+            format!(
+                "{} {} {} {}",
+                b.filtered.len(),
+                tr("of", "из"),
+                b.entries.len(),
+                tr("servers", "серверов")
             ),
-            68.,
-            638.,
-            16,
-            MUTED,
-        );
-    } else if let Some(&id) = b.filtered.get(b.selected) {
-        let server = &b.entries[id];
-        use super::browser::Ping;
-        if !b.lan && server.group.id != "none" {
-            let t = &server.group;
-            let description = format!("{}    ·    {}    ·    {}", t.name, t.region, t.kind);
-            text(
-                canvas,
-                &fit(canvas, &description, status_width, 15),
-                68.,
-                658.,
+        ];
+        for (i, s) in counts.iter().enumerate() {
+            canvas.outlined(
+                s,
+                right - 2. - canvas.width(s, 15),
+                640. + i as f32 * 21.,
                 15,
-                MINT,
-            );
-        }
-        let timing = match server.ping {
-            Ping::Unknown => String::new(),
-            Ping::Estimated(ms) => format!("    ·    ~{ms} {}", tr("ms", "мс")),
-            Ping::Pending => "    ·    …".into(),
-            Ping::Timeout => format!("    ·    {}", tr("Timeout", "Нет ответа")),
-            Ping::Measured(ms) => format!("    ·    {ms} {}", tr("ms", "мс")),
-        };
-        let status = if server.login {
-            tr("Login required", "Нужен аккаунт")
-        } else if server.locked {
-            tr("Password required", "Нужен пароль")
-        } else {
-            tr("Open", "Без пароля")
-        };
-        let endpoint = fit(
-            canvas,
-            &server.endpoint(),
-            (status_width - canvas.width(&timing, 17)).max(90.),
-            17,
-        );
-        text(canvas, &endpoint, 68., 638., 17, MUTED);
-        let x = 68. + canvas.width(&endpoint, 17);
-        text(
-            canvas,
-            &timing,
-            x,
-            638.,
-            17,
-            app.hud.browser_ping(server.ping),
-        );
-        let end = x + canvas.width(&timing, 17);
-        if end < 68. + status_width - 34. {
-            text(
-                canvas,
-                &fit(
-                    canvas,
-                    &format!("    ·    {status}"),
-                    68. + status_width - end,
-                    17,
-                ),
-                end,
-                638.,
-                17,
-                MUTED,
+                WHITE,
             );
         }
     }
-    if (button(
-        &app.keys,
-        canvas,
-        Rect::new(785., 608., 175., 45.),
-        tr("Select    ↵", "Выбрать    ↵"),
-        mouse,
-        true,
-    ) || choose)
-        && let Some(&id) = b.filtered.get(b.selected)
-    {
+    if choose && let Some(&id) = b.filtered.get(b.selected) {
         select_server(app, id);
     }
 }

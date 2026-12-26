@@ -373,6 +373,8 @@ impl Filter {
 type ServerList = Receiver<Result<(Vec<Entry>, u8)>>;
 #[derive(Default)]
 pub struct Browser {
+    pub input: usize,
+    pub host: String,
     pub pages: pages::Pages,
     probe_token: Option<std::sync::Arc<()>>,
     pub contact: rivive::UdpBinding,
@@ -406,6 +408,7 @@ pub struct Browser {
 }
 impl Browser {
     pub fn reset_filters(&mut self) {
+        self.input = 0;
         self.filters = Filters::default();
         self.groups.reset();
         self.cancel_probes();
