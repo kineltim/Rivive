@@ -140,40 +140,61 @@ struct Popup {
     name: String,
     clan: String,
     own: bool,
+    spectator: bool,
     rect: Rect,
 }
 impl Popup {
     fn new(a: &App, s: &Snapshot, id: i32, m: Vec2) -> Self {
         let own = a.owns(id);
-        let height = if own { 91. } else { 142. };
+        let spectator = s.get(PLAYER_INFO, id).is_some_and(|p| p[2] < 0);
+        let height = 1.2
+            * match (own, spectator) {
+                (true, true) => 30.,
+                (false, true) => 60.,
+                (true, false) => 58.5,
+                (false, false) => 87.5,
+            };
+        let width = 132.;
+        let x = if m.x + width > 1018. {
+            m.x - width
+        } else {
+            m.x
+        };
+        let y = if m.y + height > 714. {
+            m.y - height
+        } else {
+            m.y
+        };
         Self {
             id,
             name: s.name(id),
             clan: s.clan(id),
             own,
-            rect: Rect::new(m.x.min(742.), m.y.min(712. - height), 274., height),
+            spectator,
+            rect: Rect::new(x, y, width, height),
         }
     }
     fn valid(&self, a: &App, s: &Snapshot) -> bool {
-        s.get(PLAYER_INFO, self.id).is_some()
+        s.get(PLAYER_INFO, self.id)
+            .is_some_and(|p| (p[2] < 0) == self.spectator)
             && self.name == s.name(self.id)
             && self.clan == s.clan(self.id)
             && self.own == a.owns(self.id)
     }
     fn action(&self, i: usize) -> Rect {
         Rect::new(
-            self.rect.x + 10. + i as f32 * 86.,
-            self.rect.y + 40.,
-            81.,
-            43.,
+            self.rect.x + 12. + i as f32 * 39.,
+            self.rect.y + 31.2,
+            30.,
+            30.,
         )
     }
     fn follow(&self) -> Rect {
         Rect::new(
-            self.rect.x + 10.,
-            self.rect.y + self.rect.h - 48.,
-            254.,
-            38.,
+            self.rect.x + 12.,
+            self.rect.y + if self.own { 31.2 } else { 66. },
+            108.,
+            21.,
         )
     }
     fn can_follow(&self, s: &Snapshot) -> bool {
@@ -748,15 +769,13 @@ impl Renderer {
         if interactive && (c.playback().is_none() || layout.race) {
             if let Some(p) = popup {
                 let r = p.rect;
-                t.rounded(r, 10., Color::from_hex(0x121518).with_alpha(0.98));
-                text(
-                    t,
-                    &fit(t, &p.name, 244., 18),
-                    r.x + 14.,
-                    r.y + 26.,
-                    18,
-                    WHITE,
+                t.rounded(r, 3.6, Color([0.5, 0.5, 0.5, 0.75]));
+                t.rounded(
+                    Rect::new(r.x + 1.2, r.y + 1.2, r.w - 2.4, r.h - 2.4),
+                    3.6,
+                    BLACK.with_alpha(0.75),
                 );
+                t.outlined(&fit(t, &p.name, 108., 15), r.x + 12., r.y + 24., 15, WHITE);
                 if !p.own {
                     for (i, op) in OPS.into_iter().enumerate() {
                         let (checked, enabled, msg) = a.player_button(p.id, &p.name, &p.clan, op);
@@ -768,79 +787,86 @@ impl Renderer {
                         t.rounded(
                             rect,
                             5.,
-                            if checked {
-                                if i == 0 {
-                                    MINT.with_alpha(0.43)
-                                } else {
-                                    PINK.with_alpha(0.46)
-                                }
+                            if checked && i == 0 {
+                                Color([0.95, 0.3, 0.3, if over { 1. } else { 0.85 }])
                             } else {
-                                WHITE.with_alpha(if over { 0.29 } else { 0.12 })
+                                WHITE.with_alpha(if over {
+                                    0.75
+                                } else if checked {
+                                    0.25
+                                } else {
+                                    0.5
+                                })
                             },
                         );
-                        let size = self.gui_icons.size;
-                        let col = (i + 2) % 3;
-                        t.sprite(
-                            &self.gui_icons,
-                            Rect::new(col as f32 * size.x / 3., 0., size.x / 3., size.y),
-                            vec2(rect.x + 40., rect.y + 21.),
-                            vec2(60., 30.),
-                            0.,
-                            false,
+                        let glyph = match op {
+                            PlayerAction::Friend if checked && over => "\u{f7a9}",
+                            PlayerAction::Friend => "\u{f004}",
+                            PlayerAction::MuteChat => "\u{f05e}",
+                            PlayerAction::MuteEmotes if checked => "\u{f4b3}",
+                            PlayerAction::MuteEmotes => "\u{f075}",
+                        };
+                        t.outlined(
+                            glyph,
+                            rect.x + (rect.w - t.width(glyph, 20)) / 2.,
+                            rect.y + 22.,
+                            20,
                             WHITE.with_alpha(if enabled { 1. } else { 0.42 }),
                         );
                     }
                 }
-                let rect = p.follow();
-                let watching = s.spectator_view().is_some_and(|v| v.0 == p.id);
-                let can = p.can_follow(s);
-                let label = if watching {
-                    tr("Stop following", "Перестать наблюдать")
-                } else {
-                    tr("Spectate", "Наблюдать")
-                };
+                if !p.spectator {
+                    let rect = p.follow();
+                    let watching = s.spectator_view().is_some_and(|v| v.0 == p.id);
+                    let can = p.can_follow(s);
+                    let label = tr("Spectate", "Наблюдать");
+                    t.rounded(
+                        rect,
+                        6.,
+                        WHITE.with_alpha(if can && rect.contains(m) {
+                            0.75
+                        } else if watching {
+                            0.25
+                        } else {
+                            0.5
+                        }),
+                    );
+                    center(
+                        t,
+                        label,
+                        rect.x + 54.,
+                        rect.y + 16.,
+                        15,
+                        WHITE.with_alpha(if can { 1. } else { 0.42 }),
+                    );
+                }
+            }
+            if active {
+                if let Some(msg) = hint {
+                    let width = t.width(&msg, 14) + 16.;
+                    let x = (m.x + 18.).min(1020. - width);
+                    let y = (m.y + 24.).min(690.);
+                    t.rounded(Rect::new(x, y, width, 24.), 4., BLACK.with_alpha(0.8));
+                    t.outlined(&msg, x + 8., y + 17., 14, WHITE);
+                }
+            } else {
+                let msg = tr("Show cursor", "Показать курсор");
+                let key = a.key(Action::ScoreCursor).to_ascii_lowercase();
+                let extra = t.width(&key, 13) + 15.;
+                let width = (t.width(msg, 13) + 22. + extra).min(800.);
                 t.rounded(
-                    rect,
-                    6.,
-                    WHITE.with_alpha(if can && rect.contains(m) { 0.32 } else { 0.14 }),
+                    Rect::new(512. - width / 2., 684., width, 25.),
+                    7.,
+                    BLACK.with_alpha(0.5),
                 );
                 center(
                     t,
-                    label,
-                    rect.x + 127.,
-                    rect.y + 25.,
-                    17,
-                    WHITE.with_alpha(if can { 1. } else { 0.42 }),
+                    &fit(t, msg, width - 20. - extra, 13),
+                    512. - extra / 2.,
+                    702.,
+                    13,
+                    WHITE,
                 );
-            }
-            let msg = if active {
-                hint.unwrap_or_else(|| {
-                    tr(
-                        "Select a player    ·    Esc hides cursor",
-                        "Выберите игрока    ·    Esc скрывает курсор",
-                    )
-                    .into()
-                })
-            } else {
-                tr("Show cursor", "Показать курсор").into()
-            };
-            let key = a.key(Action::ScoreCursor).to_ascii_lowercase();
-            let extra = if active { 0. } else { t.width(&key, 13) + 15. };
-            let width = (t.width(&msg, 13) + 22. + extra).min(800.);
-            t.rounded(
-                Rect::new(512. - width / 2., 684., width, 25.),
-                7.,
-                BLACK.with_alpha(0.5),
-            );
-            center(
-                t,
-                &fit(t, &msg, width - 20. - extra, 13),
-                512. - extra / 2.,
-                702.,
-                13,
-                WHITE,
-            );
-            if !active {
                 let x = 512. + width / 2. - extra - 6.;
                 t.rounded(
                     Rect::new(x, 688., extra - 5., 17.),

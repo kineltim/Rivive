@@ -164,9 +164,9 @@ xdotool key Alt_L; sleep .4
 # With both times unset, Ice Runner sorts before Runner.
 xdotool mousemove_relative -- -38 -52; snap pointer
 xdotool click 3; snap popup
-xdotool mousemove_relative -- 14 17; sleep .2; xdotool click 1; snap friend
-xdotool mousemove_relative -- 24 0; sleep .2; xdotool click 1; snap blocked
-xdotool mousemove_relative -- 0 14; sleep .25; xdotool click 1; snap spectate
+xdotool mousemove_relative -- 8 13; sleep .2; xdotool click 1; snap friend
+xdotool mousemove_relative -- 11 0; sleep .2; xdotool click 1; snap blocked
+xdotool mousemove_relative -- 0 8; sleep .25; xdotool click 1; snap spectate
 xdotool key Escape; snap locked
 xdotool keyup Tab; snap followed
 xdotool keydown Tab; sleep .4; xdotool click 2; snap middle
