@@ -1033,7 +1033,7 @@ impl App {
             }
             let y = r.y + 21.;
             let pt = vec2(left + 14.4, r.y + 17.);
-            renderer.player_tee((snap, id, 1.), pt, 0.6, 0., Default::default(), 0);
+            renderer.player_tee((snap, id, 1.), pt, 0.45, 0., Default::default(), 0);
             if (m - pt).length() < 20. {
                 hint = snap.skin_label(id).to_string();
             }
@@ -1046,32 +1046,42 @@ impl App {
                 17,
                 WHITE,
             );
-            renderer.flags.draw(
+            renderer.flags.draw_alpha(
                 c,
                 snap.country(id).unwrap_or(-1),
-                vec2(right - 338.4, y - 6.),
+                vec2(right - 362.4, r.y + 14.4),
                 43.2,
+                0.5,
             );
             for (j, op) in ops.iter().copied().enumerate() {
-                let x = op_x(j);
+                // DDNet leaves 30 units after mute, then 10 after emoticons.
+                let x = right - [250.8, 138., 49.2][j];
                 let hit = Rect::new(x - 12., r.y + 2.4, 24., 24.);
                 let (checked, enabled, msg) = self.player_button(id, &name, &clan, op);
                 if hit.contains(m) {
-                    hint = format!("{msg}    ·    {name}");
-                    if enabled {
-                        c.rounded(hit, 6., WHITE.with_alpha(0.2));
-                        if self.keys.clicked() {
-                            action = Some(MenuAction::Player(id, op));
-                        }
+                    if !enabled {
+                        hint = msg.to_owned();
+                    } else if self.keys.clicked() {
+                        action = Some(MenuAction::Player(id, op));
                     }
                 }
-                ui::checkbox(c, vec2(x, y - 6.), 12., checked);
-                if !enabled {
-                    c.rounded(
-                        Rect::new(x - 13., y - 19., 26., 26.),
-                        4.,
-                        BLACK.with_alpha(0.56),
-                    );
+                let alpha = if enabled { 1. } else { 0.5 };
+                let cy = r.y + 14.4;
+                c.draw_circle(x, cy, 11.4, BLACK.with_alpha(0.48 * alpha));
+                c.draw_circle(x, cy, 9.5, WHITE.with_alpha(alpha));
+                c.draw_circle(x, cy, 6.6, Color::from_hex(0x454545).with_alpha(alpha));
+                c.draw_circle(
+                    x,
+                    cy,
+                    4.6,
+                    if checked {
+                        WHITE.with_alpha(alpha)
+                    } else {
+                        WHITE.with_alpha(0.28 * alpha)
+                    },
+                );
+                if enabled && hit.contains(m) {
+                    c.draw_circle(x, cy, 11.4, WHITE.with_alpha(0.2));
                 }
             }
         }

@@ -92,6 +92,9 @@ impl Flags {
         })
     }
     pub(super) fn draw(&self, c: &Canvas, code: i32, center: Vec2, width: f32) {
+        self.draw_alpha(c, code, center, width, 1.);
+    }
+    pub(super) fn draw_alpha(&self, c: &Canvas, code: i32, center: Vec2, width: f32, alpha: f32) {
         let i = self.index.slot(code);
         let src = Rect::new(
             ((i % 16) * TILE_W) as f32 + 0.5,
@@ -106,7 +109,7 @@ impl Flags {
             vec2(width, width * 0.5),
             0.,
             false,
-            WHITE,
+            WHITE.with_alpha(alpha),
         );
     }
     pub(super) fn button(&self, c: &Canvas, app: &App, dummy: bool, r: Rect, mouse: Vec2) -> bool {
