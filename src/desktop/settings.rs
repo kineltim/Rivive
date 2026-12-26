@@ -106,9 +106,6 @@ impl App {
     }
     fn set_row(&mut self, key: &str, v: i32) {
         self.settings.error.clear();
-        if key == "snd_enable_music" && v == 1 && self.levels.music == 0 {
-            self.levels.music = 15;
-        }
         if matches!(
             key,
             "cl_hook_coll_tip_color" | "cl_chat_background_color" | "ui_color"
@@ -319,6 +316,7 @@ impl App {
             }
             2 => self.profile_page(r, m),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
+            7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m),
             10 => credits(c, &self.keys, m, &mut self.settings),
             _ => self.option_page(r, m, tab as i32),

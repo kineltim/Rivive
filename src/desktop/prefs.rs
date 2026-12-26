@@ -250,7 +250,10 @@ impl Preferences {
         app.levels.ambient = level("snd_ambient_volume", app.levels.ambient);
         app.levels.music = level("snd_background_music_volume", app.levels.music);
         app.levels.chat = level("snd_chat_volume", app.levels.chat);
-        if v["snd_enable_music"].is_null() && app.levels.music > 0 {
+        if v["snd_enable_music"].is_null()
+            && !v["snd_background_music_volume"].is_null()
+            && app.levels.music > 0
+        {
             app.options.snd_enable_music = 1;
         }
         app.muted |= v["muted"].as_bool().unwrap_or(false);

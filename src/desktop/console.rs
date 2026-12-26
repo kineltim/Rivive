@@ -2605,7 +2605,7 @@ mod tests {
                 master: 17,
                 game: 100,
                 chat: 0,
-                music: 0,
+                music: 30,
                 ambient: 13
             }
         );

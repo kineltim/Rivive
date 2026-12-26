@@ -71,6 +71,33 @@ const HUD_RIGHT: &[(&str, &str)] = &[
 ];
 
 impl App {
+    pub(super) fn sound_page(&mut self, c: &Canvas, m: Vec2, left: f32, right: f32) {
+        if self.keys.pressed(KeyCode::PageDown) {
+            self.settings.page = 1;
+        } else if self.keys.pressed(KeyCode::PageUp) {
+            self.settings.page = 0;
+        }
+        let mut y = 64.;
+        for row in rows(self, 7, 0) {
+            let extra = matches!(
+                row.key,
+                "cl_threadsoundloading" | "snd_rate" | "snd_buffer_size"
+            );
+            if extra != (self.settings.page == 1) {
+                continue;
+            }
+            if row.max > 1 {
+                y += 6.;
+            }
+            self.appearance_row(c, m, &row, Rect::new(left, y, right - left, 24.), row.label);
+            if self.muted {
+                self.settings.page = 0;
+                break;
+            }
+            y += 24.;
+        }
+    }
+
     fn appearance_row(&mut self, c: &Canvas, m: Vec2, row: &Row, rect: Rect, label: &str) {
         if self.settings.values.is_null() {
             self.settings.values = prefs::Preferences::panel(self);
@@ -145,7 +172,7 @@ impl App {
                 if editing { MINT } else { WHITE },
             );
             let track = if rect.h == 24. {
-                Rect::new(x + w * 0.52, y, w * 0.48, 24.)
+                Rect::new(x + w * 0.5 + 6., y, w * 0.5 - 6., 24.)
             } else {
                 Rect::new(x, y + 24., w, 24.)
             };

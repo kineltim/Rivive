@@ -256,21 +256,21 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
         }
         7 => {
             fields! {
-                snd_enable,"Use sounds","Включить звук";
-                snd_enable_music,"Play background music","Фоновая музыка";
-                snd_nonactive_mute,"Mute when inactive","Без звука в фоне";
-                snd_game,"Game sounds","Игровые звуки";
-                snd_gun,"Gun sound","Звук пистолета";
-                snd_long_pain,"Long pain sound in freeze","Стрельба в заморозке";
-                snd_servermessage,"Server messages","Сообщения сервера";
-                snd_chat,"Regular chat","Общий чат";
-                snd_team_chat,"Team chat","Командный чат";
-                snd_highlight,"Highlighted messages","Упоминания";
-                snd_volume,"Master volume","Общая громкость",0,100;
-                snd_game_volume,"Game volume","Громкость игры",0,100;
-                snd_chat_volume,"Chat volume","Громкость чата",0,100;
-                snd_ambient_volume,"Map volume","Звуки карты",0,100;
-                snd_background_music_volume,"Music volume","Громкость музыки",0,100;
+                snd_enable,"Use sounds","Использовать звуки";
+                snd_enable_music,"Play background music","Включить фоновую музыку";
+                snd_nonactive_mute,"Mute when not active","Глушить звуки, когда игра неактивна";
+                snd_game,"Enable game sounds","Звуки игры";
+                snd_gun,"Enable gun sound","Звуки оружия";
+                snd_long_pain,"Enable long pain sound (used when shooting in freeze)","Включить звук продолжительной боли (при стрельбе во фризе)";
+                snd_servermessage,"Enable server message sound","Звуки серверных сообщений";
+                snd_chat,"Enable regular chat sound","Звуки обычных сообщений";
+                snd_team_chat,"Enable team chat sound","Звуки командных сообщений";
+                snd_highlight,"Enable highlighted chat sound","Звуки выделенных сообщений";
+                snd_volume,"Sound volume","Громкость звука",0,100;
+                snd_game_volume,"Game sound volume","Громкость игры",0,100;
+                snd_chat_volume,"Chat sound volume","Громкость чата",0,100;
+                snd_ambient_volume,"Map sound volume","Громк. музыки с карты",0,100;
+                snd_background_music_volume,"Background music volume","Громкость фоновой музыки",0,100;
                 cl_threadsoundloading,"Load map sounds in background","Загружать звуки карты в фоне";
                 snd_rate,"Sample rate after restart (Hz)","Частота после перезапуска (Гц)",5512,384000;
                 snd_buffer_size,"Buffer after restart (frames)","Буфер после перезапуска (кадры)",128,32768;

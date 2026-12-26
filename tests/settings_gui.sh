@@ -113,9 +113,12 @@ xdotool getwindowgeometry --shell "$win" | grep -q '^HEIGHT=720$'
 size_click 720 583; size_click 720 694; snap restored
 xdotool getwindowgeometry --shell "$win" | grep -q '^HEIGHT=800$'
 tab 7; snap sound
-click 897 300; snap levels
-click 646 534; snap logscale
-click 832 534; xdotool key 2 6 Return; snap quieter
+click 53 85; snap muted
+click 53 85; click 53 192; snap levels
+click 824 359; snap logscale
+click 205 359; xdotool key 2 6 Return; snap quieter
+xdotool key Page_Down; snap soundextra
+xdotool key Page_Up
 tab 8; snap ddnet
 tab 9; snap assets
 click 321 150; click 362 335; snap game06
@@ -186,6 +189,7 @@ for key, value in {
     "cl_asset_game": "game_06", "cl_assets_entities": "default",
     "clan": "Oasis", "country": 643, "player_use_custom_color": True,
     "snd_volume": 26, "snd_gun": 0, "ui_settings_page": 4,
+    "snd_chat_volume": 30, "snd_game_volume": 30, "snd_background_music_volume": 30,
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
     "cl_laser_sg_inner_color": 1467241,

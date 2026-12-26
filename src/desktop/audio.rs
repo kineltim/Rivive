@@ -29,9 +29,9 @@ impl Default for Levels {
     fn default() -> Self {
         Self {
             master: 30,
-            game: 100,
-            chat: 100,
-            music: 0,
+            game: 30,
+            chat: 30,
+            music: 30,
             ambient: 30,
         }
     }
