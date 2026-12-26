@@ -6,6 +6,7 @@ use super::{
 };
 mod appearance;
 mod background;
+mod bindings;
 mod ddnet;
 mod display;
 pub(super) use background::Background;
@@ -37,6 +38,7 @@ pub(super) struct Panel {
     theme_grab: Option<f32>,
     video_menu: Option<usize>,
     mode_scroll: usize,
+    bindings: bindings::List,
     number: Option<(&'static str, i32, i32)>,
     hook_pressed: bool,
     preview_dummy: bool,
@@ -333,6 +335,7 @@ impl App {
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
             3 => self.tee_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
+            5 => self.bindings_page(r, m, left + 24., sidebar - 24.),
             6 => self.graphics_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             8 => self.ddnet_page(r, m, left + 24., sidebar - 24.),

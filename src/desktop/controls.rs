@@ -5,7 +5,7 @@ use super::{
 };
 use winit::event::MouseButton;
 
-const ITEMS: &[(Action, &str, &str)] = &[
+pub(super) const ITEMS: &[(Action, &str, &str)] = &[
     (Action::Left, "Move left", "Влево"),
     (Action::Right, "Move right", "Вправо"),
     (Action::Jump, "Jump", "Прыжок"),
@@ -96,12 +96,29 @@ enum Prompt {
 }
 #[derive(Default)]
 pub(super) struct Panel {
+    from_settings: bool,
+    previous: Option<String>,
     row: usize,
     drag: bool,
     prompt: Prompt,
     message: String,
 }
 impl App {
+    pub(super) fn edit_binding(&mut self, index: Option<usize>, previous: Option<String>) {
+        if self.keys.game_menu {
+            self.keys.game_menu = false;
+            self.pause.child = true;
+        }
+        self.open_controls();
+        self.control_panel.from_settings = true;
+        self.control_panel.previous = previous;
+        self.control_panel.row = index.unwrap_or(0);
+        self.control_panel.prompt = if index.is_some() {
+            Prompt::Key
+        } else {
+            Prompt::Defaults
+        };
+    }
     pub fn open_controls(&mut self) {
         self.control_panel = Panel::default();
         self.controls.release();
@@ -128,6 +145,9 @@ impl App {
         let action = &ITEMS[p.row].0;
         let tr = language(self.ru);
         if !k.focused {
+            if p.from_settings {
+                k.bind_open = false;
+            }
             p.prompt = Prompt::None;
             p.drag = false;
             k.reset();
@@ -148,6 +168,9 @@ impl App {
                             if let Err(e) = k.bindings.bind(&name, &action.command()) {
                                 p.message = e.to_string();
                             } else {
+                                if let Some(key) = p.previous.take() {
+                                    k.bindings.remove_assignment(&key, action);
+                                }
                                 done = true;
                             }
                         }
@@ -168,6 +191,8 @@ impl App {
                     Prompt::Replace(name, _) => {
                         if let Err(e) = k.bindings.bind(name, &action.command()) {
                             p.message = e.to_string();
+                        } else if let Some(key) = p.previous.take() {
+                            k.bindings.remove_assignment(&key, action);
                         }
                     }
                     Prompt::Clear => k.bindings.remove_action(action),
@@ -179,6 +204,9 @@ impl App {
                 done = true;
             }
             if done {
+                if p.from_settings {
+                    k.bind_open = false;
+                }
                 p.prompt = Prompt::None;
                 p.message.clear();
                 k.reset();

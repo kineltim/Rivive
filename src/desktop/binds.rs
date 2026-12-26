@@ -591,6 +591,16 @@ impl Bindings {
             !seq.is_empty()
         });
     }
+    pub fn remove_assignment(&mut self, key: &str, action: &Action) {
+        if let Ok(chord) = Chord::parse(key)
+            && let Some(sequence) = self.0.get_mut(&chord)
+        {
+            sequence.retain(|a| a != action);
+            if sequence.is_empty() {
+                self.0.remove(&chord);
+            }
+        }
+    }
     pub fn clear(&mut self) {
         self.0.clear();
     }
@@ -712,6 +722,18 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn remove_one_assignment_preserves_other_keys_and_commands() -> Result<()> {
+        let mut b = Bindings::default();
+        b.bind("ctrl+shift+mouse4", "+jump; +hook")?;
+        b.remove_assignment("ctrl+shift+mouse4", &Jump);
+        assert_eq!(b.get(Mouse(MouseButton::Back), 3), &[Hook]);
+        assert!(b.assigned(&Jump).iter().any(|key| key == "space"));
+        b.remove_assignment("ctrl+shift+mouse4", &Hook);
+        assert!(b.get(Mouse(MouseButton::Back), 3).is_empty());
+        Ok(())
+    }
+
     #[test]
     fn chord_sequences_are_atomic_and_quotes_preserve_chat() -> Result<()> {
         let mut b = Bindings::default();

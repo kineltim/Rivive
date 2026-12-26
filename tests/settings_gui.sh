@@ -108,9 +108,11 @@ click 995 86; snap laser
 click 323 660; snap copied
 click 323 700; snap reset
 tab 5; snap controls
-click 833 214; xdotool key 3 Return; snap precise
-click 428 147; snap binds
+click 198 133; xdotool key 3 Return; snap precise
+click 340 371; snap binds
 xdotool key Escape; sleep .38
+click 232 371; xdotool key b; snap bound
+click 232 371; xdotool key Escape; sleep .38
 tab 6; snap graphics
 click 465 85; snap windowmodes
 xdotool key Escape; sleep .3
@@ -179,7 +181,7 @@ click 1187 29; snap ingame
 tab 9; click 128 85; click 165 227; snap comfort
 click 430 227; snap entityset
 tab 2; snap gameplayer
-tab 5; click 408 146; snap livebind
+tab 5; click 340 371; snap livebind
 xdotool key Escape; snap liveback
 tab 8; snap layers
 click 179 278; xdotool key 5 0 Return; snap half
@@ -216,6 +218,7 @@ for key, value in {
 }.items():
     assert prefs[key] == value, (key, prefs[key], value)
 assert prefs["player_color_body"] != 65408
+assert prefs["binds"]["b"] == "+left", prefs["binds"]
 assert "Ice Runner" in str(prefs["friends"])
 CHECK
 grep -q 'Rivive Vulkan' game.log
