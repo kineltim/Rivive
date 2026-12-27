@@ -270,7 +270,9 @@ impl Renderer {
             None if info.warmup_ticks > 0 && !info.over => Some(tr("Warmup", "Разминка")),
             _ => None,
         };
-        if let Some(label) = label {
+        if let Some(label) = label
+            && !app.controls.input.scoreboard
+        {
             middle(label, y, 29, WHITE);
             let ticks = s
                 .match7()
@@ -298,7 +300,11 @@ impl Renderer {
                 );
             }
         }
-        if info.teams && !info.over && app.hud.cl_warning_teambalance != 0 {
+        if info.teams
+            && !info.over
+            && !app.controls.input.scoreboard
+            && app.hud.cl_warning_teambalance != 0
+        {
             let [red, blue] = s.team_sizes();
             if red.abs_diff(blue) >= 2 {
                 left = (left + 20.).max(71.);
@@ -483,7 +489,7 @@ impl Renderer {
         let Some(game) = s.get(6, 0) else {
             return bottom;
         };
-        if s.game_over() || app.controls.input.scoreboard && !s.time_score() {
+        if s.game_over() {
             return bottom;
         }
         let canvas = &self.canvas;
