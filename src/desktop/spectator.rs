@@ -210,15 +210,20 @@ impl Controls {
                 Some(list.iter().find(|t| t.id == id).context("Unknown player")?)
             }
             Action::SpecClosest => {
-                let now = Instant::now();
-                let origin = self.center(c, now);
+                // DDNet compares integer distances between active snapshot
+                // characters. A paused position is not a selectable tee here.
+                let point = |id| {
+                    let ch = s.get(CHARACTER, id)?;
+                    Some(vec2(ch[1] as f32, ch[2] as f32))
+                };
+                let origin = point(current).unwrap_or_else(|| self.center(c, Instant::now()));
                 list.iter()
                     .filter(|t| t.id != current)
                     .filter_map(|t| {
-                        let d = position(c, s, t.id, now)?.distance_squared(origin);
+                        let d = point(t.id)?.distance(origin) as i32;
                         Some((t, d))
                     })
-                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.id.cmp(&b.0.id)))
+                    .min_by_key(|(t, d)| (*d, t.id))
                     .map(|p| p.0)
             }
             _ => cycle(&list, current, action == Action::SpecPrevious),
@@ -237,7 +242,13 @@ impl Controls {
         self.spec_lock = lock;
         Ok(())
     }
-    pub(super) fn select_spectator(&mut self, c: &mut Client, k: &Keys) -> Result<bool> {
+    pub(super) fn select_spectator(
+        &mut self,
+        c: &mut Client,
+        k: &Keys,
+        partner: Option<i32>,
+        mouse: bool,
+    ) -> Result<bool> {
         let Some(s) = c.snapshot() else {
             self.picker = None;
             return Ok(false);
@@ -306,6 +317,27 @@ impl Controls {
         for action in [Action::SpecNext, Action::SpecPrevious, Action::SpecClosest] {
             if k.hit(action.clone()) {
                 self.spectate(c, action, None)?;
+                return Ok(true);
+            }
+        }
+        if mouse
+            && !self.spec_lock
+            && self.multi.count() == 0
+            && !k.board.active
+            && !k.held(Action::Scoreboard)
+        {
+            if k.button_pressed(winit::event::MouseButton::Right)
+                && self.camera_info(c, &k.camera, partner).is_some()
+            {
+                self.manual_zoom = false;
+                return Ok(true);
+            }
+            if k.camera.cl_spectator_mouseclicks != 0 && k.clicked() {
+                if self.current_id(c, s) == -1 {
+                    self.spectate(c, Action::SpecClosest, None)?;
+                } else {
+                    self.spectate(c, Action::Spectate, Some(-1))?;
+                }
                 return Ok(true);
             }
         }

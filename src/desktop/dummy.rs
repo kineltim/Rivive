@@ -514,6 +514,7 @@ impl App {
                 }
             }
         }
+        let partner = self.partner_id();
         let main = self.client.as_mut().unwrap();
         let controlling_dummy = self.dummy.as_ref().is_some_and(|d| d.active);
         // Drain both connections before applying manual weapon keys. A pickup
@@ -547,7 +548,7 @@ impl App {
                 self.controls.input.scoreboard = false;
             }
         } else if !controlling_dummy && let Some(view) = view {
-            self.controls.update(main, view, &self.keys)?;
+            self.controls.update(main, view, &self.keys, partner)?;
         }
         let Some(d) = &mut self.dummy else {
             return self.controls.send(main);
@@ -557,7 +558,8 @@ impl App {
             && controlling_dummy
             && let Some(view) = view
         {
-            self.controls.update(&mut d.client, view, &self.keys)
+            self.controls
+                .update(&mut d.client, view, &self.keys, partner)
         } else {
             Ok(())
         };

@@ -183,7 +183,13 @@ impl Controls {
         self.input.chatting = true;
         self.input.wanted_weapon = 0;
     }
-    fn update(&mut self, c: &mut Client, view: View, keys: &Keys) -> Result<()> {
+    fn update(
+        &mut self,
+        c: &mut Client,
+        view: View,
+        keys: &Keys,
+        partner: Option<i32>,
+    ) -> Result<()> {
         self.stats = false;
         self.input.scoreboard = false;
         if let Some(text) = &mut self.chat {
@@ -203,7 +209,7 @@ impl Controls {
             }
             return Ok(());
         }
-        if self.select_spectator(c, keys)? {
+        if self.select_spectator(c, keys, partner, true)? {
             self.input.scoreboard = false;
             return Ok(());
         }
@@ -294,17 +300,6 @@ impl Controls {
                 self.input.target = camera.round().as_ivec2().to_array();
             } else {
                 self.camera = None;
-            }
-            if keys.camera.cl_spectator_mouseclicks != 0
-                && !self.spec_lock
-                && keys.hit(Action::Fire)
-            {
-                self.spectate(c, Action::SpecNext, None)?;
-            } else if keys.camera.cl_spectator_mouseclicks != 0
-                && !self.spec_lock
-                && keys.hit(Action::Hook)
-            {
-                self.spectate(c, Action::Spectate, Some(-1))?;
             }
             return Ok(());
         }

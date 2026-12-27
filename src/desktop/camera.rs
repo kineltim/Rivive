@@ -148,7 +148,7 @@ impl Settings {
 impl Controls {
     // Recorded settings describe the original perspective only, never a
     // player picked later in the demo, free view, or a multi-view group.
-    fn camera_info(
+    pub(super) fn camera_info(
         &self,
         c: &Client,
         options: &Settings,

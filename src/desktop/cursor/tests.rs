@@ -1,6 +1,17 @@
 use super::*;
 use rivive::{map::Document, snapshot::DDNET_CHARACTER};
 use std::thread::sleep;
+use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+fn click(a: &mut App, button: MouseButton) {
+    for state in [ElementState::Pressed, ElementState::Released] {
+        a.keys.event(&WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            button,
+            state,
+        });
+    }
+}
 
 fn app() -> App {
     let mut a = App::new(
@@ -202,6 +213,20 @@ fn recorded_camera_follows_only_the_original_demo_view() -> Result<()> {
     assert_eq!(a.zoom_target(), a.zoom);
     a.change_zoom("zoom", "")?;
     assert_eq!(a.zoom_target(), 1.75);
+    a.toggle_auto_camera();
+    click(&mut a, MouseButton::Right);
+    a.update_demo()?;
+    a.keys.finish();
+    assert_eq!(a.zoom_target(), 1.75);
+    click(&mut a, MouseButton::Left);
+    a.update_demo()?;
+    a.keys.finish();
+    assert!(a.controls.camera.is_some());
+    click(&mut a, MouseButton::Left);
+    a.update_demo()?;
+    a.keys.finish();
+    assert!(a.controls.demo_target.is_some());
+    assert!(a.active_client().playback().unwrap().paused);
     a.disconnect();
     std::fs::remove_file(path)?;
     Ok(())
@@ -210,7 +235,7 @@ fn recorded_camera_follows_only_the_original_demo_view() -> Result<()> {
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn cursor_spectator_receives_real_aim() -> Result<()> {
-    let (_server, addr) = crate::test_server::start()?;
+    let (_server, addr) = crate::test_server::start_with(&["sv_spamprotection 0"])?;
     let mut a = app();
     a.zoom = 1.5;
     a.command(&format!("connect {addr}"))?;
@@ -283,13 +308,30 @@ fn cursor_spectator_receives_real_aim() -> Result<()> {
     assert!(sample(&a, &mut samples).is_none());
     a.command("cl_spec_cursor 1")?;
     assert!(sample(&a, &mut samples).is_some());
-    a.client.as_mut().unwrap().follow(None)?;
+    a.toggle_auto_camera();
+    a.command("cl_spectator_mouseclicks 0")?;
+    click(&mut a, MouseButton::Right);
+    wait(&mut a, "reset camera", |a| a.synced_camera().is_some())?;
+    click(&mut a, MouseButton::Left);
+    let n = a.active_client().snapshots;
+    wait(&mut a, "ignore click", |a| {
+        a.active_client().snapshots >= n + 5
+    })?;
+    assert!(sample(&a, &mut samples).is_some());
+    a.command("cl_spectator_mouseclicks 1")?;
+    click(&mut a, MouseButton::Left);
     wait(&mut a, "free camera", |a| {
         a.active_client()
             .snapshot()
             .is_some_and(|s| s.spectator_view().is_some_and(|v| v.0 < 0))
     })?;
     assert!(sample(&a, &mut samples).is_none());
+    click(&mut a, MouseButton::Left);
+    wait(&mut a, "closest tee", |a| {
+        a.active_client()
+            .snapshot()
+            .is_some_and(|s| s.spectator_view().is_some_and(|v| v.0 == id))
+    })?;
     Ok(())
 }
 

@@ -461,7 +461,10 @@ impl App {
         self.controls.release();
         if keys.focused && !keys.overlay_open() && !self.demo_panel.editing() {
             self.controls.picker = picker;
-            if self.controls.select_spectator(c, keys)? {
+            if self
+                .controls
+                .select_spectator(c, keys, None, self.demo_panel.hidden)?
+            {
                 self.controls.demo_drag = None;
                 self.navigation.interrupt(c, info)?;
                 return self
