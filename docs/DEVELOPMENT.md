@@ -4,6 +4,8 @@
 
 ## Сборки на GitHub
 
+**Discord.** Для сборок GitHub Actions задайте переменную репозитория `RIVIVE_DISCORD_APP_ID` с публичным числовым Application ID из Discord Developer Portal. Значение встраивается в исполняемый файл. Секрет приложения и токен бота не нужны.
+
 **Новости Rivive.** Обновляйте `assets/news/ru.txt` и `assets/news/en.txt` вместе с изменениями клиента. Строки вида `|Заголовок|` выводятся крупным шрифтом. При изменении текста новая сборка автоматически отмечает новости как непрочитанные.
 
 **Проверка изменений.** [Desktop builds](https://github.com/kineltim/Rivive/actions/workflows/build.yml) запускается при каждом пуше в `main` и вручную через `Run workflow`. Linux x64 собирается на Ubuntu 22.04, Windows x64 на Windows Server 2025 с MSVC. Обе задачи собирают графический клиент с `Cargo.lock`, сверяют `--version`, читают тестовую запись через `--demo-info` и упаковывают клиент с лицензиями. Архивы хранятся в разделе `Artifacts` запуска 14 дней.

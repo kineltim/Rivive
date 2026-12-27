@@ -38,6 +38,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libdbus-1-dev
       - name: Build Vulkan client
+        env:
+          RIVIVE_DISCORD_APP_ID: ${{ vars.RIVIVE_DISCORD_APP_ID }}
         run: cargo build --locked --release --bin rivive
       - name: Verify version and package
         shell: bash

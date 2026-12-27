@@ -24,6 +24,7 @@ mod editor;
 mod export;
 mod server_text;
 pub use export::{Options as VideoOptions, render_demo};
+mod discord;
 mod game_hud;
 mod ghosts;
 mod hud;

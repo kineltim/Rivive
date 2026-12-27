@@ -27,6 +27,7 @@ struct Session {
     hidden: bool,
     restart: bool,
     notifications: notifications::Desktop,
+    discord: discord::Presence,
 
     zero_size: bool,
     demo_cursor_hidden: bool,
@@ -124,6 +125,7 @@ impl Session {
             hidden: false,
             restart: false,
             notifications: Default::default(),
+            discord: Default::default(),
 
             zero_size: false,
             demo_cursor_hidden: false,
@@ -306,6 +308,7 @@ impl Session {
                 });
             }
         }
+        self.discord.update(app, now);
         if self.notifications.update(app) {
             self.window
                 .request_user_attention(Some(winit::window::UserAttentionType::Informational));

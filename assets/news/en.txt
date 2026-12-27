@@ -12,5 +12,8 @@ Select a demo and press F4 to create an MP4. Choose a filename, resolution and f
 Press G to find a run by player name. Enter toggles playback for that ghost. Tab filters the list to active ghosts.
 After signing in to RCON, press V to add, remove or force vote options.
 
+|Discord status|
+Press Page Down in General settings to find the Discord activity switch. It requires a Discord application ID. Streamer mode disables it.
+
 |Windows and Linux builds|
 Both archives and their SHA-256 checksums are available under Releases on GitHub. You need a Vulkan driver to play.
