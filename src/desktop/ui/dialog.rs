@@ -39,7 +39,121 @@ pub(in crate::desktop) enum Prompt {
     Disconnected,
 }
 
+pub(in crate::desktop) struct Tutorial {
+    retry_at: Option<Instant>,
+    retried: bool,
+}
+
 impl App {
+    fn local_tutorial(&mut self) {
+        self.tutorial = None;
+        self.keys.reset();
+        match local::Local::tutorial(self.config.maps.as_deref()) {
+            Ok(local) => self.local = Some(local),
+            Err(e) => self.error = e.to_string(),
+        }
+    }
+    pub(super) fn start_tutorial(&mut self) {
+        self.error.clear();
+        if self.keys.down(KeyCode::ShiftLeft) || self.keys.down(KeyCode::ShiftRight) {
+            self.local_tutorial();
+            return;
+        }
+        self.browser.set_page(6, false);
+        self.browser.refresh();
+        self.tutorial = Some(Tutorial {
+            retry_at: None,
+            retried: false,
+        });
+        self.keys.reset();
+    }
+    pub(super) fn tutorial_dialog(&mut self, c: &Canvas, m: Vec2) {
+        let tr = language(self.ru);
+        frame(
+            c,
+            tr("Join Tutorial Server", "Подключение к обучению"),
+            BLACK.with_alpha(0.5),
+        );
+        if action(c, LEFT, m, tr("Abort", "Отмена")) && self.keys.clicked()
+            || self.keys.pressed(KeyCode::Escape)
+        {
+            self.tutorial = None;
+            self.keys.reset();
+            return;
+        }
+        if action(c, RIGHT, m, tr("Play locally", "Играть локально")) && self.keys.clicked()
+        {
+            self.local_tutorial();
+            return;
+        }
+        self.browser.poll();
+        if self.browser.loading_servers() {
+            line(
+                c,
+                tr(
+                    "Getting server list from master server",
+                    "Получение списка серверов",
+                ),
+                310.,
+                22,
+                WHITE,
+            );
+            return;
+        }
+        if let Some(endpoint) = self.browser.tutorial() {
+            self.tutorial = None;
+            self.keys.reset();
+            self.join_from_browser(endpoint, false);
+            return;
+        }
+        let message = if self.browser.status.is_empty() && self.browser.groups.ready() {
+            tr(
+                "There are no Tutorial servers available",
+                "Нет доступных серверов обучения",
+            )
+        } else {
+            tr(
+                "Could not get server list from master server",
+                "Не удалось получить список серверов",
+            )
+        };
+        line(c, message, 310., 22, WHITE);
+        let Some(state) = self.tutorial.as_mut() else {
+            return;
+        };
+        if state.retried {
+            if action(
+                c,
+                Rect::new(392., 370., 240., 29.),
+                m,
+                tr("Retry", "Повторить"),
+            ) && self.keys.clicked()
+                || self.keys.enter()
+            {
+                self.browser.refresh();
+            }
+        } else {
+            let now = Instant::now();
+            let at = *state.retry_at.get_or_insert(now + Duration::from_secs(5));
+            let left = at.saturating_duration_since(now);
+            line(
+                c,
+                &format!(
+                    "{} {} {}",
+                    tr("Retry in", "Повтор через"),
+                    left.as_secs_f32().ceil(),
+                    tr("s", "с")
+                ),
+                375.,
+                18,
+                WHITE,
+            );
+            if left.is_zero() || self.keys.enter() {
+                state.retried = true;
+                self.browser.refresh();
+            }
+        }
+    }
     pub(in crate::desktop) fn connection_dialog(&mut self, c: &Canvas, m: Vec2, prompt: Prompt) {
         let tr = language(self.ru);
         let title = match prompt {

@@ -472,6 +472,7 @@ struct App {
     config: Config,
     field: Option<usize>,
     connection_prompt: Option<ui::dialog::Prompt>,
+    tutorial: Option<ui::dialog::Tutorial>,
     edit_dummy: bool,
     start_settings: bool,
     news_scroll: Option<usize>,
@@ -562,6 +563,7 @@ impl App {
             address: server.unwrap_or("127.0.0.1:8303").into(),
             field: None,
             connection_prompt: None,
+            tutorial: None,
             edit_dummy: false,
             start_settings: false,
             news_scroll: None,
@@ -604,6 +606,7 @@ impl App {
         self.keys.bindings.label(action, self.ru)
     }
     fn connect(&mut self) {
+        self.tutorial = None;
         self.connection_prompt = None;
         self.skin_picker = None;
         self.practice = None;
@@ -627,6 +630,7 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        self.tutorial = None;
         self.connection_prompt = None;
         self.stop_active_video();
         self.keys.confirmation = None;

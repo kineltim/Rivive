@@ -226,6 +226,35 @@ impl Entry {
         self
     }
 }
+impl Browser {
+    pub fn loading_servers(&self) -> bool {
+        self.pending.is_some() || self.pages.retry || self.groups.loading()
+    }
+    pub fn tutorial(&self) -> Option<String> {
+        if self.lan || self.loading_servers() || !self.status.is_empty() {
+            return None;
+        }
+        self.entries
+            .iter()
+            .filter(|e| !e.locked && !e.direct && e.playing.1.saturating_sub(e.playing.0) >= 10)
+            .filter_map(|e| {
+                // Only connect to the address listed by DDNet, even on dual-protocol entries.
+                let (addr, seven) = e
+                    .addresses
+                    .iter()
+                    .map(|a| (a, e.sixup))
+                    .chain(e.alternate.iter().map(|a| (a, !e.sixup)))
+                    .find(|(addr, _)| self.groups.tutorial(addr))?;
+                let prefix = if seven { "tw-0.7+udp://" } else { "" };
+                Some((
+                    e.ping.millis().unwrap_or(u128::MAX),
+                    format!("{prefix}{addr}"),
+                ))
+            })
+            .min_by_key(|(ping, _)| *ping)
+            .map(|(_, endpoint)| endpoint)
+    }
+}
 fn clean(value: &Value) -> String {
     value
         .as_str()

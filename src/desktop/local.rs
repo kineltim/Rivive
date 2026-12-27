@@ -51,6 +51,18 @@ fn executable() -> Result<PathBuf> {
     bail!("Set DDNET_SERVER to the DDNet-Server executable")
 }
 impl Local {
+    pub(super) fn tutorial(maps: Option<&std::path::Path>) -> Result<Self> {
+        let exe = executable()?;
+        let path = maps
+            .map(|p| p.join("Tutorial.map"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| exe.with_file_name("data").join("maps/Tutorial.map"));
+        ensure!(
+            path.metadata().context("Tutorial.map not found")?.len() <= 128 * 1024 * 1024,
+            "Tutorial.map too large"
+        );
+        Self::launch(&fs::read(path)?, "Tutorial", Options::default())
+    }
     pub(super) fn launch(map: &[u8], name: &str, options: Options) -> Result<Self> {
         ensure!(
             !name.is_empty()
@@ -170,6 +182,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires DDNET_SERVER, Tutorial.map and loopback UDP"]
+    fn tutorial_joins_local_server_and_removes_temporary_files() -> Result<()> {
+        let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+        let local = Local::tutorial(None)?;
+        let dir = local.dir.clone();
+        app.local = Some(local);
+        let start = Instant::now();
+        loop {
+            app.poll_local()?;
+            if let Some(client) = &mut app.client {
+                client.update(&Input::default())?;
+                if client.state() == State::Online {
+                    assert_eq!(client.map_name, "Tutorial");
+                    break;
+                }
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(10),
+                "Tutorial timed out"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        app.disconnect();
+        assert!(!dir.exists());
+        Ok(())
+    }
     #[test]
     #[ignore = "requires DDNET_SERVER, temporary directory and loopback UDP"]
     fn test_without_saving_and_return_to_editor() -> Result<()> {

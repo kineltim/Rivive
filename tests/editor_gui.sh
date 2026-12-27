@@ -30,7 +30,16 @@ sleep .7
 press() { xdotool key "$1"; sleep .22; }
 click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
+xdotool keydown Shift_L
+click 118 707
+xdotool keyup Shift_L
+sleep 2
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-tutorial.png"; fi
 press F1
+console status
+console dump_local_console
+grep -hE '^Online +.*Tutorial +Runner' data/rivive/dumps/local_*.txt
+console disconnect
 console 'editor_new Portal 36 16'
 press 2
 # Channel 2, entrance (9,12), exit (24,12), then speedup (12,4).

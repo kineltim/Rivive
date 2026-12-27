@@ -287,10 +287,7 @@ impl Renderer {
                         app.browser.groups.refresh();
                         app.news_scroll = Some(0);
                     } else if i == 2 {
-                        app.browsing = true;
-                        app.browser.set_page(6, true);
-                        app.browser.filter = "Tutorial".into();
-                        app.browser.search();
+                        app.start_tutorial();
                     } else if let Err(e) = settings::open_link(url) {
                         app.error = e.to_string();
                     }
@@ -664,6 +661,25 @@ impl Renderer {
         let mouse = self.canvas.menu_layout(app.keys.cursor);
         let canvas = &self.canvas;
         let tr = language(app.ru);
+        if app.local.is_some() && app.practice.is_none() {
+            dialog::frame(
+                canvas,
+                tr("Starting local server", "Запуск локального сервера"),
+                BLACK.with_alpha(0.5),
+            );
+            if dialog::action(canvas, dialog::SINGLE, mouse, tr("Abort", "Отмена"))
+                && app.keys.clicked()
+                || app.keys.pressed(KeyCode::Escape)
+            {
+                app.local = None;
+                app.keys.reset();
+            }
+            return true;
+        }
+        if app.tutorial.is_some() {
+            app.tutorial_dialog(canvas, mouse);
+            return true;
+        }
         if let Some(prompt) = app.connection_prompt {
             app.connection_dialog(canvas, mouse, prompt);
             return true;

@@ -92,7 +92,7 @@ impl Location {
     }
 }
 impl Ping {
-    fn millis(self) -> Option<u128> {
+    pub(super) fn millis(self) -> Option<u128> {
         match self {
             Self::Estimated(v) => Some(v as u128),
             Self::Measured(v) => Some(v),

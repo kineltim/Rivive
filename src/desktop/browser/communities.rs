@@ -192,6 +192,12 @@ pub struct Row {
     pub count: usize,
 }
 impl Groups {
+    pub(super) fn tutorial(&self, addr: &SocketAddr) -> bool {
+        self.directory
+            .servers
+            .get(addr)
+            .is_some_and(|tag| tag.id == "ddnet" && tag.kind == "Tutorial")
+    }
     pub fn scope(&self) -> &str {
         self.active.as_deref().unwrap_or("all")
     }
@@ -544,6 +550,43 @@ mod tests {
         b.groups.assign(&mut b.entries);
         b.search();
         b
+    }
+    #[test]
+    fn tutorial_uses_only_official_addresses_and_reserves_ten_player_slots() {
+        let mut b = sample();
+        for i in 0..3 {
+            let addr = format!("127.0.0.{}:8303", i + 1).parse().unwrap();
+            let old = &b.entries[i].group;
+            b.groups.directory.servers.insert(
+                addr,
+                Arc::new(Tag {
+                    id: old.id.clone(),
+                    kind: "Tutorial".into(),
+                    ..Default::default()
+                }),
+            );
+        }
+        b.entries[0].ping = Ping::Estimated(99);
+        b.entries[1].ping = Ping::Measured(14);
+        b.entries[2].ping = Ping::Measured(1);
+        b.entries[3].name = "DDNet Tutorial".into();
+        b.entries[3].ping = Ping::Measured(0);
+        b.entries[1].playing = (54, 64);
+        b.filter = "no matches".into();
+        b.search();
+        assert_eq!(b.tutorial().as_deref(), Some("127.0.0.2:8303"));
+        b.entries[1].playing = (55, 64);
+        assert_eq!(b.tutorial().as_deref(), Some("127.0.0.1:8303"));
+        b.entries[0].locked = true;
+        assert!(b.tutorial().is_none());
+        b.entries[1].playing = (0, 64);
+        b.entries[1]
+            .alternate
+            .push("127.0.0.2:8303".parse().unwrap());
+        b.entries[1].addresses.retain(|a| a.is_ipv6());
+        assert_eq!(b.tutorial().as_deref(), Some("tw-0.7+udp://127.0.0.2:8303"));
+        b.lan = true;
+        assert!(b.tutorial().is_none());
     }
     #[test]
     fn directory_schemas_alternate_addresses_and_search() {
