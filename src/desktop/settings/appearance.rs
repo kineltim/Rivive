@@ -564,66 +564,7 @@ impl App {
                 6.,
                 WHITE.with_alpha(0.1),
             );
-            let opt = &self.options;
-            let font = (self.keys.chat.size as f32 * 0.24).round().max(7.) as u16;
-            let bg = self.hud.packed_colors[4];
-            let mut top = 469.;
-            for (line, tint, visible) in [
-                (
-                    format!(
-                        "*** '{}' {}",
-                        self.config.name,
-                        tr("entered and joined the game", "вошёл в игру")
-                    ),
-                    opt.cl_message_system_color,
-                    self.hud.cl_show_chat_system != 0,
-                ),
-                (
-                    format!("Random Tee: {}!", self.config.name),
-                    opt.cl_message_highlight_color,
-                    true,
-                ),
-                (
-                    tr("Your Teammate: Let's speedrun this!", "Союзник: Погнали!").into(),
-                    opt.cl_message_team_color,
-                    true,
-                ),
-                (
-                    tr("Friend: Hello there!", "Друг: Привет!").into(),
-                    opt.cl_message_friend_color,
-                    opt.cl_message_friend != 0,
-                ),
-                (
-                    tr("Spammer: Hey folks!", "Игрок: Всем привет!").into(),
-                    opt.cl_message_color,
-                    true,
-                ),
-                (
-                    tr("Echo command executed", "Команда echo выполнена").into(),
-                    opt.cl_message_client_color,
-                    true,
-                ),
-            ] {
-                if !visible {
-                    continue;
-                }
-                let line = fit(
-                    c,
-                    &line,
-                    (2. * w).min(self.keys.chat.width as f32 * 2.4),
-                    font,
-                );
-                let h = font as f32;
-                if self.hud.cl_chat_old == 0 {
-                    c.rounded(
-                        Rect::new(x + 6., top, c.width(&line, font) + 14., h * 7. / 6.),
-                        4.,
-                        color(bg as i32).with_alpha((bg >> 24) as f32 / 255.),
-                    );
-                }
-                c.outlined(&line, x + 13., top + h * 0.9, font, color(tint));
-                top += h * 7. / 6.;
-            }
+            chat::preview(r, self, Rect::new(x, 462., 2. * w + 24., 222.));
             return;
         }
         c.outlined(tr("Preview", "Предпросмотр"), mid, 128., 24, WHITE);

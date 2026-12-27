@@ -123,7 +123,11 @@ impl App {
     }
     fn set_row(&mut self, key: &str, v: i32) {
         self.settings.error.clear();
-        if matches!(
+        if key == "cl_chat_width" {
+            if let Err(e) = self.keys.chat.set_menu_width(v) {
+                self.settings.error = e.to_string();
+            }
+        } else if matches!(
             key,
             "cl_hook_coll_tip_color" | "cl_chat_background_color" | "ui_color"
         ) {

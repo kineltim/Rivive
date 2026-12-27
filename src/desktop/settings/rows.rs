@@ -138,7 +138,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
             if sub == 1 {
                 fields! {
                     cl_chat_size,"Text size","Размер текста",10,100;
-                    cl_chat_width,"Chat width","Ширина чата",140,400;
+                    cl_chat_width,"Chat width","Ширина чата",120,400;
                     cl_message_friend,"Mark friends","Отметка друзей";
                 }
             }

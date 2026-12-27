@@ -3,6 +3,8 @@ use super::{
     *,
 };
 use std::collections::VecDeque;
+mod line;
+pub(super) use line::preview;
 
 pub(super) const NAMES: &[&str] = &["cl_chat_reset", "cl_chat_size", "cl_chat_width"];
 pub struct Settings {
@@ -36,13 +38,19 @@ impl Settings {
             "cl_chat_reset" => self.reset = v != 0,
             "cl_chat_size" => {
                 self.size = v;
-                self.width = self.width.max((v * 5).div_ceil(2));
+                self.width = self.width.max(v * 5 / 2);
             }
             _ => {
-                self.width = v;
-                self.size = self.size.min(v * 2 / 5);
+                self.set_menu_width(value)?;
             }
         }
+        Ok(())
+    }
+    // The DDNet appearance slider reaches 120; the console minimum is 140.
+    pub(super) fn set_menu_width(&mut self, width: i32) -> Result<()> {
+        anyhow::ensure!((120..=400).contains(&width), "cl_chat_width 120..400");
+        self.width = width as u16;
+        self.size = self.size.min(self.width * 2 / 5);
         Ok(())
     }
     pub fn command(&mut self, name: &str, arg: &str) -> Result<String> {
@@ -55,7 +63,17 @@ impl Settings {
     pub fn load(&mut self, prefs: &serde_json::Value) {
         for &name in NAMES {
             if let Some(v) = prefs[name].as_u64() {
-                let _ = self.command(name, &v.to_string());
+                if name == "cl_chat_width"
+                    && let Ok(width) = i32::try_from(v)
+                {
+                    if (120..=400).contains(&width) && width == i32::from(self.size) * 5 / 2 {
+                        self.width = width as u16;
+                    } else {
+                        let _ = self.set_menu_width(width);
+                    }
+                } else {
+                    let _ = self.command(name, &v.to_string());
+                }
             }
         }
     }
@@ -465,6 +483,11 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     } else {
         0
     };
+    let highest_id = (app.hud.cl_show_ids != 0).then(|| {
+        c.snapshot()
+            .and_then(|s| s.objects(PLAYER_INFO).map(|(id, _)| id).max())
+            .unwrap_or(0)
+    });
     for msg in visible.skip(scroll) {
         let age = c
             .game_now()
@@ -490,25 +513,18 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
             o.cl_message_system_color
         } else if msg.channel == 1 {
             o.cl_message_team_color
-        } else if friend {
-            o.cl_message_friend_color
         } else {
             o.cl_message_color
         });
-        let mut line = String::new();
-        if friend {
-            line.push_str("♥ ");
-        }
-        if app.hud.cl_show_ids != 0 && msg.sender >= 0 {
-            line.push_str(&format!("{}  ", msg.sender));
-        }
         let identity = c.snapshot().filter(|s| {
             msg.sender >= 0
                 && s.get(PLAYER_INFO, msg.sender).is_some()
                 && s.name(msg.sender) == msg.name
                 && s.clan(msg.sender) == msg.clan
         });
-        let tint = if msg.server || msg.sender < 0 || msg.channel != 0 {
+        let tint = if msg.channel == 1 && msg.sender >= 0 {
+            line::team_name(o.cl_message_team_color)
+        } else if msg.server || msg.sender < 0 || msg.channel != 0 {
             color
         } else {
             let team = identity.and_then(|s| {
@@ -521,53 +537,36 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
                 app.hud.cl_chat_teamcolors != 0,
             )
         };
-        let name_end = if msg.sender >= 0 && msg.starts_with(&msg.name) && msg.name != " " {
-            line.len() + msg.name.len()
-        } else {
-            line.len()
-        };
-        if o.cl_streamer_mode != 0 && msg.sender < 0 && contains_code(msg) {
+        let body = if o.cl_streamer_mode != 0 && msg.sender < 0 && contains_code(msg) {
             if msg.contains("Team successfully saved") {
-                line.push_str(tr(
+                tr(
                     "Team saved. Load code hidden.",
                     "Команда сохранена. Код загрузки скрыт.",
-                ));
+                )
             } else if msg.contains("Team save in progress") {
-                line.push_str(tr(
+                tr(
                     "Saving team. Load code hidden.",
                     "Сохранение команды. Код загрузки скрыт.",
-                ));
+                )
             } else {
-                line.push_str("***");
+                "***"
             }
-        } else if msg.server
-            && let Some(body) = msg.strip_prefix("***: ")
-        {
-            line.push_str("*** ");
-            line.push_str(body);
         } else {
-            line.push_str(msg);
-        }
-        if msg.count > 1 {
-            line.push_str(&format!(" [{}]", msg.count));
-        }
+            line::body(msg, &msg.name, msg.channel)
+        };
+        let line = line::Line::new(
+            highest_id,
+            msg.sender,
+            &msg.name,
+            friend,
+            msg.channel,
+            msg.count,
+            body,
+        );
         let avatar = modern && identity.is_some();
         let indent = if avatar { tee_size + 0.5 * scale } else { 0. };
         let x = margin + padding * 0.5 + indent;
-        let hanging = if !modern || board {
-            0.
-        } else if line.starts_with("*** ") {
-            canvas.width("*** ", font)
-        } else if name_end > 0 && line[name_end..].starts_with(": ") {
-            canvas
-                .width(&line[..name_end + 2], font)
-                .min((width - indent - 30.).max(0.))
-        } else {
-            0.
-        };
-        let wrapped = wrap_indented(&line, (width - indent).max(30.), hanging, |t| {
-            canvas.width(t, font)
-        });
+        let (wrapped, hanging) = line.wrap(canvas, font, width - indent, modern && !board);
         let count = wrapped.len();
         let first_y = y - (count.saturating_sub(1) as f32) * line_height;
         if first_y - line_height < limit {
@@ -588,7 +587,7 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
                         width + indent + 1.5 * padding,
                         line_height * count as f32 + pad,
                     ),
-                    line_height * 0.3,
+                    line_height * 0.5,
                     bg,
                 );
             }
@@ -606,22 +605,20 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
                 );
             }
         }
-        for part in wrapped.iter().rev() {
-            let start = part.as_ptr() as usize - line.as_ptr() as usize;
-            let x = if start > 0 { x + hanging } else { x };
-            let (head, body) = part.split_at(name_end.saturating_sub(start).min(part.len()));
-            if !head.is_empty() {
-                canvas.outlined(head, x, y, font, tint.with_alpha(alpha));
-            }
-            if !body.is_empty() {
-                canvas.outlined(
-                    body,
-                    x + canvas.width(head, font),
-                    y,
-                    font,
-                    color.with_alpha(alpha),
-                );
-            }
+        let style = line::Style {
+            font,
+            name: tint,
+            body: color,
+            friend: settings::color(o.cl_message_friend_color),
+            alpha,
+        };
+        for (i, part) in wrapped.iter().enumerate().rev() {
+            line.draw(
+                canvas,
+                part,
+                vec2(if i > 0 { x + hanging } else { x }, y),
+                &style,
+            );
             y -= line_height;
         }
         y -= pad;
@@ -631,6 +628,21 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_width_keeps_console_limits_and_roundtrips_odd_font_sizes() -> Result<()> {
+        let mut s = Settings::default();
+        assert!(s.command("cl_chat_width", "120").is_err());
+        s.set_menu_width(120)?;
+        assert_eq!((s.width, s.size), (120, 48));
+        s.set("cl_chat_size", 49)?;
+        assert_eq!(s.width, 122);
+        let mut prefs = serde_json::json!({});
+        s.save(&mut prefs);
+        let mut restored = Settings::default();
+        restored.load(&prefs);
+        assert_eq!((restored.width, restored.size), (122, 49));
+        Ok(())
+    }
     #[test]
     fn cancelled_drafts_and_prefills() {
         let mut e = Editor {

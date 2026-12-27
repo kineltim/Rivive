@@ -114,6 +114,11 @@ tab 4; snap hud
 xdotool key Page_Down; snap hudextra
 xdotool key Page_Up; sleep .3
 click 296 86; snap chat
+click 305 358; snap chatnarrow
+click 53 251; snap chatfriends
+click 53 251; click 53 278; snap chatteam
+click 53 278; click 53 305; snap chatclassic
+click 53 305
 click 475 86; snap name
 click 645 86
 click 85 198; click 85 251; snap hook
@@ -245,6 +250,8 @@ for key, value in {
     "snd_chat_volume": 30, "snd_game_volume": 30, "snd_background_music_volume": 30,
     "cl_dyncam": 0, "cl_dyncam_smoothness": 0, "cl_dyncam_stabilizing": 50,
     "cl_auto_demo_record": False,
+    "cl_chat_width": 120, "cl_chat_size": 48, "cl_chat_old": 0,
+    "cl_show_chat_friends": 0, "cl_show_chat_team_members_only": 0,
     "cl_hud_scale": 140,
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
