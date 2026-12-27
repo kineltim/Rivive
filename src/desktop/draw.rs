@@ -918,13 +918,18 @@ impl Renderer {
         let scale = canvas.hud_scale(app.keys.camera.cl_hud_scale);
         let size = canvas.hud_layout(app.keys.camera.cl_hud_scale);
         let w = size.x;
-        let equipment_bottom = target.map_or(0., |id| self.equipment(app, c, s, id));
+        // Reserve the pause action strip, including space for team warnings below it.
+        let equipment_bottom = if app.keys.game_menu {
+            size.y * 94. / 720.
+        } else {
+            target.map_or(0., |id| self.equipment(app, c, s, id))
+        };
         let status_bottom = self.round_status(app, c, s, size, equipment_bottom);
         let top = app.touch_margin(true, false) / scale;
         let right = |msg: &str, y: f32, font: u16, tint: Color| {
             canvas.outlined(msg, w - 9. - canvas.width(msg, font), y, font, tint);
         };
-        if !app.exporting {
+        if !app.exporting && !app.keys.game_menu {
             if opt.cl_showfps != 0 {
                 let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
                 let fps = canvas.fps.to_string();
@@ -968,6 +973,7 @@ impl Renderer {
             }
         }
         if !app.exporting
+            && !app.keys.game_menu
             && (opt.cl_show_local_time_always != 0
                 || app.controls.input.scoreboard
                 || scoreboard::automatic(app, c, s))
@@ -1409,7 +1415,8 @@ impl Renderer {
             );
             center(canvas, &label, w * 0.5, top + 23., 18, WHITE);
         }
-        if !app.controls.input.scoreboard
+        if !app.keys.game_menu
+            && !app.controls.input.scoreboard
             && !scoreboard::automatic(app, c, s)
             && let Some(msg) = Self::recording_label(app, c)
         {

@@ -218,8 +218,17 @@ impl Renderer {
             return left;
         };
         if info.sudden_death {
-            middle(tr("Sudden Death", "До решающего очка"), 29., 23, WHITE);
-        } else if app.hud.cl_showhud_timer != 0
+            middle(
+                tr("Sudden Death", "До решающего очка"),
+                if app.keys.game_menu { y } else { 29. },
+                23,
+                WHITE,
+            );
+            if app.keys.game_menu {
+                y += 30.;
+            }
+        } else if !app.keys.game_menu
+            && app.hud.cl_showhud_timer != 0
             && let Some(ms) = info.clock_ms
         {
             // DDNet subtracts whole elapsed seconds from the limit.

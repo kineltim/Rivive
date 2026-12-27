@@ -629,6 +629,90 @@ impl App {
         Ok(())
     }
 
+    fn classic_buttons(
+        &self,
+        observer: bool,
+        watching: bool,
+        blocks: &TeamButtonBlocks,
+        mut item: impl FnMut(f32, f32, &str, MenuAction, Option<&str>),
+    ) {
+        use MenuAction::*;
+        let tr = language(self.ru);
+        let snap = self.active_client().snapshot();
+        let teams = snap.and_then(|s| s.round_info()).is_some_and(|r| r.teams);
+        let lock = if self.controls.spec_lock {
+            tr("Unlock view", "Отпустить")
+        } else {
+            tr("Lock view", "Закрепить")
+        };
+        if observer {
+            if teams && blocks.join.is_none() {
+                item(0., 99., tr("Red", "Красные"), Join(0), None);
+                item(105., 90., tr("Blue", "Синие"), Join(1), None);
+                item(201., 95., tr("Free view", "Свободно"), Follow(-1), None);
+            } else {
+                item(
+                    0.,
+                    140.,
+                    tr("Join game", "Войти в игру"),
+                    ChangeTeam,
+                    blocks.join.as_deref(),
+                );
+                item(
+                    146.,
+                    150.,
+                    tr("Free view", "Своб. камера"),
+                    Follow(-1),
+                    None,
+                );
+            }
+            item(302., 115., lock, Pause, None);
+            return;
+        }
+        let local = snap.and_then(|s| Some((s, s.local_id()?)));
+        let ready = local
+            .and_then(|(s, id)| s.appearance7(id))
+            .is_some_and(|(_, flags)| flags & 8 != 0);
+        item(
+            0.,
+            140.,
+            tr("Spectate", "В зрители"),
+            ChangeTeam,
+            blocks.join.as_deref(),
+        );
+        item(
+            146.,
+            140.,
+            if ready {
+                tr("Unready", "Не готов")
+            } else {
+                tr("Ready", "Готов")
+            },
+            Ready,
+            None,
+        );
+        if watching {
+            item(292., 125., lock, Pause, None);
+        } else if teams {
+            let red = local
+                .and_then(|(s, id)| s.get(PLAYER_INFO, id))
+                .is_some_and(|p| p[2] == 0);
+            item(
+                292.,
+                125.,
+                if red {
+                    tr("Join blue", "В синие")
+                } else {
+                    tr("Join red", "В красные")
+                },
+                Join(i32::from(red)),
+                blocks.switch.as_deref(),
+            );
+        } else {
+            item(292., 125., tr("Players", "Игроки"), ShowPlayers, None);
+        }
+    }
+
     fn game_page(&self, c: &Canvas, m: Vec2, observer: bool, watching: bool) -> Option<MenuAction> {
         use MenuAction::*;
         let tr = language(self.ru);
@@ -673,7 +757,11 @@ impl App {
                 action = Some(cmd);
             }
         };
-        if observer {
+        if client.classic7() {
+            self.classic_buttons(observer, watching, &blocks, |x, w, label, cmd, disabled| {
+                item(left + x, w, label, cmd, disabled)
+            });
+        } else if observer {
             item(
                 left,
                 144.,
@@ -746,8 +834,11 @@ impl App {
         let tr = language(self.ru);
         let c = &renderer.canvas;
         let mut action = None;
-        let mut item = |r, label, cmd| {
-            if button(&self.keys, c, r, label, m, false) {
+        let mut item = |r: Rect, label: &str, cmd, reason: Option<&str>| {
+            if let Some(reason) = reason {
+                c.rounded(r, 7., WHITE.with_alpha(0.035));
+                center(c, reason, r.x + r.w * 0.5, r.y + 26., 17, ui::MUTED);
+            } else if button(&self.keys, c, r, label, m, false) {
                 action = Some(cmd);
             }
         };
@@ -781,71 +872,23 @@ impl App {
         };
         let client = self.active_client();
         let blocks = client_team_button_blocks(client, observer, self.ru);
-        let join_block = blocks.join.as_deref();
-        let classic = client.classic7();
-        let snap = client.snapshot();
-        let teams = classic && snap.and_then(|s| s.round_info()).is_some_and(|r| r.teams);
-        let disabled = |r: Rect, label| {
-            c.rounded(r, 7., WHITE.with_alpha(0.035));
-            center(c, label, r.x + r.w * 0.5, r.y + 26., 17, ui::MUTED);
-        };
         let first = Rect::new(33., 81., 140., 40.);
         let second = Rect::new(179., 81., 140., 40.);
         let last = Rect::new(325., 81., 125., 40.);
-        if observer && teams && join_block.is_none() {
-            item(Rect::new(33., 81., 99., 40.), tr("Red", "Красные"), Join(0));
-            item(Rect::new(138., 81., 90., 40.), tr("Blue", "Синие"), Join(1));
-            item(
-                Rect::new(234., 81., 95., 40.),
-                tr("Free view", "Свободно"),
-                Follow(-1),
-            );
-            item(Rect::new(335., 81., 115., 40.), lock, Pause);
+        if client.classic7() {
+            self.classic_buttons(observer, watching, &blocks, |x, w, label, cmd, reason| {
+                item(Rect::new(33. + x, 81., w, 40.), label, cmd, reason)
+            });
         } else {
-            if let Some(reason) = join_block {
-                disabled(first, reason);
-            } else {
-                item(first, team, ChangeTeam);
-            }
+            item(first, team, ChangeTeam, blocks.join.as_deref());
             if observer {
-                item(second, tr("Free view", "Своб. камера"), Follow(-1));
-            } else if classic {
-                let ready = snap.is_some_and(|s| {
-                    s.local_id()
-                        .and_then(|id| s.appearance7(id))
-                        .is_some_and(|(_, flags)| flags & 8 != 0)
-                });
-                item(
-                    second,
-                    if ready {
-                        tr("Unready", "Не готов")
-                    } else {
-                        tr("Ready", "Готов")
-                    },
-                    Ready,
-                );
+                item(second, tr("Free view", "Своб. камера"), Follow(-1), None);
             } else {
-                item(second, spec, Spectate);
+                item(second, spec, Spectate, None);
             }
-            if teams && !observer && !watching {
-                let red = snap.is_some_and(|s| {
-                    s.local_id()
-                        .and_then(|id| s.get(PLAYER_INFO, id))
-                        .is_some_and(|p| p[2] == 0)
-                });
-                if let Some(reason) = blocks.switch.as_deref() {
-                    disabled(last, reason);
-                } else if red {
-                    item(last, tr("Join blue", "В синие"), Join(1));
-                } else {
-                    item(last, tr("Join red", "В красные"), Join(0));
-                }
-            } else if classic && !watching {
-                item(last, tr("Players", "Игроки"), ShowPlayers);
-            } else {
-                item(last, lock, Pause);
-            }
+            item(last, lock, Pause, None);
         }
+        let mut item = |r, label, cmd| item(r, label, cmd, None);
         item(Rect::new(456., 81., 142., 40.), record, Record);
         item(Rect::new(604., 81., 203., 40.), dummy, Dummy);
         item(
@@ -1521,10 +1564,8 @@ impl App {
             }
         }
         let page_action = match self.pause.tab {
-            Tab::Game if !self.active_client().classic7() => {
-                self.game_page(c, m, observer, watching)
-            }
-            Tab::Game | Tab::Shortcuts => self.shortcuts_page(renderer, m, observer, watching),
+            Tab::Game => self.game_page(c, m, observer, watching),
+            Tab::Shortcuts => self.shortcuts_page(renderer, m, observer, watching),
             Tab::Browser => {
                 ui::browser(renderer, self, m);
                 if self.keys.pressed(KeyCode::F2) {
