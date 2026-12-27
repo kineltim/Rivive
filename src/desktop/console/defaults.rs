@@ -23,7 +23,7 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         v["cl_menu_map"] = json!(settings::Theme::default().name);
         v["cl_background_entities"] = json!("");
         v["cl_languagefile"] = json!("");
-        v["gfx_backend"] = json!("Vulkan");
+        v["gfx_backend"] = json!(vulkan::Backend::default().name);
         v["gfx_gpu_name"] = json!("auto");
         v["ui_server_address"] = json!("127.0.0.1:8303");
         v["password"] = json!("");

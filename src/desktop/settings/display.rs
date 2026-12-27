@@ -1,6 +1,7 @@
 //! Window sizes are physical pixels. Borderless fullscreen uses the selected
 //! display's desktop mode, so changing a window preset never changes its Hz.
 use super::*;
+use crate::desktop::vulkan::Backend;
 use winit::{
     dpi::PhysicalSize,
     monitor::{MonitorHandle, VideoModeHandle},
@@ -21,6 +22,11 @@ pub(in crate::desktop) struct Display {
     last_fullscreen: i32,
     pub(in crate::desktop) wayland: bool,
     pub(in crate::desktop) gpu_name: String,
+    pub(in crate::desktop) backend: Backend,
+    pub(in crate::desktop) active_backend: Backend,
+    pub(in crate::desktop) startup_backend: Backend,
+    pub(in crate::desktop) startup_samples: i32,
+    pub(in crate::desktop) startup_gpu: String,
     pub(in crate::desktop) active_gpu: String,
     pub(in crate::desktop) adapters: Vec<String>,
     warning: String,
@@ -228,11 +234,49 @@ impl App {
             3 => 2,
             _ => usize::from(self.options.gfx_borderless != 0),
         };
-        let renderer = tr("Vulkan - default", "Vulkan - по умолчанию");
-        for (i, (y, label)) in [(64., labels[current]), (284., renderer)]
-            .into_iter()
-            .enumerate()
+        let default_label = format!(
+            "{} - {}",
+            Backend::default().name,
+            tr("default", "по умолчанию")
+        );
+        let backend_label = |backend: Backend| {
+            if backend == Backend::default() {
+                default_label.as_str()
+            } else {
+                backend.name
+            }
+        };
+        let renderer = backend_label(self.display.backend);
+        // The adapter list starts with "auto" and belongs to the active API.
+        let show_gpu =
+            self.display.adapters.len() > 2 && self.display.backend == self.display.active_backend;
+        let selected_backend = Backend::ALL
+            .iter()
+            .position(|b| *b == self.display.backend)
+            .unwrap_or_default();
+        let selected_gpu = self
+            .display
+            .adapters
+            .iter()
+            .position(|name| name == &self.display.gpu_name)
+            .unwrap_or_default();
+        let gpu_label = if selected_gpu == 0 {
+            tr("Automatic", "Автоматически")
+        } else {
+            self.display.gpu_name.as_str()
+        };
+        let gpu_label = fit(c, gpu_label, width - 52., 16);
+        for (i, (y, label)) in [
+            (64., labels[current]),
+            (284., renderer),
+            (362., gpu_label.as_str()),
+        ]
+        .into_iter()
+        .enumerate()
         {
+            if i == 2 && !show_gpu {
+                continue;
+            }
             let b = Rect::new(left, y, width, 24.);
             c.rounded(
                 b,
@@ -248,7 +292,65 @@ impl App {
             );
             ui::Icon::Dropdown.draw(c, vec2(left + width - 13., y + 12.), 12, WHITE);
             if click && b.contains(pointer) {
-                self.settings.video_menu = Some((i, if i == 0 { current } else { 0 }));
+                self.settings.video_menu = Some((i, [current, selected_backend, selected_gpu][i]));
+            }
+        }
+        if show_gpu {
+            let heading = tr("Graphics card", "Видеокарта");
+            c.outlined(
+                heading,
+                left + (width - c.width(heading, 19)) / 2.,
+                355.,
+                19,
+                WHITE,
+            );
+        }
+        let status = format!(
+            "{}: {}  /  {}  /  {}x MSAA",
+            tr("Active", "Сейчас"),
+            self.display.active_backend.name,
+            self.display.active_gpu,
+            c.gpu.samples
+        );
+        c.outlined(&fit(c, &status, width - 8., 14), left + 4., 414., 14, MUTED);
+        if self.display.startup_backend != self.display.active_backend {
+            c.outlined(
+                if std::env::var_os("RIVIVE_BACKEND").is_some() {
+                    tr(
+                        "Renderer set via RIVIVE_BACKEND",
+                        "Рендерер задан через RIVIVE_BACKEND",
+                    )
+                } else {
+                    tr("Using fallback renderer", "Используется резервный рендерер")
+                },
+                left + 4.,
+                434.,
+                14,
+                PINK,
+            );
+        }
+        if self.display.backend != self.display.startup_backend
+            || samples != self.display.startup_samples
+            || self.display.gpu_name != self.display.startup_gpu
+        {
+            let b = Rect::new(left, 449., width, 28.);
+            if self.options.cl_save_settings == 0 {
+                c.outlined(
+                    tr("Settings saving disabled", "Сохранение настроек отключено"),
+                    left + 4.,
+                    468.,
+                    15,
+                    PINK,
+                );
+            } else if appearance::small_button(
+                c,
+                b,
+                tr("Restart to apply", "Перезапустить для применения"),
+                pointer,
+            ) && click
+            {
+                self.console.restart = true;
+                self.console.quit = true;
             }
         }
         let x = left + width + 12.;
@@ -361,12 +463,9 @@ impl App {
             }
         }
         if let Some((i, selected)) = menu {
-            let choices = if i == 0 {
-                labels.as_slice()
-            } else {
-                std::slice::from_ref(&renderer)
-            };
-            let last = choices.len() - 1;
+            let count = [labels.len(), Backend::ALL.len(), d.adapters.len().max(1)][i];
+            let last = count - 1;
+            let selected = selected.min(last);
             let selected = if self.keys.pressed(KeyCode::Home) {
                 0
             } else if self.keys.pressed(KeyCode::End) {
@@ -379,30 +478,45 @@ impl App {
                 selected
             };
             self.settings.video_menu = (!(click || self.keys.enter())).then_some((i, selected));
-            let top = if i == 0 { 88. } else { 308. };
+            let top = [88., 308., 386.][i];
+            let shown = count.min(12);
+            let start = selected.saturating_sub(shown - 1);
             c.rounded(
-                Rect::new(
-                    left - 4.,
-                    top - 2.,
-                    width + 8.,
-                    choices.len() as f32 * 24. + 6.,
-                ),
+                Rect::new(left - 4., top - 2., width + 8., shown as f32 * 24. + 6.),
                 6.,
                 Color::from_hex(0x262626),
             );
-            for (j, &label) in choices.iter().enumerate() {
-                let b = Rect::new(left, top + 24. * j as f32, width, 24.);
+            for j in start..start + shown {
+                let label = match i {
+                    0 => labels[j],
+                    1 => backend_label(Backend::ALL[j]),
+                    _ if j == 0 => tr("Automatic", "Автоматически"),
+                    _ => &self.display.adapters[j],
+                };
+                let b = Rect::new(left, top + 24. * (j - start) as f32, width, 24.);
                 let hot = b.contains(m);
                 if hot || selected == j {
                     c.rounded(b, 4., WHITE.with_alpha(if hot { 0.35 } else { 0.2 }));
                 }
-                if i == 1 || j == current {
+                if j == [current, selected_backend, selected_gpu][i] {
                     c.outlined("\u{f00c}", b.x + 6., b.y + 17., 13, WHITE);
                 }
-                c.outlined(label, b.x + 28., b.y + 18., 16, WHITE);
-                if i == 0 && (click && hot || !click && self.keys.enter() && selected == j) {
-                    self.set_row("gfx_borderless", i32::from(j == 1));
-                    self.set_row("gfx_fullscreen", [0, 0, 3, 2, 1][j]);
+                c.outlined(
+                    &fit(c, label, width - 34., 16),
+                    b.x + 28.,
+                    b.y + 18.,
+                    16,
+                    WHITE,
+                );
+                if click && hot || !click && self.keys.enter() && selected == j {
+                    if i == 0 {
+                        self.set_row("gfx_borderless", i32::from(j == 1));
+                        self.set_row("gfx_fullscreen", [0, 0, 3, 2, 1][j]);
+                    } else if i == 1 {
+                        self.display.backend = Backend::ALL[j];
+                    } else if let Some(name) = self.display.adapters.get(j) {
+                        self.display.gpu_name.clone_from(name);
+                    }
                 }
             }
         }

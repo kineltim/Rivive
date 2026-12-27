@@ -37,6 +37,7 @@ pub(super) struct Live {
     levels: audio::Levels,
     options: settings::Options,
     background: String,
+    backend: crate::desktop::vulkan::Backend,
     gpu_name: String,
     zoom: f32,
     ru: bool,
@@ -50,6 +51,7 @@ impl Live {
         app.options = self.options;
         let _ = app.entity_background.select(&self.background);
         app.display.gpu_name = self.gpu_name;
+        app.display.backend = self.backend;
         app.ru = self.ru;
         self.progress
     }
@@ -156,6 +158,7 @@ impl Dialog {
                 levels: app.levels,
                 options: app.options.clone(),
                 background: app.entity_background.name.clone(),
+                backend: app.display.active_backend,
                 gpu_name: app.display.gpu_name.clone(),
                 zoom: app.zoom,
                 ru: app.ru,

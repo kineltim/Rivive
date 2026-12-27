@@ -1,16 +1,66 @@
-//! Vulkan-only device, texture uploads and one ordered render pass per frame.
+//! Shared wgpu device, texture uploads and one ordered render pass per frame.
 use anyhow::{Context, Result, bail, ensure};
 use glam::Vec2;
 use std::{ops::Range, sync::Arc};
 use wgpu::{self as gpu, util::DeviceExt};
 use winit::window::Window;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Backend {
+    pub name: &'static str,
+    api: gpu::Backends,
+}
+
+impl Backend {
+    pub const ALL: &'static [Self] = &[
+        #[cfg(target_os = "macos")]
+        Self {
+            name: "Metal",
+            api: gpu::Backends::METAL,
+        },
+        #[cfg(not(target_os = "macos"))]
+        Self {
+            name: "Vulkan",
+            api: gpu::Backends::VULKAN,
+        },
+        #[cfg(windows)]
+        Self {
+            name: "DirectX 12",
+            api: gpu::Backends::DX12,
+        },
+        #[cfg(not(target_os = "macos"))]
+        Self {
+            name: "OpenGL",
+            api: gpu::Backends::GL,
+        },
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = match name.trim().to_ascii_lowercase().as_str() {
+            "auto" | "default" => return Some(Self::default()),
+            "gl" | "gles" | "opengles" => "OpenGL",
+            "dx12" | "d3d12" | "directx12" => "DirectX 12",
+            "vk" => "Vulkan",
+            _ => name.trim(),
+        };
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|b| b.name.eq_ignore_ascii_case(name))
+    }
+}
+impl Default for Backend {
+    fn default() -> Self {
+        Self::ALL[0]
+    }
+}
+
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct Vertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
-    pub color: [f32; 4],
+    pub color: [u8; 4],
 }
 
 pub struct Texture {
@@ -73,6 +123,7 @@ struct Swapchain {
     fast: gpu::PresentMode,
 }
 pub struct Gpu {
+    pub(super) backend: Backend,
     pub adapter_name: String,
     pub adapters: Vec<String>,
     pub device: gpu::Device,
@@ -108,28 +159,67 @@ fn buffers(device: &gpu::Device, quads: u32) -> (gpu::Buffer, gpu::Buffer) {
     (vertices, indices)
 }
 impl Gpu {
+    #[cfg(test)]
     pub fn new(window: Option<Arc<Window>>) -> Result<Self> {
-        Self::with_adapter(window, "auto", 0)
+        Self::with_adapter(window, Backend::default(), "auto", 0)
     }
-    pub fn with_adapter(
+    pub(super) fn with_adapter(
         window: Option<Arc<Window>>,
+        selected: Backend,
         preferred: &str,
         requested: u32,
     ) -> Result<Self> {
+        let selected = match std::env::var("RIVIVE_BACKEND") {
+            Ok(value) => Backend::parse(&value).context("invalid RIVIVE_BACKEND")?,
+            Err(_) => selected,
+        };
+        let mut errors = Vec::new();
+        for backend in
+            std::iter::once(selected).chain(Backend::ALL.iter().copied().filter(|&b| b != selected))
+        {
+            let mut attempt = |name, samples| {
+                Self::open(window.clone(), backend, name, samples).map_err(|e| {
+                    let message = format!("{}: {e:#}", backend.name);
+                    eprintln!("{message}");
+                    errors.push(message);
+                })
+            };
+            if let Ok(gpu) = attempt(preferred, requested) {
+                return Ok(gpu);
+            }
+            if (preferred != "auto" || requested > 1)
+                && let Ok(gpu) = attempt("auto", 0)
+            {
+                return Ok(gpu);
+            }
+        }
+        bail!("No graphics backend available: {}", errors.join("; "))
+    }
+    fn open(
+        window: Option<Arc<Window>>,
+        backend: Backend,
+        preferred: &str,
+        requested: u32,
+    ) -> Result<Self> {
+        let api = backend.api;
+        let label = backend.name;
         let instance = gpu::Instance::new(gpu::InstanceDescriptor {
-            backends: gpu::Backends::VULKAN,
-            ..gpu::InstanceDescriptor::new_without_display_handle()
+            backends: api,
+            ..window
+                .as_ref()
+                .map_or_else(gpu::InstanceDescriptor::new_without_display_handle, |w| {
+                    gpu::InstanceDescriptor::new_with_display_handle(Box::new(w.clone()))
+                })
         });
         let surface = window
             .as_ref()
             .map(|w| instance.create_surface(w.clone()))
             .transpose()
-            .context("creating Vulkan window surface")?;
-        let available: Vec<_> =
-            pollster::block_on(instance.enumerate_adapters(gpu::Backends::VULKAN))
-                .into_iter()
-                .filter(|a| surface.as_ref().is_none_or(|s| a.is_surface_supported(s)))
-                .collect();
+            .context("creating window surface")?;
+        let available: Vec<_> = pollster::block_on(instance.enumerate_adapters(api))
+            .into_iter()
+            .filter(|a| surface.as_ref().is_none_or(|s| a.is_surface_supported(s)))
+            .collect();
         let mut adapters = vec!["auto".to_owned()];
         for a in &available {
             let name = a.get_info().name;
@@ -144,40 +234,44 @@ impl Gpu {
             selected
         } else {
             if preferred != "auto" {
-                eprintln!("Vulkan device {preferred} unavailable, selecting automatically");
+                eprintln!("{label} device {preferred} unavailable, selecting automatically");
             }
             pollster::block_on(instance.request_adapter(&gpu::RequestAdapterOptions {
                 compatible_surface: surface.as_ref(),
                 power_preference: gpu::PowerPreference::HighPerformance,
                 ..Default::default()
             }))
-            .context("No compatible Vulkan adapter. Check the Vulkan driver and display server")?
+            .context("No compatible adapter. Check the driver and display server")?
         };
         let info = adapter.get_info();
-        ensure!(info.backend == gpu::Backend::Vulkan, "Vulkan required");
         eprintln!(
-            "Rivive Vulkan: {} ({}, {})",
+            "Rivive {label}: {} ({}, {})",
             info.name, info.driver, info.driver_info
         );
         let native_formats =
             adapter.features() & gpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
-        let (device, queue) = pollster::block_on(adapter.request_device(&gpu::DeviceDescriptor {
-            label: Some("Rivive Vulkan"),
-            required_features: if requested > 1 {
-                native_formats
-            } else {
-                gpu::Features::empty()
-            },
-            ..Default::default()
-        }))
-        .context("Vulkan device initialization failed")?;
+        let (device, queue) = pollster::block_on(
+            adapter.request_device(&gpu::DeviceDescriptor {
+                label: Some(label),
+                required_limits: gpu::Limits::downlevel_webgl2_defaults()
+                    .using_resolution(adapter.limits())
+                    .using_alignment(adapter.limits()),
+                required_features: if requested > 1 {
+                    native_formats
+                } else {
+                    gpu::Features::empty()
+                },
+                ..Default::default()
+            }),
+        )
+        .context("device initialization failed")?;
         let mut format = gpu::TextureFormat::Rgba8Unorm;
         let surface = if let Some((surface, window)) = surface.zip(window) {
             let size = window.inner_size();
             let caps = surface.get_capabilities(&adapter);
             let mut config = surface
                 .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-                .context("Vulkan presentation unavailable")?;
+                .context("presentation unavailable")?;
             format = caps
                 .formats
                 .iter()
@@ -223,12 +317,13 @@ impl Gpu {
             })
             .unwrap_or(1);
         if requested > 1 {
-            eprintln!("Vulkan MSAA: requested {requested}, using {samples}");
+            eprintln!("{label} MSAA: requested {requested}, using {samples}");
         }
+        let validation = device.push_error_scope(gpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(gpu::include_wgsl!("canvas.wgsl"));
         let tile_attrs =
             gpu::vertex_attr_array![0=>Sint32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
-        let quad_attrs = gpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x4];
+        let quad_attrs = gpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4];
         let make_pipeline = |tiles: bool| {
             device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
                 label: Some("Rivive 2D"),
@@ -278,6 +373,9 @@ impl Gpu {
         };
         let pipeline = make_pipeline(false);
         let tile_pipeline = make_pipeline(true);
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            bail!("2D pipeline unavailable: {error}");
+        }
         let tile_instances = device.create_buffer(&gpu::BufferDescriptor {
             label: Some("Tile layer transforms"),
             size: (8192 * size_of::<TileInstance>()) as u64,
@@ -298,6 +396,7 @@ impl Gpu {
         let sampler = sampler(gpu::AddressMode::ClampToEdge);
         let (vertices, indices) = buffers(&device, 4096);
         Ok(Self {
+            backend,
             adapter_name: info.name,
             samples,
             multisampled: None,
@@ -448,7 +547,7 @@ impl Gpu {
                 surface.dirty = true;
                 return Ok(());
             }
-            Status::Validation => bail!("Vulkan surface validation failed"),
+            Status::Validation => bail!("{} surface validation failed", self.backend.name),
         };
         let view = target.texture.create_view(&Default::default());
         let window = surface.window.clone();
@@ -513,6 +612,7 @@ impl Gpu {
             });
             pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
             let mut pipeline = None;
+            let mut bound = None;
             let mut clip = None;
             for b in &frame.batches {
                 let tile = b.tile.is_some();
@@ -531,13 +631,17 @@ impl Gpu {
                         },
                     );
                     pipeline = Some(tile);
+                    bound = None;
                 }
                 if clip != Some(b.clip) {
                     let [x, y, w, h] = b.clip;
                     pass.set_scissor_rect(x, y, w, h);
                     clip = Some(b.clip);
                 }
-                pass.set_bind_group(0, &b.binding, &[]);
+                if bound != Some(&b.binding) {
+                    pass.set_bind_group(0, &b.binding, &[]);
+                    bound = Some(&b.binding);
+                }
                 if let Some(i) = b.tile {
                     pass.draw(b.indices.clone(), i..i + 1);
                 } else {
@@ -663,19 +767,21 @@ impl Capture {
 /// Set RIVIVE_BENCH_DEMO to an existing local demo with the map embedded.
 #[cfg(test)]
 #[test]
-#[ignore = "opt-in Vulkan performance test"]
+#[ignore = "opt-in graphics performance test"]
 fn benchmark_demo_frames() -> Result<()> {
     use super::{App, Canvas, Config, Renderer};
     use std::{
         path::Path,
         time::{Duration, Instant},
     };
-    let Some(path) = std::env::var_os("RIVIVE_BENCH_DEMO") else {
-        return Ok(());
-    };
+    let path = std::env::var_os("RIVIVE_BENCH_DEMO")
+        .unwrap_or_else(|| "tests/fixtures/ddnet7_81a2cb137.demo".into());
     let size = Vec2::new(1280., 800.);
     let mut app = App::new(size, Config::default(), None, true);
     let mut renderer = Renderer::new(Canvas::new(Gpu::new(None)?, size)?)?;
+    if let Ok(api) = std::env::var("RIVIVE_BACKEND") {
+        assert_eq!(Some(renderer.canvas.gpu.backend), Backend::parse(&api));
+    }
     let target = Capture::new(&renderer.canvas.gpu, 1280, 800)?;
     app.open_demo(Path::new(&path))?;
     let c = app.client.as_mut().unwrap();

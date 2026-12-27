@@ -291,7 +291,7 @@ jobs:
           cargo test --locked --release --test demo -- --ignored --nocapture
 
   vulkan-benchmark:
-    name: Software Vulkan benchmark_demo_frames
+    name: Software Vulkan and OpenGL benchmark_demo_frames
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -305,6 +305,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
             mold \
+            libegl1 \
+            libegl-mesa0 \
+            libgl1-mesa-dri \
             libasound2-dev \
             libudev-dev \
             libdbus-1-dev \
@@ -318,4 +321,12 @@ jobs:
           cache-on-failure: true
 
       - name: Run benchmark_demo_frames (lavapipe)
+        env:
+          RIVIVE_BACKEND: Vulkan
+        run: cargo test --locked --release --bin rivive benchmark_demo_frames -- --ignored --nocapture
+
+      - name: Run benchmark_demo_frames (llvmpipe)
+        env:
+          RIVIVE_BACKEND: OpenGL
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: cargo test --locked --release --bin rivive benchmark_demo_frames -- --ignored --nocapture

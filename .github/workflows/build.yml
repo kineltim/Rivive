@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libdbus-1-dev
-      - name: Build Vulkan client
+      - name: Build desktop client
         env:
           RIVIVE_DISCORD_APP_ID: ${{ vars.RIVIVE_DISCORD_APP_ID }}
         run: cargo build --locked --release --bin rivive
@@ -98,9 +98,9 @@ jobs:
             --title "Rivive ${GITHUB_REF_NAME#v} (альфа-тест)" \
             --notes '**Альфа-тест.** Клиент в разработке. Возможны ошибки и неполная совместимость с DDNet.
 
-          Распакуйте архив для своей системы. Для графики нужен драйвер с поддержкой Vulkan.
+          Распакуйте архив для своей системы. Доступны Vulkan и OpenGL, на Windows также DirectX 12.
 
           * **Windows x64:** запустите `Rivive/rivive.exe`. Если отсутствует `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-          * **Linux x64:** запустите `./Rivive/rivive`. Нужны glibc, ALSA, libudev, D-Bus и загрузчик Vulkan.
+          * **Linux x64:** запустите `./Rivive/rivive`. Нужны glibc, ALSA, libudev, D-Bus и драйвер Vulkan или OpenGL с EGL.
 
           Контрольные суммы обоих архивов находятся в `SHA256SUMS.txt`.'

@@ -23,7 +23,7 @@ flate2 = "1"
 sha2 = "0.10"
 md-5 = "0.10"
 uuid = { version = "1", features = ["v4"] }
-wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "dx12", "metal", "wgsl"], optional = true }
 winit = { version = "0.30", optional = true }
 pollster = { version = "0.4", optional = true }
 glam = { version = "0.30", optional = true }

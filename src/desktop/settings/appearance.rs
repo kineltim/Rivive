@@ -72,10 +72,10 @@ const HUD_RIGHT: &[(&str, &str)] = &[
 
 impl App {
     pub(super) fn sound_page(&mut self, c: &Canvas, m: Vec2, left: f32, right: f32) {
-        if self.keys.pressed(KeyCode::PageDown) {
-            self.settings.page = 1;
-        } else if self.keys.pressed(KeyCode::PageUp) {
+        if self.muted || self.keys.pressed(KeyCode::PageUp) {
             self.settings.page = 0;
+        } else if self.keys.pressed(KeyCode::PageDown) {
+            self.settings.page = 1;
         }
         let mut y = 64.;
         for row in rows(self, 7, 0) {
@@ -89,13 +89,122 @@ impl App {
             if row.max > 1 {
                 y += 6.;
             }
-            self.appearance_row(c, m, &row, Rect::new(left, y, right - left, 24.), row.label);
+            self.sound_row(c, m, &row, Rect::new(left, y, right - left, 24.));
             if self.muted {
                 self.settings.page = 0;
                 break;
             }
             y += 24.;
         }
+    }
+
+    fn sound_row(&mut self, c: &Canvas, m: Vec2, row: &Row, rect: Rect) {
+        if self.settings.values.is_null() {
+            self.settings.values = prefs::Preferences::panel(self);
+        }
+        let data = &self.settings.values[row.key];
+        let Some(value) = data
+            .as_i64()
+            .map(|n| n as i32)
+            .or_else(|| data.as_bool().map(i32::from))
+        else {
+            return;
+        };
+        // DDNet's 600-unit UI is rendered on a 720-unit canvas.
+        let Rect { x, y, w, .. } = rect;
+        let hot = rect.contains(m);
+        if row.max == 1 {
+            let alpha = if hot && self.keys.left_down() {
+                0.125
+            } else if hot {
+                0.375
+            } else {
+                0.25
+            };
+            c.rounded(
+                Rect::new(x + 2.4, y + 2.4, 19.2, 19.2),
+                3.6,
+                WHITE.with_alpha(alpha),
+            );
+            if value != 0 {
+                for (width, color) in [(4., BLACK.with_alpha(0.5)), (2.4, WHITE)] {
+                    for d in [-5., 5.] {
+                        c.draw_line(x + 7., y + 12. - d, x + 17., y + 12. + d, width, color);
+                    }
+                }
+            }
+            c.outlined(&fit(c, row.label, w - 30., 15), x + 30., y + 17., 15, WHITE);
+            if hot && self.keys.clicked() {
+                self.set_row(row.key, 1 - value);
+            }
+            return;
+        }
+
+        let editing = self
+            .settings
+            .number
+            .is_some_and(|(key, _, _)| key == row.key);
+        let title = if editing {
+            format!("{}: {}", row.label, self.settings.draft)
+        } else {
+            let suffix = if row.max == 100 { "%" } else { "" };
+            format!("{}: {value}{suffix}", row.label)
+        };
+        let half = w * 0.5 - 6.;
+        c.outlined(
+            &fit(c, &title, half, 15),
+            x,
+            y + 17.,
+            15,
+            if editing { MINT } else { WHITE },
+        );
+        let rail = Rect::new(x + w - half, y + 6., half, 12.);
+        let width = 39.6;
+        let travel = rail.w - width;
+        let handle_x = rail.x + travel * row.fraction(value);
+        let over_handle = Rect::new(handle_x - 3.6, y + 1.2, width + 7.2, 21.6).contains(m);
+        let over_rail = rail.contains(m);
+        if self.keys.clicked() {
+            if over_handle || over_rail {
+                // Keep the grab point when dragging; center on clicks elsewhere on the rail.
+                let offset = if over_handle {
+                    m.x - handle_x
+                } else {
+                    width * 0.5
+                };
+                self.settings.sound_grab_offset = offset;
+                self.settings.drag = Some((row.key, 0));
+            } else if hot && m.x < x + half {
+                self.settings.number = Some((row.key, row.min, row.max));
+                self.settings.draft = value.to_string();
+                self.selected = true;
+            }
+        }
+        let drag = self.settings.drag.filter(|&(key, _)| key == row.key);
+        if drag.is_some() {
+            let next = row.absolute((m.x - rail.x - self.settings.sound_grab_offset) / travel);
+            if next != value {
+                self.set_row(row.key, next);
+            }
+        }
+        let grow = if over_handle || drag.is_some() {
+            1.8
+        } else {
+            0.
+        };
+        let shade = if drag.is_some() {
+            0.9
+        } else if over_rail || over_handle {
+            1.
+        } else {
+            0.8
+        };
+        c.rounded(rail, 6., WHITE.with_alpha(0.25));
+        c.rounded(
+            Rect::new(handle_x, rail.y - grow, width, rail.h + 2. * grow),
+            6.,
+            Color([shade, shade, shade, 1.]),
+        );
     }
 
     pub(super) fn appearance_row(

@@ -57,7 +57,7 @@ impl Session {
         let window = Arc::new(
             event_loop.create_window(
                 Window::default_attributes()
-                    .with_title("Rivive - DDNet Rust (Vulkan) - Alpha")
+                    .with_title("Rivive - DDNet Rust - Alpha")
                     .with_inner_size(LogicalSize::new(1280, 800))
                     .with_min_inner_size(LogicalSize::new(480, 320)),
             )?,
@@ -65,17 +65,16 @@ impl Session {
         let size = window.inner_size();
         let size = vec2(size.width as f32, size.height as f32).max(Vec2::ONE);
         let prefs = prefs::Preferences::load();
-        let gpu =
-            vulkan::Gpu::with_adapter(Some(window.clone()), prefs.gpu_name(), prefs.samples())
-                .or_else(|e| {
-                    if prefs.gpu_name() == "auto" && prefs.samples() <= 1 {
-                        return Err(e);
-                    }
-                    eprintln!(
-                        "Vulkan initialization failed for selected GPU ({e:#}), retrying with auto"
-                    );
-                    vulkan::Gpu::new(Some(window.clone()))
-                })?;
+        let gpu = vulkan::Gpu::with_adapter(
+            Some(window.clone()),
+            prefs.backend(),
+            prefs.gpu_name(),
+            prefs.samples(),
+        )?;
+        window.set_title(&format!(
+            "Rivive - DDNet Rust ({}) - Alpha",
+            gpu.backend.name
+        ));
         let mut renderer = Renderer::new(Canvas::new(gpu, size)?)?;
         let mut app = App::new(size, config, server.as_deref(), muted);
         if let Err(e) = demos::init_directories() {
@@ -85,8 +84,14 @@ impl Session {
         renderer.load_custom(&mut app);
         prefs.apply(&mut app);
         app.console.start_logging(app.options.logappend != 0);
-        app.console
-            .debug(format!("Vulkan: {}", renderer.canvas.gpu.adapter_name));
+        app.display.active_backend = renderer.canvas.gpu.backend;
+        app.display.startup_backend = app.display.backend;
+        app.display.startup_gpu.clone_from(&app.display.gpu_name);
+        app.display.startup_samples = app.options.gfx_fsaa_samples;
+        app.console.debug(format!(
+            "{}: {}",
+            app.display.active_backend.name, renderer.canvas.gpu.adapter_name
+        ));
         app.display
             .adapters
             .clone_from(&renderer.canvas.gpu.adapters);
@@ -565,6 +570,7 @@ pub fn run(
         drop(runtime.session.take());
         std::process::Command::new(std::env::current_exe()?)
             .env_remove("RIVIVE_PASSWORD")
+            .env_remove("RIVIVE_BACKEND")
             .spawn()?;
     }
     Ok(())

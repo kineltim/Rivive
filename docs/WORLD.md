@@ -12,7 +12,7 @@
 
 | DDNet | Rust | Проверка сценария |
 | --- | --- | --- |
-| [`CEffects::AirJump`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L26) | [`snapshot_effects`](../src/client/effects.rs#L129) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2045) |
+| [`CEffects::AirJump`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L26) | [`snapshot_effects`](../src/client/effects.rs#L129) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2067) |
 | [`CEffects::DamageIndicator`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L52) | [`collect`](../src/client/effects.rs#L55) | [`freeze_seconds_jump_edges_damage_and_birthday`](../src/client/effects.rs#L258) |
 | [`CEffects::PowerupShine`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L57) | [`shine`](../src/desktop/draw/particles.rs#L404) | — |
 | [`CEffects::FreezingFlakes`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L80) | [`snow`](../src/desktop/draw/particles.rs#L372) | — |
@@ -20,9 +20,9 @@
 | [`CEffects::SmokeTrail`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L127) | [`trail`](../src/desktop/draw/particles.rs#L442) | [`projectile_streams_do_not_bridge_portals`](../src/desktop/draw/particles.rs#L692) |
 | [`CEffects::SkidTrail`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L147) | [`skid`](../src/desktop/draw/particles.rs#L430) | — |
 | [`CEffects::BulletTrail`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L176) | [`trail`](../src/desktop/draw/particles.rs#L442) | [`projectile_streams_do_not_bridge_portals`](../src/desktop/draw/particles.rs#L692) |
-| [`CEffects::PlayerSpawn`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L194) | [`event`](../src/desktop/draw/particles.rs#L229) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2045) |
-| [`CEffects::PlayerDeath`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L218) | [`event`](../src/desktop/draw/particles.rs#L229) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2045) |
-| [`CEffects::Confetti`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L274) | [`event`](../src/desktop/draw/particles.rs#L229) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2045) |
+| [`CEffects::PlayerSpawn`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L194) | [`event`](../src/desktop/draw/particles.rs#L229) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2067) |
+| [`CEffects::PlayerDeath`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L218) | [`event`](../src/desktop/draw/particles.rs#L229) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2067) |
+| [`CEffects::Confetti`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L274) | [`event`](../src/desktop/draw/particles.rs#L229) | [`effects_delayed_air_jump_and_finish`](../tests/weapons.rs#L2067) |
 | [`CEffects::Explosion`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L328) | [`event`](../src/desktop/draw/particles.rs#L229) | [`burst_sizes_and_expiration`](../src/desktop/draw/particles.rs#L639) |
 | [`CEffects::HammerHit`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L394) | [`event`](../src/desktop/draw/particles.rs#L229) | [`burst_sizes_and_expiration`](../src/desktop/draw/particles.rs#L639) |
 | [`CEffects::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/effects.cpp#L412) | [`begin`](../src/desktop/draw/particles.rs#L183) | [`emission_frequency_is_game_clock_based`](../src/desktop/draw/particles.rs#L603) |
@@ -52,7 +52,7 @@
 
 | DDNet | Rust | Проверка сценария |
 | --- | --- | --- |
-| [`CItems::RenderProjectile`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L22) | [`render_projectiles`](../src/physics/projectile.rs#L712) | [`portal_grenade`](../tests/weapons.rs#L1585) |
+| [`CItems::RenderProjectile`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L22) | [`render_projectiles`](../src/physics/projectile.rs#L712) | [`portal_grenade`](../tests/weapons.rs#L1607) |
 | [`CItems::RenderPickup`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L129) | [`sprites`](../src/desktop/draw/pickup.rs#L21) | [`freeze_heart_visible_before_contact`](../src/desktop/draw/pickup.rs#L122) |
 | [`CItems::RenderFlags`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L219) | [`flag_position`](../src/client/interpolation.rs#L197) | [`flag_drop_and_return_do_not_cross_the_map`](../src/client/interpolation.rs#L518) |
 | [`CItems::RenderFlag`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L228) | [`flag_position`](../src/client/interpolation.rs#L197) | [`flag_drop_and_return_do_not_cross_the_map`](../src/client/interpolation.rs#L518) |

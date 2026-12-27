@@ -802,7 +802,7 @@ mod tests {
             .gpu
             .device
             .poll(wgpu::PollType::wait_indefinitely())?;
-        println!("Rendered {count} maps on Vulkan");
+        println!("Rendered {count} maps on {}", canvas.gpu.backend.name);
         assert!(count > 0);
         Ok(())
     }
@@ -919,7 +919,8 @@ fn tile_shader_matches_cpu() -> Result<()> {
     }
     ensure!(checked > 0, "no maps");
     println!(
-        "Compared {checked} Vulkan tile and CPU reference frames, maximum mean channel error {worst:.5} / 255"
+        "Compared {checked} {} tile and CPU reference frames, maximum mean channel error {worst:.5} / 255",
+        c.gpu.backend.name
     );
     Ok(())
 }

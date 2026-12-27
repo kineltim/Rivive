@@ -1096,11 +1096,23 @@ impl App {
                     .print(format!("cl_menu_map  {}", self.menu_theme.name));
             }
             "gfx_backend" => {
-                ensure!(
-                    arg.is_empty() || binds::unquote(arg).eq_ignore_ascii_case("vulkan"),
-                    "Vulkan only"
-                );
-                self.console.print("gfx_backend  Vulkan");
+                if !arg.is_empty() {
+                    self.display.backend = vulkan::Backend::parse(binds::unquote(arg))
+                        .with_context(|| {
+                            format!(
+                                "Available: {}",
+                                vulkan::Backend::ALL
+                                    .iter()
+                                    .map(|b| b.name)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        })?;
+                }
+                self.console.print(format!(
+                    "gfx_backend  {}  (active: {})",
+                    self.display.backend.name, self.display.active_backend.name
+                ));
             }
             "gfx_gpu_name" => {
                 if !arg.is_empty() {

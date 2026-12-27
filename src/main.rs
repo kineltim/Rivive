@@ -154,7 +154,13 @@ fn main() -> Result<()> {
                     "Rivive {} (Alpha, DDNet 20.4, protocols 0.6 and 0.7, {})",
                     env!("CARGO_PKG_VERSION"),
                     if cfg!(feature = "desktop") {
-                        "Vulkan"
+                        if cfg!(windows) {
+                            "OpenGL, DirectX 12, Vulkan"
+                        } else if cfg!(target_os = "macos") {
+                            "Metal"
+                        } else {
+                            "OpenGL, Vulkan"
+                        }
                     } else {
                         "headless"
                     }
@@ -196,7 +202,7 @@ fn main() -> Result<()> {
     }
     #[cfg(feature = "desktop")]
     if let Some(dest) = render {
-        ensure!(!headless, "--render-demo requires the Vulkan renderer");
+        ensure!(!headless, "--render-demo requires the desktop renderer");
         return desktop::render_demo(
             config,
             demo.as_deref().context("missing input")?,

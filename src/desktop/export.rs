@@ -402,6 +402,7 @@ pub fn render_demo(
     let mut renderer = Renderer::new(Canvas::new(
         vulkan::Gpu::with_adapter(
             None,
+            app.display.backend,
             &app.display.gpu_name,
             app.options.gfx_fsaa_samples as u32,
         )?,

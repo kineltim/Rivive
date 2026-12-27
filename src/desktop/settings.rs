@@ -32,6 +32,7 @@ pub(super) struct Panel {
     page: usize,
     sub: usize,
     drag: Option<(&'static str, usize)>,
+    sound_grab_offset: f32,
     field: Option<usize>,
     flags: player::FlagList,
     skins: tee::SkinList,
@@ -633,7 +634,8 @@ impl App {
             text(
                 c,
                 &format!(
-                    "Vulkan     ·     {} × {}     ·     {} FPS     ·     {}",
+                    "{}     ·     {} × {}     ·     {} FPS     ·     {}",
+                    c.gpu.backend.name,
                     self.keys.size.x as i32,
                     self.keys.size.y as i32,
                     c.fps,

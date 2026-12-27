@@ -37,6 +37,12 @@ impl Preferences {
             .filter(|n| *n <= 64)
             .unwrap_or_default() as u32
     }
+    pub(super) fn backend(&self) -> super::vulkan::Backend {
+        self.0["gfx_backend"]
+            .as_str()
+            .and_then(super::vulkan::Backend::parse)
+            .unwrap_or_default()
+    }
     pub(super) fn gpu_name(&self) -> &str {
         self.0["gfx_gpu_name"]
             .as_str()
@@ -90,6 +96,7 @@ impl Preferences {
             let _ = app.entity_background.select(name);
         }
         app.display.gpu_name = self.gpu_name().to_owned();
+        app.display.backend = self.backend();
         app.display.preferred = serde_json::from_value::<(u32, u32)>(v["window_size"].clone())
             .ok()
             .filter(|&(w, h)| (480..=16384).contains(&w) && (320..=16384).contains(&h));
@@ -302,6 +309,7 @@ impl Preferences {
         v["fullscreen"] = json!(app.options.gfx_fullscreen != 0);
         v["cl_background_entities"] = json!(app.entity_background.name);
         v["gfx_gpu_name"] = json!(app.display.gpu_name);
+        v["gfx_backend"] = json!(app.display.backend.name);
         v["window_size"] = json!(app.display.preferred);
         app.browser.filters.save(v);
         app.browser.groups.save(v);
@@ -530,6 +538,26 @@ mod tests {
         a.command("reset cl_timeout_seed")?;
         assert_ne!(a.config.timeout_seed, "local-test");
         assert!(!a.config.timeout_seed.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn renderer_choice_survives_restart_and_reset() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        for backend in vulkan::Backend::ALL {
+            a.command(&format!("gfx_backend \"{}\"", backend.name))?;
+            assert_eq!(a.display.backend, *backend);
+            assert!(a.command("gfx_backend missing").is_err());
+            let mut value = json!({});
+            Preferences::collect(&a, &mut value);
+            a.command("reset gfx_backend")?;
+            assert_eq!(a.display.backend, vulkan::Backend::default());
+            Preferences(value).apply(&mut a);
+            assert_eq!(a.display.backend, *backend);
+        }
+        assert_eq!(
+            Preferences(json!({"gfx_backend":"unknown"})).backend(),
+            vulkan::Backend::default()
+        );
         Ok(())
     }
     #[test]

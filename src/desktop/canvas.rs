@@ -12,6 +12,10 @@ use std::{
 #[derive(Clone, Copy)]
 pub struct Color(pub [f32; 4]);
 impl Color {
+    // Keep coordinates at full precision, pack only display-range tint.
+    fn rgba8(self) -> [u8; 4] {
+        self.0.map(|v| (v * 255. + 0.5) as u8)
+    }
     pub const fn from_hex(v: u32) -> Self {
         Self([
             ((v >> 16) & 255) as f32 / 255.,
@@ -364,7 +368,7 @@ impl Canvas {
             frame.vertices.push(Vertex {
                 position: (points[k] * scale + offset).to_array(),
                 uv: uv[k].to_array(),
-                color: tint[k].0,
+                color: tint[k].rgba8(),
             });
         }
     }
@@ -545,7 +549,7 @@ impl Canvas {
         let mul = vec2(2., -2.) / self.size;
         let offset = self.offset.get() * mul + vec2(-1., 1.);
         let inv_atlas = Vec2::splat(1. / Atlas::DIM as f32);
-        let color = c.0;
+        let color = c.rgba8();
         let mut atlas = self.atlas.borrow_mut();
         let mut frame = self.frame.borrow_mut();
         let mut batch_gen = None;
