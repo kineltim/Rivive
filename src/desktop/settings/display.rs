@@ -57,6 +57,49 @@ fn presets(max: (u32, u32), extra: impl Iterator<Item = (u32, u32)>) -> Vec<(u32
     list
 }
 
+// The extended list is a set of sizes, not a claim about monitor support.
+// The menu fills the zero rate with the configured or desktop rate.
+const ALL_SIZES: &[[u32; 3]] = &[
+    [8192, 4320, 0],
+    [7680, 4320, 0],
+    [5120, 2880, 0],
+    [4096, 2160, 0],
+    [3840, 2160, 0],
+    [2560, 1440, 0],
+    [2048, 1536, 0],
+    [1920, 2400, 0],
+    [1920, 1440, 0],
+    [1920, 1200, 0],
+    [1920, 1080, 0],
+    [1856, 1392, 0],
+    [1800, 1440, 0],
+    [1792, 1344, 0],
+    [1680, 1050, 0],
+    [1600, 1200, 0],
+    [1600, 1000, 0],
+    [1440, 1050, 0],
+    [1440, 900, 0],
+    [1400, 1050, 0],
+    [1368, 768, 0],
+    [1280, 1024, 0],
+    [1280, 960, 0],
+    [1280, 800, 0],
+    [1280, 768, 0],
+    [1152, 864, 0],
+    [1024, 768, 0],
+    [1024, 600, 0],
+    [800, 600, 0],
+    [768, 576, 0],
+    [720, 400, 0],
+    [640, 480, 0],
+    [400, 300, 0],
+    [320, 240, 0],
+];
+
+fn fits_window([w, h, _]: [u32; 3], desktop: PhysicalSize<u32>) -> bool {
+    (480..=desktop.width).contains(&w) && (320..=desktop.height).contains(&h)
+}
+
 fn mode_key(mode: &VideoModeHandle) -> [u32; 3] {
     let size = mode.size();
     [
@@ -74,7 +117,7 @@ fn resolution([w, h, hz]: [u32; 3]) -> String {
         (a, b) = (b, a % b);
     }
     let gcd = a.max(1);
-    format!("{w}x{h} @{}hz ({}:{})", hz.max(1), w / gcd, h / gcd)
+    format!("{w}x{h} @{hz}hz ({}:{})", w / gcd, h / gcd)
 }
 impl Display {
     pub(in crate::desktop) fn mode_list(&self) -> impl Iterator<Item = String> + '_ {
@@ -224,21 +267,29 @@ impl App {
         let grid = Rect::new(x, 94., w, 590.);
         c.rounded(grid, 6., BLACK.with_alpha(0.15));
         let d = &mut self.display;
-        let modes = if d.modes.is_empty() {
-            d.desktop
+        let fallback;
+        let modes = if self.options.gfx_display_all_video_modes != 0 {
+            ALL_SIZES
+        } else if d.modes.is_empty() {
+            fallback = d
+                .desktop
                 .as_ref()
-                .map(|(_, size, hz)| vec![[size.width, size.height, *hz]])
-                .unwrap_or_default()
+                .map(|(_, size, hz)| [size.width, size.height, *hz]);
+            fallback.as_slice()
         } else {
-            d.modes.clone()
+            &d.modes
         };
         const VISIBLE: usize = 22;
-        let columns = (w / 150.).floor().max(1.) as usize;
-        let rows = modes.len().div_ceil(columns);
+        let rows = modes.len();
         let max = rows.saturating_sub(VISIBLE);
         let scroll = &mut self.settings.mode_scroll;
         if grid.contains(pointer) {
             *scroll = scroll.saturating_add_signed((-self.keys.wheel * 3.) as isize);
+            if self.keys.pressed(KeyCode::Home) {
+                *scroll = 0;
+            } else if self.keys.pressed(KeyCode::End) {
+                *scroll = max;
+            }
         }
         *scroll = (*scroll).min(max);
         if !self.keys.left_down() || max == 0 || menu.is_some() {
@@ -268,23 +319,21 @@ impl App {
                 WHITE.with_alpha(0.7),
             );
         }
-        let cell = (w - if max > 0 { 24. } else { 0. }) / columns as f32;
-        for (j, &mode) in modes
-            .iter()
-            .rev()
-            .skip(*scroll * columns)
-            .take(VISIBLE * columns)
-            .enumerate()
-        {
-            let [mw, mh, rate] = mode;
-            let b = Rect::new(
-                x + cell * (j % columns) as f32,
-                95. + 26. * (j / columns) as f32,
-                cell,
-                26.,
-            );
+        let cell = w - if max > 0 { 24. } else { 0. };
+        let preset_hz = match self.options.gfx_screen_refresh_rate {
+            0 => hz,
+            rate => rate as u32,
+        };
+        for (j, &[mw, mh, rate]) in modes.iter().skip(*scroll).take(VISIBLE).enumerate() {
+            let rate = if rate == 0 { preset_hz } else { rate };
+            let mode = [mw, mh, rate];
+            let b = Rect::new(x, 95. + 26.4 * j as f32, cell, 26.4);
             let active = mode == [size.x as u32, size.y as u32, hz];
-            if active || b.contains(pointer) {
+            let allowed = self.options.gfx_fullscreen != 0
+                || d.desktop
+                    .as_ref()
+                    .is_some_and(|(_, size, _)| fits_window(mode, *size));
+            if active || allowed && b.contains(pointer) {
                 c.rounded(b, 5., WHITE.with_alpha(if active { 0.5 } else { 0.2 }));
             }
             c.outlined(
@@ -292,20 +341,22 @@ impl App {
                 b.x + 6.,
                 b.y + 17.,
                 12,
-                WHITE,
+                if allowed {
+                    WHITE
+                } else {
+                    WHITE.with_alpha(0.45)
+                },
             );
-            if click && b.contains(pointer) {
+            if allowed && click && b.contains(pointer) {
                 self.options.gfx_screen_width = mw as i32;
                 self.options.gfx_screen_height = mh as i32;
                 self.options.gfx_screen_refresh_rate = rate as i32;
                 if self.options.gfx_fullscreen == 0 {
                     d.preferred = Some((mw, mh));
                     d.resize = true;
-                    d.pending = d
-                        .sizes
-                        .iter()
-                        .position(|&s| s == (mw, mh))
-                        .unwrap_or_default();
+                    if let Some(index) = d.sizes.iter().position(|&s| s == (mw, mh)) {
+                        d.pending = index;
+                    }
                 }
             }
         }
@@ -447,7 +498,12 @@ impl App {
                         w <= size.width && h <= size.height || [w, h] == requested[..2]
                     });
                 }
+                choices.reverse();
                 if choices != d.modes || changed {
+                    if choices != d.modes || previous.is_none_or(|p| p[6] != state[6]) {
+                        self.settings.mode_scroll = 0;
+                        self.settings.mode_grab = None;
+                    }
                     d.pending_mode = exclusive
                         .as_ref()
                         .and_then(|mode| choices.iter().position(|&x| x == mode_key(mode)))
@@ -456,9 +512,12 @@ impl App {
                 }
                 let list = presets(
                     (size.width, size.height),
-                    modes.iter().map(|m| (m.size().width, m.size().height)),
+                    modes
+                        .iter()
+                        .map(|m| (m.size().width, m.size().height))
+                        .chain(d.preferred),
                 );
-                if list != d.sizes || previous.is_none() {
+                if list != d.sizes || previous.is_none() || d.resize {
                     let chosen = d
                         .preferred
                         .unwrap_or((self.keys.size.x as u32, self.keys.size.y as u32));
@@ -661,6 +720,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extended_sizes_keep_automatic_refresh_and_window_bounds() {
+        assert_eq!(ALL_SIZES.len(), 34);
+        assert!(ALL_SIZES.windows(2).all(|p| p[0] > p[1]));
+        assert!(ALL_SIZES.iter().all(|m| m[2] == 0));
+        let desktop = PhysicalSize::new(1440, 900);
+        assert!(!fits_window(ALL_SIZES[0], desktop));
+        assert!(!fits_window(ALL_SIZES[33], desktop));
+        assert!(fits_window(ALL_SIZES[23], desktop));
+        assert_eq!(resolution([1280, 800, 60]), "1280x800 @60hz (8:5)");
+        assert_eq!(resolution([1920, 1080, 144]), "1920x1080 @144hz (16:9)");
+    }
     #[test]
     fn bounded_window_sizes() {
         let sizes = presets(

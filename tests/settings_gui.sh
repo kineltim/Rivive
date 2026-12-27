@@ -30,6 +30,8 @@ export PATH="$work/bin:$PATH"
 # xvfb-run versions select the first free number before Xvfb locks it.
 timeout -k 3s 175s xvfb-run -n 299 -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 binary=$1
+mkdir -p "$XDG_CONFIG_HOME/rivive"
+printf '{"gfx_display_all_video_modes":1}\n' >"$XDG_CONFIG_HOME/rivive/settings.json"
 # Keep a child server's temporary storage inside the isolated test profile.
 TMPDIR="$HOME" "$binary" --maps "$maps" --name Runner >game.log 2>&1 &
 game=$!
@@ -146,6 +148,15 @@ xdotool key Escape; sleep .38
 click 232 371; xdotool key b; snap bound
 click 232 371; xdotool key Escape; sleep .38
 tab 6; snap graphics
+# An oversized preset must not expand the window beyond the virtual desktop.
+click 815 120
+xdotool getwindowgeometry --shell "$win" | grep -q '^WIDTH=1280$'
+xdotool key End; snap modesend
+click 815 472
+xdotool getwindowgeometry --shell "$win" | grep -q '^HEIGHT=768$'
+click 815 425
+xdotool getwindowgeometry --shell "$win" | grep -q '^HEIGHT=800$'
+xdotool key Home; sleep .25
 click 465 85; snap windowmodes
 xdotool key Escape; sleep .3
 click 53 141; snap samples
@@ -266,6 +277,7 @@ for key, value in {
     "cl_hud_scale": 140,
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
+    "gfx_screen_width": 1280, "gfx_screen_height": 800, "gfx_screen_refresh_rate": 60,
     "cl_laser_sg_inner_color": 1467241,
     "cl_show_hook_coll_own": 2, "cl_show_hook_coll_other": 2,
 }.items():
