@@ -2895,8 +2895,23 @@ mod tests {
         app.command("dummy_status")?;
         app.command("cl_dummy 1")?;
         app.command("cl_dummy_copy_moves 1")?;
+        app.keys.console_open = false;
+        app.keys.bindings.bind("w", "+toggle cl_dummy_hammer 1 0")?;
+        app.keys.press(KeyCode::KeyW, false, None);
+        app.settings_input(true);
+        assert!(app.dummy_setting(Action::Hammer, None)?);
+        assert!(app.dummy_setting(Action::Copy, None)?);
+        app.keys.finish();
+        app.keys.release_key(KeyCode::KeyW);
+        app.settings_input(true);
+        assert!(!app.dummy_setting(Action::Hammer, None)?);
+        assert!(app.dummy_setting(Action::Copy, None)?);
         app.command("cl_dummy_hammer 1")?;
-        assert!(!app.dummy_setting(Action::Copy, None)?);
+        app.command("cl_dummy_copy_moves 0")?;
+        assert_eq!(app.dummy.as_ref().unwrap().actions(), [true, false]);
+        app.command("cl_dummy_copy_moves 1")?;
+        assert_eq!(app.dummy.as_ref().unwrap().actions(), [true, true]);
+        app.keys.console_open = true;
         app.command("say testing console")?;
         until(&mut app, |a| {
             a.client

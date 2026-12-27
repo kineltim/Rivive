@@ -327,7 +327,7 @@ impl Controls {
     fn movement(&mut self, keys: &Keys) {
         self.copy_movement(keys, dummy::Settings::default());
     }
-    fn copy_movement(&mut self, keys: &Keys, secondary: dummy::Settings) {
+    fn copy_motion(&mut self, keys: &Keys, secondary: dummy::Settings) -> bool {
         for action in &keys.released_actions {
             self.latched.release(action);
         }
@@ -335,7 +335,8 @@ impl Controls {
         self.input.show_hook = keys.held(Action::Preview);
         self.input.direction = held.dir;
         if secondary.control != 0 {
-            secondary.apply(&mut self.input);
+            self.input.jump = secondary.jump != 0;
+            self.input.hook = secondary.hook != 0;
         } else {
             self.input.jump = self.jump_button.sample(
                 held.jump,
@@ -347,10 +348,18 @@ impl Controls {
                 keys.hit(Action::Hook),
                 keys.released_actions.contains(&Action::Hook),
             );
+        }
+        held.fire
+    }
+    fn copy_movement(&mut self, keys: &Keys, secondary: dummy::Settings) {
+        let fire = self.copy_motion(keys, secondary);
+        if secondary.control != 0 {
+            self.input.set_fire(secondary.fire != 0);
+        } else {
             if keys.hit(Action::Fire) {
                 self.input.set_fire(true);
             }
-            self.input.set_fire(held.fire);
+            self.input.set_fire(fire);
         }
         // Keep the aim sampled at the click until the next actual input packet.
         self.action_target = keys.sampled_target(self.action_target);
@@ -370,15 +379,18 @@ impl Controls {
             self.input.next_weapon = (self.input.next_weapon + 2) & 63;
         }
     }
-    fn release(&mut self) {
+    fn release_motion(&mut self) {
         self.hook_button = TickButton::default();
         self.jump_button = TickButton::default();
-        self.picker = None;
-        self.input.set_fire(false);
         self.input.direction = 0;
         self.input.show_hook = false;
         self.input.jump = false;
         self.input.hook = false;
+    }
+    fn release(&mut self) {
+        self.release_motion();
+        self.picker = None;
+        self.input.set_fire(false);
         self.stats = false;
         self.input.scoreboard = false;
         self.action_target = None;

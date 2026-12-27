@@ -98,7 +98,6 @@ enum Mode {
     Idle,
     Held,
     Copy,
-    Hammer,
 }
 
 pub(super) struct Dummy {
@@ -108,6 +107,7 @@ pub(super) struct Dummy {
     pub(super) other: Controls,
     pub(super) aim: Vec2,
     mode: Mode,
+    hammer: bool,
     settings: Settings,
     last_hit: Option<i32>,
     restore_weapon: Option<i32>,
@@ -127,6 +127,7 @@ impl Dummy {
             },
             aim: vec2(100., 0.),
             mode: Mode::Idle,
+            hammer: false,
             settings: Settings::default(),
             last_hit: None,
             restore_weapon: None,
@@ -134,7 +135,7 @@ impl Dummy {
     }
 
     pub fn actions(&self) -> [bool; 2] {
-        [self.mode == Mode::Hammer, self.mode == Mode::Copy]
+        [self.hammer, self.mode == Mode::Copy]
     }
 
     pub fn status(&self, app: &App, name: &str) -> String {
@@ -153,6 +154,9 @@ impl Dummy {
             tr("Main", "Основной")
         };
         let mode = match self.mode {
+            Mode::Idle if self.hammer => {
+                format!("{}  {}", app.key(Action::Hammer), tr("Hammer", "Молоток"))
+            }
             Mode::Idle if self.settings.control != 0 => {
                 tr("Dual control", "Двойное управление").into()
             }
@@ -163,8 +167,8 @@ impl Dummy {
                 app.key(Action::Swap),
                 tr("Hook held", "Крюк зажат")
             ),
+            Mode::Copy if self.hammer => tr("Copy + Hammer", "Повтор + молоток").into(),
             Mode::Copy => format!("{}  {}", app.key(Action::Copy), tr("Copy", "Повтор")),
-            Mode::Hammer => format!("{}  {}", app.key(Action::Hammer), tr("Hammer", "Молоток")),
         };
         format!("{role}   ·   {name}   ·   {mode}")
     }
@@ -175,6 +179,7 @@ impl Dummy {
         self.last_hit = None;
         self.restore_weapon = None;
         self.mode = Mode::Idle;
+        self.hammer = false;
     }
 
     fn stop_hammer(&mut self) {
@@ -188,7 +193,7 @@ impl Dummy {
 
     fn swap(&mut self, current: &mut Controls, keys: &mut Keys) {
         self.stop_hammer();
-        let manual = matches!(self.mode, Mode::Idle | Mode::Held);
+        let manual = !self.hammer && self.mode != Mode::Copy;
         if manual {
             // Capture the keys at the switch event, even when a release and
             // the switch arrive in the same frame. Keep the two aims separate.
@@ -269,58 +274,64 @@ impl Dummy {
             self.other.release();
             return;
         }
-        match self.mode {
-            Mode::Idle if self.settings.control != 0 => {
-                self.other.input.direction = 0;
-                self.settings.apply(&mut self.other.input);
+        if self.hammer {
+            // The hammer owns aim, weapon and fire edges on the partner socket.
+            if self.mode == Mode::Copy && frame {
+                self.other.copy_motion(keys, self.settings);
             }
-            Mode::Idle | Mode::Held => self.other.release(),
-            Mode::Copy => {
-                // Both sockets keep independent counters. Manual secondary
-                // actions replace their copied counterparts before edge detection.
-                if frame {
-                    self.other.copy_movement(keys, self.settings);
-                } else if self.settings.control != 0 {
+        } else {
+            match self.mode {
+                Mode::Idle if self.settings.control != 0 => {
+                    self.other.input.direction = 0;
                     self.settings.apply(&mut self.other.input);
                 }
-            }
-            Mode::Hammer => {
-                // Aim at positions in one simulation, not two independently
-                // received snapshots of an accelerating pair.
-                let pair = active
-                    .snapshot()
-                    .and_then(|s| s.local_id())
-                    .zip(other.snapshot().and_then(|s| s.local_id()));
-                let Some((a, b)) = pair.and_then(|(a, b)| {
-                    active
-                        .character_position(a)
-                        .zip(active.character_position(b))
-                }) else {
-                    self.other.release();
-                    return;
-                };
-                let Some(weapon) = weapon_in_hand(other) else {
-                    return;
-                };
-                self.restore_weapon.get_or_insert(weapon);
-                let tick = other.last_input_tick().unwrap_or_default();
-                if weapon != 1 {
-                    self.other.select_weapon(1);
-                    self.other.input.set_fire(false);
-                    return;
-                }
-                self.other.input.target = [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])];
-                // DDNet keeps fire held between presses. A partner's hammer can
-                // thaw us on any tick, allowing an immediate return hit.
-                if self
-                    .last_hit
-                    .is_none_or(|last| tick.saturating_sub(last) >= 25)
-                {
-                    self.last_hit = Some(tick);
-                    self.other.input.set_fire(false);
-                    self.other.input.set_fire(true);
+                Mode::Idle | Mode::Held => self.other.release(),
+                Mode::Copy => {
+                    // Both sockets keep independent counters. Manual secondary
+                    // actions replace their copied counterparts before edge detection.
+                    if frame {
+                        self.other.copy_movement(keys, self.settings);
+                    } else if self.settings.control != 0 {
+                        self.settings.apply(&mut self.other.input);
+                    }
                 }
             }
+            return;
+        }
+        // Aim at positions in one simulation, not two independently
+        // received snapshots of an accelerating pair.
+        let pair = active
+            .snapshot()
+            .and_then(|s| s.local_id())
+            .zip(other.snapshot().and_then(|s| s.local_id()));
+        let Some((a, b)) = pair.and_then(|(a, b)| {
+            active
+                .character_position(a)
+                .zip(active.character_position(b))
+        }) else {
+            self.other.release();
+            return;
+        };
+        let Some(weapon) = weapon_in_hand(other) else {
+            return;
+        };
+        self.restore_weapon.get_or_insert(weapon);
+        let tick = other.last_input_tick().unwrap_or_default();
+        if weapon != 1 {
+            self.other.select_weapon(1);
+            self.other.input.set_fire(false);
+            return;
+        }
+        self.other.input.target = [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])];
+        // DDNet keeps fire held between presses. A partner's hammer can
+        // thaw us on any tick, allowing an immediate return hit.
+        if self
+            .last_hit
+            .is_none_or(|last| tick.saturating_sub(last) >= 25)
+        {
+            self.last_hit = Some(tick);
+            self.other.input.set_fire(false);
+            self.other.input.set_fire(true);
         }
     }
 }
@@ -415,27 +426,49 @@ impl App {
             return Ok(false);
         };
         d.settings = self.dummy_settings;
-        let mode = match action {
+        match action {
             Action::Swap => {
                 if enable.is_some_and(|e| e != d.active) {
                     anyhow::ensure!(self.controls.chat.is_none(), "Close chat first");
                     d.swap(&mut self.controls, &mut self.keys);
                 }
-                return Ok(d.active);
+                Ok(d.active)
             }
-            Action::Hammer => Mode::Hammer,
-            Action::Copy => Mode::Copy,
+            Action::Hammer => {
+                if let Some(on) = enable
+                    && on != d.hammer
+                {
+                    d.hammer = on;
+                    if d.mode == Mode::Copy {
+                        d.other.input.set_fire(false);
+                        d.other.action_target = None;
+                    } else {
+                        d.mode = Mode::Idle;
+                        d.other.latched = Holds::default();
+                        d.other.release();
+                    }
+                    if !on {
+                        d.stop_hammer();
+                    }
+                }
+                Ok(d.hammer)
+            }
+            Action::Copy => {
+                if let Some(on) = enable
+                    && on != (d.mode == Mode::Copy)
+                {
+                    d.mode = if on { Mode::Copy } else { Mode::Idle };
+                    d.other.latched = Holds::default();
+                    if d.hammer {
+                        d.other.release_motion();
+                    } else {
+                        d.other.release();
+                    }
+                }
+                Ok(d.mode == Mode::Copy)
+            }
             _ => anyhow::bail!("Invalid dummy action"),
-        };
-        if let Some(enable) = enable
-            && enable != (d.mode == mode)
-        {
-            d.mode = if enable { mode } else { Mode::Idle };
-            d.other.latched = Holds::default();
-            d.other.release();
-            d.stop_hammer();
         }
-        Ok(d.mode == mode)
     }
 
     fn dummy_keys(&mut self) {
@@ -1187,7 +1220,7 @@ mod tests {
                 && weapon_in_hand(&main) == Some(1)
             {
                 assert!(main.predicted_freeze().is_some_and(|(_, end, t)| end > t));
-                d.mode = Mode::Hammer;
+                d.hammer = true;
                 launch = Some(main.last_input_tick().unwrap() + 6);
             }
             if let Some(t) = launch {
@@ -1222,6 +1255,16 @@ mod tests {
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn hammer_switch_and_restore() -> Result<()> {
+        check_hammer(false)
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn hammer_while_copying_moves() -> Result<()> {
+        check_hammer(true)
+    }
+
+    fn check_hammer(copy: bool) -> Result<()> {
         let (_server, addr) = crate::test_server::start()?;
         let mut main = Client::connect(
             addr,
@@ -1243,7 +1286,14 @@ mod tests {
             sleep(Duration::from_millis(2));
         }
         let mut d = Dummy::new(main.connect_dummy()?);
-        d.mode = Mode::Hammer;
+        d.hammer = true;
+        if copy {
+            d.mode = Mode::Copy;
+            keys.press(KeyCode::KeyD, false, None);
+            keys.press(KeyCode::Space, false, None);
+            mouse(&mut keys, winit::event::MouseButton::Right, true);
+        }
+        let mut moved = false;
         let mut hits = Vec::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(6) {
@@ -1258,8 +1308,15 @@ mod tests {
             else {
                 continue;
             };
-            if d.mode == Mode::Idle {
+            if copy && d.hammer {
+                moved |= ch[6] == 1 && ch[7] & 1 != 0 && ch[9] > 0;
+            }
+            if !d.hammer {
                 if ch[19] == 1 {
+                    if copy {
+                        ensure!(moved && d.other.input.direction == 1 && d.other.input.hook);
+                        ensure!(d.other.input.fire & 1 == 0);
+                    }
                     println!("Dummy hammer attacks at ticks {hits:?}, pistol restored");
                     d.swap(&mut controls, &mut keys);
                     assert!(d.active);
@@ -1276,7 +1333,7 @@ mod tests {
                 hits.push(ch[21]);
                 if hits.len() == 2 {
                     ensure!(hits[1] - hits[0] >= 20, "hammer repeated too soon");
-                    d.mode = Mode::Idle;
+                    d.hammer = false;
                     d.stop_hammer();
                 }
             }
