@@ -95,6 +95,18 @@ sleep .4
 xdotool key Return
 snap ru
 tab 3; snap tee
+xdotool key F4; snap tee7
+xdotool key ctrl+f; sleep .25
+xdotool type --delay 65 -- 'fox'
+click 133 278; snap fox7
+xdotool key F7; sleep .4
+xdotool key ctrl+f; sleep .25
+xdotool type --delay 65 -- 'bluekitty'
+click 133 278; snap dummy7
+xdotool key F6; snap editor7
+xdotool key Escape; sleep .4
+xdotool key F7; sleep .4
+xdotool key F4; sleep .4
 click 53 219; click 365 282; snap colors
 xdotool key F6; snap skins
 xdotool key Escape; sleep .42
@@ -216,6 +228,8 @@ python3 - "$settings" "$port" <<'CHECK'
 import json, sys
 with open(sys.argv[1]) as file:
     prefs = json.load(file)
+assert prefs["player7"]["skin"]["body"]["filename"] == "fox", prefs["player7"]
+assert prefs["dummy7"] and prefs["dummy7"] != prefs["player7"], prefs["dummy7"]
 for key, value in {
     "cl_asset_game": "game_06", "cl_assets_entities": "default",
     "clan": "Oasis", "country": 643, "player_use_custom_color": True,

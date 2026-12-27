@@ -1,8 +1,13 @@
 use super::*;
 use appearance::{check, small_button};
+use rivive::Skin7;
 
 #[derive(Default)]
 pub(super) struct SkinList {
+    seven: Option<bool>,
+    personal: Option<Vec<(String, Skin7)>>,
+    query: String,
+    cursor: usize,
     scroll: f32,
     grab: Option<f32>,
     editing: Option<usize>,
@@ -33,15 +38,46 @@ impl App {
         if self.keys.pressed(KeyCode::PageUp) {
             self.settings.sub = 0;
         }
-        if self.settings.sub == 1 || self.use_skin7() {
+        if self.settings.sub == 1 {
             self.option_page(r, m, 3);
             return;
         }
+        let seven = self
+            .settings
+            .skins
+            .seven
+            .unwrap_or_else(|| self.use_skin7());
         if self.player_tabs(c, m, left, right) {
+            self.settings.skins.seven = Some(seven);
+            return;
+        }
+        let switch = Rect::new(right - 156., 64., 156., 24.);
+        if small_button(
+            c,
+            switch,
+            if seven {
+                "0.7  ⇄  0.6   F4"
+            } else {
+                "0.6  ⇄  0.7   F4"
+            },
+            m,
+        ) && self.keys.clicked()
+            || self.keys.pressed(KeyCode::F4)
+        {
+            self.settings.skins = SkinList {
+                seven: Some(!seven),
+                ..Default::default()
+            };
+            self.selected = false;
             return;
         }
         if self.keys.pressed(KeyCode::F6) {
-            self.skin_picker = Some(skin::Picker::default());
+            self.settings.skins.personal = None;
+            self.skin_picker = Some(skin::Picker::for_version(seven));
+            return;
+        }
+        if seven {
+            self.tee7_page(r, m, left, right);
             return;
         }
         let tr = language(self.ru);
@@ -214,6 +250,7 @@ impl App {
                 Some(1) => self.skin_settings.prefix.clone(),
                 _ => self.skin_filter.clone(),
             };
+            self.settings.skins.cursor = self.settings.skins.draft.len();
         }
         for (i, b) in fields.into_iter().enumerate() {
             let clear = Rect::new(b.x + b.w - 24., b.y, 24., 24.);
@@ -221,9 +258,12 @@ impl App {
             if active {
                 if click && clear.contains(m) {
                     self.settings.skins.draft.clear();
+                    self.settings.skins.cursor = 0;
+                    self.selected = false;
                 }
-                self.keys.edit(
+                self.keys.edit_at(
                     &mut self.settings.skins.draft,
+                    &mut self.settings.skins.cursor,
                     [23, 11, 24][i],
                     &mut self.selected,
                 );
@@ -242,14 +282,14 @@ impl App {
                     _ => &self.skin_filter,
                 }
             };
-            c.rounded(b, 4., WHITE.with_alpha(if active { 0.65 } else { 0.5 }));
-            let label = fit(c, line, b.w - 32., 16);
-            if active {
-                c.draw_rectangle(b.x + 4. + c.width(&label, 16), b.y + 3., 1., 18., WHITE);
-            }
-            c.outlined(&label, b.x + 4., b.y + 17., 16, WHITE);
-            c.draw_rectangle(clear.x, clear.y, 24., 24., BLACK.with_alpha(0.25));
-            c.outlined("×", clear.x + 5., clear.y + 17., 16, WHITE);
+            skin_input(
+                c,
+                b,
+                m,
+                line,
+                active.then_some(self.settings.skins.cursor),
+                self.selected,
+            );
         }
         self.skin_grid(
             r,
@@ -298,6 +338,212 @@ impl App {
         }
     }
 
+    fn tee7_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
+        let c = &r.canvas;
+        let tr = language(self.ru);
+        let click = self.keys.clicked();
+        let dummy = self.edit_dummy;
+        let cfg = &self.config;
+        let (native, legacy, colors) = if dummy {
+            (&cfg.dummy_skin7, &cfg.dummy_skin, cfg.dummy_colors)
+        } else {
+            (&cfg.skin7, &cfg.skin, cfg.colors)
+        };
+        let automatic = native.is_none();
+        let style = native
+            .clone()
+            .unwrap_or_else(|| Skin7::from_legacy(legacy, colors));
+        let eye = i32::from(cfg.join.eyes[usize::from(dummy)]);
+        let pos = vec2(left + 46., 156.);
+        r.preview7(&style, pos, 1.5, (m - pos).to_angle(), eye);
+        let x = left + 102.;
+        let preset = style.preset_name();
+        let label = preset
+            .or_else(|| {
+                self.settings
+                    .skins
+                    .personal
+                    .get_or_insert_with(crate::wardrobe::list)
+                    .iter()
+                    .find(|(_, s)| s == &style)
+                    .map(|(n, _)| n.as_str())
+            })
+            .unwrap_or(tr("Custom", "Свой набор"));
+        c.outlined(&fit(c, label, right - x - 180., 21), x, 128., 21, WHITE);
+        let link = Rect::new(x, 141., right - x - 180., 24.);
+        check(
+            c,
+            link,
+            tr("Use 0.6 skin", "Использовать скин 0.6"),
+            automatic,
+            link.contains(m),
+        );
+        if link.contains(m) && click {
+            self.settings.error = self
+                .apply_skin7(dummy, automatic.then_some(style.clone()))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+        }
+        if small_button(
+            c,
+            Rect::new(x, 179., 206., 26.),
+            tr("Edit parts   F6", "Редактор частей   F6"),
+            m,
+        ) && click
+        {
+            self.settings.skins.personal = None;
+            self.skin_picker = Some(skin::Picker::for_version(true));
+            return;
+        }
+        for i in 0..6 {
+            let b = Rect::new(
+                right - 156. + 54. * (i % 3) as f32,
+                100. + 54. * (i / 3) as f32,
+                48.,
+                48.,
+            );
+            c.rounded(
+                b,
+                6.,
+                WHITE.with_alpha(if b.contains(m) || eye == i { 0.5 } else { 0.25 }),
+            );
+            if b.contains(m) && click {
+                self.set_row(
+                    if dummy {
+                        "dummy_default_eyes"
+                    } else {
+                        "player_default_eyes"
+                    },
+                    i,
+                );
+            }
+            r.preview7(&style, vec2(b.x + 24., b.y + 27.), 0.82, 0., i);
+        }
+        if small_button(
+            c,
+            Rect::new(right - 210., 660., 168., 24.),
+            tr("Skins directory", "Папка скинов"),
+            m,
+        ) && click
+        {
+            self.settings.error = crate::wardrobe::directory()
+                .and_then(files::directory)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+        }
+        let list = &mut self.settings.skins;
+        if self.keys.pressed(KeyCode::F5)
+            || small_button(c, Rect::new(right - 30., 660., 30., 24.), "\u{f01e}", m) && click
+        {
+            list.personal = None;
+            self.reload_skins = true;
+        }
+        let search = Rect::new(left + 22., 660., 242., 24.);
+        let clear = Rect::new(search.x + search.w - 24., search.y, 24., 24.);
+        if click || self.keys.ctrl_pressed(KeyCode::KeyF) {
+            list.editing = (search.contains(m) || !click).then_some(0);
+            self.selected = list.editing.is_some();
+            list.cursor = list.query.len();
+        }
+        if list.editing.is_some() {
+            let old = list.query.clone();
+            if click && clear.contains(m) {
+                list.query.clear();
+                list.cursor = 0;
+                self.selected = false;
+            }
+            self.keys
+                .edit_at(&mut list.query, &mut list.cursor, 32, &mut self.selected);
+            if old != list.query {
+                list.scroll = 0.;
+            }
+            if self.keys.enter() {
+                list.editing = None;
+            }
+        }
+        c.outlined("\u{f002}", left, 677., 13, WHITE);
+        let hint = list.query.is_empty() && list.editing.is_none();
+        skin_input(
+            c,
+            search,
+            m,
+            if hint {
+                tr("Search", "Поиск")
+            } else {
+                &list.query
+            },
+            list.editing.map(|_| list.cursor),
+            self.selected,
+        );
+        let query = list.query.to_lowercase();
+        let local = list.personal.get_or_insert_with(crate::wardrobe::list);
+        let mut presets: Vec<_> = Skin7::presets()
+            .iter()
+            .filter(|(n, _)| !n.starts_with("x_"))
+            .map(|(n, s)| (*n, s))
+            .chain(local.iter().map(|(n, s)| (n.as_str(), s)))
+            .filter(|(n, _)| n.to_lowercase().contains(&query))
+            .collect();
+        presets.sort_unstable_by_key(|(name, _)| *name);
+        let mut area = Rect::new(left, 220., right - left, 434.);
+        let offset = grid_scroll(
+            c,
+            &self.keys,
+            m,
+            &mut area,
+            presets.len(),
+            &mut list.scroll,
+            &mut list.grab,
+        );
+        let w = area.w / 4.;
+        let mut pick = None;
+        if presets.is_empty() {
+            center(
+                c,
+                tr("No matching skins", "Ничего не найдено"),
+                left + area.w / 2.,
+                420.,
+                18,
+                MUTED,
+            );
+        }
+        c.menu_clip(Some(area));
+        for (i, (name, skin)) in presets.into_iter().enumerate() {
+            let y = area.y + (i / 4) as f32 * 60. - offset;
+            if y + 60. <= area.y || y >= area.y + area.h {
+                continue;
+            }
+            let x = area.x + (i % 4) as f32 * w;
+            let b = Rect::new(x, y, w, 60.);
+            let hot = area.contains(m) && b.contains(m);
+            let active = preset.map_or(*skin == style, |n| n == name);
+            if hot || active {
+                c.rounded(b, 6., WHITE.with_alpha(if active { 0.5 } else { 0.2 }));
+            }
+            let p = vec2(x + 36., y + 31.);
+            r.preview7(
+                skin,
+                p,
+                0.99,
+                if hot { (m - p).to_angle() } else { 0. },
+                eye,
+            );
+            c.outlined(&fit(c, name, w - 76., 14), x + 72., y + 35., 14, WHITE);
+            if hot && click {
+                pick = Some(skin.clone());
+            }
+        }
+        c.menu_clip(None);
+        if let Some(skin) = pick {
+            self.settings.error = self
+                .apply_skin7(dummy, Some(skin))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+        }
+    }
     fn skin_grid(
         &mut self,
         r: &Renderer,
@@ -315,30 +561,25 @@ impl App {
             .filter(|s| self.skin_settings.allows(s) && s.to_lowercase().contains(&query))
             .collect();
         names.sort_unstable_by_key(|s| (!self.favorite_skins.contains(*s), *s));
-        let total = names.len().div_ceil(4) as f32 * 60.;
         let list = &mut self.settings.skins;
-        let max = (total - area.h).max(0.);
-        list.scroll = (list.scroll - self.keys.wheel * 120.).clamp(0., max);
-        if max > 0. {
-            let rail = Rect::new(area.x + area.w - 18., area.y + 6., 12., area.h - 12.);
-            area.w -= 24.;
-            let h = (rail.h * area.h / total).max(18.);
-            let y = rail.y + (rail.h - h) * list.scroll / max;
-            if !self.keys.left_down() {
-                list.grab = None;
-            }
-            if self.keys.clicked() && rail.contains(m) {
-                list.grab = Some(if (y..=y + h).contains(&m.y) {
-                    m.y - y
-                } else {
-                    h / 2.
-                });
-            }
-            if let Some(grab) = list.grab {
-                list.scroll = max * ((m.y - rail.y - grab) / (rail.h - h)).clamp(0., 1.);
-            }
-            c.rounded(rail, 6., WHITE.with_alpha(0.25));
-            c.rounded(Rect::new(rail.x, y, rail.w, h), 6., WHITE.with_alpha(0.7));
+        grid_scroll(
+            c,
+            &self.keys,
+            m,
+            &mut area,
+            names.len(),
+            &mut list.scroll,
+            &mut list.grab,
+        );
+        if names.is_empty() {
+            center(
+                c,
+                language(self.ru)("No matching skins", "Ничего не найдено"),
+                area.x + area.w / 2.,
+                area.y + area.h / 2.,
+                18,
+                MUTED,
+            );
         }
         let w = area.w / 4.;
         let mut pick = None;
@@ -398,4 +639,74 @@ impl App {
             self.apply_skin_field(0, &name);
         }
     }
+}
+
+fn skin_input(c: &Canvas, b: Rect, m: Vec2, line: &str, cursor: Option<usize>, selected: bool) {
+    let clear = Rect::new(b.x + b.w - 24., b.y, 24., 24.);
+    c.rounded(
+        b,
+        4.,
+        WHITE.with_alpha(if cursor.is_some() {
+            0.65
+        } else if b.contains(m) {
+            0.58
+        } else {
+            0.5
+        }),
+    );
+    let x = b.x + 4.;
+    if let Some(cursor) = cursor {
+        let (shown, offset) = c.visible_input(line, cursor, 16, b.w - 32.);
+        if selected && !line.is_empty() {
+            c.draw_rectangle(x, b.y + 2., c.width(shown, 16), 20., BLUE);
+        } else {
+            c.draw_rectangle(x + offset, b.y + 3., 1., 18., WHITE);
+        }
+        c.outlined(shown, x, b.y + 17., 16, WHITE);
+    } else {
+        c.outlined(&fit(c, line, b.w - 32., 16), x, b.y + 17., 16, WHITE);
+    }
+    c.rounded(
+        clear,
+        4.,
+        BLACK.with_alpha(if clear.contains(m) { 0.38 } else { 0.25 }),
+    );
+    c.outlined("×", clear.x + 5., clear.y + 17., 16, WHITE);
+}
+
+fn grid_scroll(
+    c: &Canvas,
+    k: &Keys,
+    m: Vec2,
+    area: &mut Rect,
+    count: usize,
+    scroll: &mut f32,
+    grab: &mut Option<f32>,
+) -> f32 {
+    let total = count.div_ceil(4) as f32 * 60.;
+    let max = (total - area.h).max(0.);
+    *scroll = (*scroll - k.wheel * 120.).clamp(0., max);
+    if !k.left_down() || max == 0. {
+        *grab = None;
+    }
+    if max > 0. {
+        let rail = Rect::new(area.x + area.w - 18., area.y + 6., 12., area.h - 12.);
+        area.w -= 24.;
+        let h = (rail.h * area.h / total).max(18.);
+        let y = rail.y + (rail.h - h) * *scroll / max;
+        if k.clicked() && rail.contains(m) {
+            *grab = Some(if (y..=y + h).contains(&m.y) {
+                m.y - y
+            } else {
+                h / 2.
+            });
+        }
+        if let Some(d) = *grab {
+            *scroll = max * ((m.y - rail.y - d) / (rail.h - h)).clamp(0., 1.);
+        }
+        let y = rail.y + (rail.h - h) * *scroll / max;
+        c.rounded(rail, 6., WHITE.with_alpha(0.25));
+        c.rounded(Rect::new(rail.x, y, rail.w, h), 6., WHITE.with_alpha(0.7));
+    }
+    *scroll
 }

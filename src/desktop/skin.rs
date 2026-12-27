@@ -220,6 +220,12 @@ pub(super) struct Picker {
     initialized: bool,
 }
 impl Picker {
+    pub(super) fn for_version(seven: bool) -> Self {
+        Self {
+            seven: Some(seven),
+            ..Self::default()
+        }
+    }
     pub fn show(&mut self, renderer: &Renderer, app: &mut App, mouse: Vec2) -> bool {
         const COLUMNS: usize = 6;
         const PAGE: usize = COLUMNS * 3;

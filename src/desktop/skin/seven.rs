@@ -29,7 +29,11 @@ fn choices(app: &App, index: usize) -> impl Iterator<Item = &str> {
 }
 
 impl App {
-    fn apply_skin7(&mut self, dummy: bool, skin: Option<Skin7>) -> Result<()> {
+    pub(in crate::desktop) fn apply_skin7(
+        &mut self,
+        dummy: bool,
+        skin: Option<Skin7>,
+    ) -> Result<()> {
         let mut next = self.config.clone();
         if dummy {
             next.dummy_skin7 = skin;
