@@ -764,7 +764,7 @@ impl Capture {
 }
 
 /// Isolate frame construction and GPU completion from compositor throttling.
-/// Set RIVIVE_BENCH_DEMO to an existing local demo with the map embedded.
+/// A custom demo may embed its map or keep it alongside the recording.
 #[cfg(test)]
 #[test]
 #[ignore = "opt-in graphics performance test"]
@@ -777,7 +777,12 @@ fn benchmark_demo_frames() -> Result<()> {
     let path = std::env::var_os("RIVIVE_BENCH_DEMO")
         .unwrap_or_else(|| "tests/fixtures/ddnet7_81a2cb137.demo".into());
     let size = Vec2::new(1280., 800.);
-    let mut app = App::new(size, Config::default(), None, true);
+    // The bundled 0.7 recording references the adjacent Tutorial.map.
+    let config = Config {
+        maps: Path::new(&path).parent().map(Path::to_owned),
+        ..Config::default()
+    };
+    let mut app = App::new(size, config, None, true);
     let mut renderer = Renderer::new(Canvas::new(Gpu::new(None)?, size)?)?;
     if let Ok(api) = std::env::var("RIVIVE_BACKEND") {
         assert_eq!(Some(renderer.canvas.gpu.backend), Backend::parse(&api));
