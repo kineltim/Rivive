@@ -481,7 +481,7 @@ impl Keys {
         }
         self.pad_pressed.clear();
     }
-    fn move_emote(&mut self, delta: Vec2) {
+    pub(super) fn move_emote(&mut self, delta: Vec2) {
         self.emote_cursor = (self.emote_cursor + delta).clamp_length_max(170.);
     }
     pub(super) fn center_stick(&mut self) {

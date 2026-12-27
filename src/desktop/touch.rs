@@ -81,7 +81,6 @@ struct Finger {
     id: u64,
     button: Option<usize>,
     action: Option<Action>,
-    start: Vec2,
     since: Instant,
     position: Vec2,
 }
@@ -262,7 +261,6 @@ impl Panel {
                 id,
                 button,
                 action,
-                start: p,
                 since: Instant::now(),
                 position: p,
             });
@@ -301,7 +299,7 @@ impl Panel {
             Some(Control {
                 kind: Behavior::Bind(Action::Emote),
                 ..
-            }) => keys.emote_cursor = (p - f.start).clamp_length_max(170.),
+            }) => keys.move_emote(delta * (600. / keys.size.y.max(1.))),
             Some(Control {
                 kind: Behavior::Bind(Action::SpecMenu),
                 ..
@@ -607,6 +605,29 @@ mod tests {
         assert_eq!(p.hit(Context::default(), k.size, at(11)), Some(11));
         assert!(BUNDLED.buttons[14].visible(Context { vote: true, ..ctx }, 1));
         assert!(!BUNDLED.buttons[14].visible(ctx, 1));
+    }
+    #[test]
+    fn emote_touch_resumes_without_moving_aim() {
+        let (mut k, mut p) = live();
+        p.extra = 1;
+        let index = BUNDLED
+            .buttons
+            .iter()
+            .position(|b| matches!(b.kind, Behavior::Bind(Action::Emote)))
+            .unwrap();
+        let button = at(index);
+        let aim = k.target();
+        k.emote_cursor = vec2(140., 0.);
+        p.event(&mut k, 1, Started, button);
+        assert!(p.held(&Action::Emote));
+        assert_eq!(k.selected_icon(), Some(0));
+        let moved = button - vec2(80., 0.);
+        p.event(&mut k, 1, Moved, moved);
+        assert_eq!(k.emote_cursor, vec2(80., 0.));
+        p.event(&mut k, 1, Ended, moved);
+        p.event(&mut k, 2, Started, button);
+        assert_eq!(k.selected_eye(), Some(0));
+        assert_eq!(k.target(), aim);
     }
     #[test]
     fn simultaneous_move_jump_hook_and_fire() {
