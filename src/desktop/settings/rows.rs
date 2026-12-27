@@ -120,6 +120,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_download_skins,"Download skins","Загружать скины";
                 cl_download_community_skins,"Community skins","Скины сообщества";
                 cl_vanilla_skins_only,"Vanilla skins only","Только стандартные скины";
+                events,"Seasonal skins","Праздничные скины";
                 cl_eye_wheel,"Eye selector","Выбор глаз в меню эмоций";
                 cl_eye_duration,"Eye duration (s)","Длительность эмоции глаз (с)",1,999999;
             }

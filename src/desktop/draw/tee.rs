@@ -172,31 +172,31 @@ impl Stance {
     }
 }
 impl Renderer {
+    fn exact_sheet(&self, name: &str) -> Option<&skin::Sheets> {
+        self.local_skins
+            .get(name)
+            .or_else(|| self.skins.get(name))
+            .or_else(|| self.downloads.lookup(name))
+    }
     pub(super) fn tee_sheet(&self, name: &str) -> &skin::Sheets {
         let name = if self.downloads.settings.allows(name) {
             name
         } else {
             "default"
         };
-        let find = |key: &str| {
-            self.local_skins
-                .get(key)
-                .or_else(|| self.skins.get(key))
-                .or_else(|| self.downloads.lookup(key))
-        };
         self.downloads
             .settings
             .prefixed(name)
             .as_deref()
-            .and_then(find)
-            .or_else(|| find(name))
+            .and_then(|key| self.exact_sheet(key))
+            .or_else(|| self.exact_sheet(name))
             .unwrap_or_else(|| &self.skins["default"])
     }
     fn tee_material(
-        &self,
-        (name, colors, alpha): (&str, Option<[i32; 2]>, f32),
+        sheet: &skin::Sheets,
+        colors: Option<[i32; 2]>,
+        alpha: f32,
     ) -> (&Texture, Color, Color) {
-        let sheet = self.tee_sheet(name);
         if let Some([body, feet]) = colors {
             (
                 &sheet.custom,
@@ -220,7 +220,40 @@ impl Renderer {
         stance: Stance,
         emote: i32,
     ) {
-        let (sheet, body_color, feet_color) = self.tee_material(style);
+        let material = Self::tee_material(self.tee_sheet(style.0), style.1, style.2);
+        self.draw_material(material, p, z, angle, stance, emote);
+    }
+    // The catalog shows the named asset; the equipped preview applies prefixes.
+    pub(in crate::desktop) fn catalog_tee(
+        &self,
+        name: &str,
+        colors: Option<[i32; 2]>,
+        p: Vec2,
+        z: f32,
+        angle: f32,
+        emote: i32,
+    ) {
+        let sheet = self
+            .exact_sheet(name)
+            .unwrap_or_else(|| &self.skins["default"]);
+        self.draw_material(
+            Self::tee_material(sheet, colors, 1.),
+            p,
+            z,
+            angle,
+            Default::default(),
+            emote,
+        );
+    }
+    fn draw_material(
+        &self,
+        (sheet, body_color, feet_color): (&Texture, Color, Color),
+        p: Vec2,
+        z: f32,
+        angle: f32,
+        stance: Stance,
+        emote: i32,
+    ) {
         let unit = sheet.width() / 8.;
         let src =
             |x: f32, y: f32, w: f32, h: f32| Rect::new(x * unit, y * unit, w * unit, h * unit);
@@ -302,7 +335,7 @@ impl Renderer {
         let tee7::Appearance::Legacy(name, colors, alpha) = style else {
             return self.hand7(style, pos, z, rotation);
         };
-        let (sheet, tint, _) = self.tee_material((name, *colors, *alpha));
+        let (sheet, tint, _) = Self::tee_material(self.tee_sheet(name), *colors, *alpha);
         let unit = sheet.width() / 8.;
         for index in [7., 6.] {
             self.canvas.sprite(

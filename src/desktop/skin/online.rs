@@ -71,6 +71,8 @@ pub(in crate::desktop) struct Settings {
     pub enabled: bool,
     pub community: bool,
     pub vanilla: bool,
+    pub events: bool,
+    christmas: bool,
     pub prefix: String,
     pub max_loaded: usize,
     official: Url,
@@ -78,7 +80,11 @@ pub(in crate::desktop) struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
+        use chrono::Datelike;
+        let today = chrono::Local::now();
         Self {
+            events: true,
+            christmas: is_christmas(today.month(), today.day()),
             enabled: true,
             community: false,
             vanilla: false,
@@ -93,19 +99,24 @@ impl Default for Settings {
         }
     }
 }
+fn is_christmas(month: u32, day: u32) -> bool {
+    month == 12 && (24..=26).contains(&day)
+}
 impl Settings {
     pub fn allows(&self, name: &str) -> bool {
         !self.vanilla || VANILLA.contains(&name)
     }
     pub fn prefixed(&self, name: &str) -> Option<String> {
-        if self.vanilla
-            || self.prefix.is_empty()
-            || self.prefix.len() + name.len() + 1 >= 24
-            || !valid(name)
+        let prefix = if self.events && self.christmas {
+            "santa"
+        } else {
+            &self.prefix
+        };
+        if self.vanilla || prefix.is_empty() || prefix.len() + name.len() + 1 >= 24 || !valid(name)
         {
             return None;
         }
-        Some(format!("{}_{name}", self.prefix))
+        Some(format!("{prefix}_{name}"))
     }
     pub fn command(&mut self, cmd: &str, arg: &str) -> Result<String> {
         let value = match cmd {
@@ -131,8 +142,12 @@ impl Settings {
                 }
                 self.max_loaded.to_string()
             }
-            "cl_download_skins" | "cl_download_community_skins" | "cl_vanilla_skins_only" => {
+            "events"
+            | "cl_download_skins"
+            | "cl_download_community_skins"
+            | "cl_vanilla_skins_only" => {
                 let field = match cmd {
+                    "events" => &mut self.events,
                     "cl_download_skins" => &mut self.enabled,
                     "cl_download_community_skins" => &mut self.community,
                     _ => &mut self.vanilla,
@@ -161,6 +176,7 @@ impl Settings {
         Ok(format!("{cmd}  {value}"))
     }
     pub fn load(&mut self, v: &Value) {
+        self.events = v["events"].as_bool().unwrap_or(true);
         self.enabled = v["cl_download_skins"].as_bool().unwrap_or(true);
         self.community = v["cl_download_community_skins"].as_bool().unwrap_or(false);
         self.vanilla = v["cl_vanilla_skins_only"].as_bool().unwrap_or(false);
@@ -181,6 +197,7 @@ impl Settings {
         }
     }
     pub fn save(&self, v: &mut Value) {
+        v["events"] = json!(self.events);
         v["cl_skins_loaded_max"] = json!(self.max_loaded);
         v["cl_skin_prefix"] = json!(self.prefix);
         v["cl_download_skins"] = json!(self.enabled);
@@ -549,6 +566,7 @@ mod tests {
         );
         assert!(alt.path().starts_with("/skin/community/"));
         s.command("cl_skin_community_download_url", "https://example.org/a")?;
+        s.command("events", "0")?;
         s.command("cl_skin_prefix", "coala")?;
         assert_eq!(s.prefixed("default").as_deref(), Some("coala_default"));
         assert!(s.prefixed("1234567890123456789").is_none());
@@ -563,6 +581,38 @@ mod tests {
         let mut restored = Settings::default();
         restored.load(&json);
         assert_eq!(s, restored);
+        Ok(())
+    }
+    #[test]
+    fn christmas_overrides_only_the_effective_prefix() -> Result<()> {
+        let mut s = Settings::default();
+        s.command("cl_skin_prefix", "kitty")?;
+        for (month, day, expected) in [
+            (12, 23, false),
+            (12, 24, true),
+            (12, 25, true),
+            (12, 26, true),
+            (12, 27, false),
+            (1, 1, false),
+        ] {
+            s.christmas = is_christmas(month, day);
+            assert_eq!(
+                s.prefixed("default").as_deref(),
+                Some(if expected {
+                    "santa_default"
+                } else {
+                    "kitty_default"
+                })
+            );
+        }
+        s.christmas = true;
+        s.command("cl_vanilla_skins_only", "1")?;
+        assert_eq!(s.prefixed("default"), None);
+        s.command("cl_vanilla_skins_only", "0")?;
+        assert!(s.command("events", "2").is_err());
+        s.command("events", "0")?;
+        assert_eq!(s.prefixed("default").as_deref(), Some("kitty_default"));
+        assert_eq!(s.prefix, "kitty");
         Ok(())
     }
 
@@ -692,6 +742,8 @@ mod tests {
             true,
         );
         app.command(&format!("cl_skin_download_url {endpoint}"))?;
+        // The single-response test origin only serves the unprefixed skin.
+        app.command("events 0")?;
         app.command("cl_download_skins 0")?;
         let mut renderer = Renderer::new(Canvas::new(Gpu::new(None)?, size)?)?;
         app.client = Some(Client::connect(addr, app.config.clone())?);

@@ -97,7 +97,7 @@ impl App {
         r.tee(
             (&skin, colors.packed(), 1.),
             p,
-            1.14,
+            0.96,
             (m - p).to_angle(),
             Default::default(),
             eye,
@@ -179,7 +179,7 @@ impl App {
             r.tee(
                 (&skin, colors.packed(), 1.),
                 vec2(b.x + 24., b.y + 25.),
-                0.94,
+                0.76,
                 0.,
                 Default::default(),
                 i,
@@ -599,14 +599,7 @@ impl App {
                     WHITE.with_alpha(if name == skin { 0.5 } else { 0.2 }),
                 );
             }
-            r.tee(
-                (name, colors, 1.),
-                vec2(x + 36., y + 31.),
-                0.99,
-                0.,
-                Default::default(),
-                eye,
-            );
+            r.catalog_tee(name, colors, vec2(x + 36., y + 31.), 0.85, 0., eye);
             c.outlined(&fit(c, name, w - 76., 14), x + 72., y + 35., 14, WHITE);
             let favorite = self.favorite_skins.contains(name);
             if hot || favorite {

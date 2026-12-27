@@ -128,7 +128,7 @@
 
 ## Настройки
 
-Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 391. Требуют сопоставления по поведению или переноса — 32.
+Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 392. Требуют сопоставления по поведению или переноса — 31.
 
 | Имя в DDNet | Подсказка Rivive | Регистрация в DDNet |
 | --- | --- | --- |
@@ -451,7 +451,7 @@
 | `ed_showkeys` | F1, bind | [config_variables.h#L138](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L138) |
 | `ed_smooth_zoom_time` | F1, bind | [config_variables.h#L135](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L135) |
 | `ed_zoom_target` | F1, bind | [config_variables.h#L137](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L137) |
-| `events` | — | [config_variables.h#L330](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L330) |
+| `events` | F1 | [config_variables.h#L330](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L330) |
 | `gfx_3d_texture_analysis_ran` | — | [config_variables.h#L788](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L788) |
 | `gfx_3d_texture_analysis_renderer` | — | [config_variables.h#L789](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L789) |
 | `gfx_3d_texture_analysis_version` | — | [config_variables.h#L790](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L790) |

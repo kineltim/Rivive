@@ -191,6 +191,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "cl_download_community_skins",
     "cl_vanilla_skins_only",
     "cl_skin_prefix",
+    "events",
     "cl_skins_loaded_max",
     "cl_skin_filter_string",
     "cl_skin_download_url",
@@ -1433,6 +1434,7 @@ impl App {
                 self.console.print(format!("{name}  {}", self.skin_filter));
             }
             "cl_skin_prefix"
+            | "events"
             | "cl_skins_loaded_max"
             | "cl_download_skins"
             | "cl_download_community_skins"

@@ -34,3 +34,5 @@ Using the classification from [04: Research missing console commands and 38 sett
 **Quad editing.** Checked `ed_align_quads` and `ed_show_quads_rect` in the editor with a real save, reload and playtest. Inventory now covers 391 of 423 names. The editor still needs the original panel layout, envelope preview and group transforms.
 
 **Chat preview.** Compared English previews at 1280x800 for widths 200 and 120 and the friends filter. Both clients wrap the last word of the repeated message at 120 and reduce the font size to 48. The console minimum remains 140. Tee size and font metrics still differ.
+
+**Seasonal skins.** Compared both Tee tabs on local December 26 at 1280x800. `events` changes the equipped skin and eye previews while catalog entries keep their original sheets. Inventory covers 392 of 423 names. Numeric checks match 224 of 231 settings.

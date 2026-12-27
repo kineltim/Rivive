@@ -450,12 +450,12 @@ impl Picker {
                 c.draw_rectangle(x, y + 112., 137., 3., MINT);
             }
             let pos = vec2(x + 68., y + 51.);
-            renderer.tee(
-                (name, colors.packed(), 1.),
+            renderer.catalog_tee(
+                name,
+                colors.packed(),
                 pos,
                 1.3,
                 (mouse - pos).to_angle(),
-                Default::default(),
                 eye,
             );
             let name = name.as_str();
