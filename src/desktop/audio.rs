@@ -13,9 +13,10 @@ use glam::Vec2;
 use rivive::SoundEvent;
 use std::sync::{
     Arc,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     mpsc::{Receiver, SyncSender, sync_channel},
 };
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Levels {
@@ -54,6 +55,7 @@ impl Levels {
 
 #[derive(Default)]
 struct Settings {
+    failing: AtomicBool,
     levels: AtomicU32,
     pending: std::sync::Mutex<Option<Ambient>>,
     listener: [AtomicU32; 2],
@@ -129,11 +131,99 @@ impl Variants {
 }
 pub struct Audio {
     _stream: Stream,
+    errors: Receiver<cpal::StreamError>,
     queue: SyncSender<SoundEvent>,
     settings: Arc<Settings>,
 }
+
+#[derive(Default)]
+struct Recovery {
+    failed_since: Option<Instant>,
+    healthy_since: Option<Instant>,
+    retry_at: Option<Instant>,
+    attempts: u32,
+    last_warning: Option<Instant>,
+}
+
+impl Recovery {
+    fn restart(&mut self, now: Instant, failing: bool) -> bool {
+        if !failing {
+            self.failed_since = None;
+            if now.duration_since(*self.healthy_since.get_or_insert(now)) >= Duration::from_secs(10)
+            {
+                self.attempts = 0;
+            }
+            return false;
+        }
+        self.healthy_since = None;
+        if now.duration_since(*self.failed_since.get_or_insert(now)) < Duration::from_millis(250) {
+            return false;
+        }
+        self.schedule(now);
+        true
+    }
+
+    fn schedule(&mut self, now: Instant) {
+        self.failed_since = None;
+        self.healthy_since = None;
+        self.retry_at = Some(now + Duration::from_secs(1 << self.attempts));
+        self.attempts = (self.attempts + 1).min(5);
+    }
+
+    fn retry_due(&self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|at| now >= at)
+    }
+
+    fn warn(&mut self, now: Instant, err: impl std::fmt::Display) {
+        if self
+            .last_warning
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(60))
+        {
+            eprintln!("Audio: {err}");
+            self.last_warning = Some(now);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Output {
+    audio: Option<Audio>,
+    recovery: Recovery,
+}
+
+impl Output {
+    pub(super) fn as_ref(&self) -> Option<&Audio> {
+        self.audio.as_ref()
+    }
+
+    pub(super) fn update(&mut self, now: Instant, rate: u32, buffer: u32) {
+        if let Some(audio) = &self.audio {
+            if let Ok(err) = audio.errors.try_recv() {
+                self.recovery.warn(now, err);
+            }
+            if self
+                .recovery
+                .restart(now, audio.settings.failing.load(Ordering::Relaxed))
+            {
+                // CPAL joins its worker on drop. Never drop from the callback itself.
+                self.audio = None;
+            }
+        } else if self.recovery.retry_at.is_none() || self.recovery.retry_due(now) {
+            match Audio::open(rate, buffer, self.recovery.attempts == 0) {
+                Ok(audio) => {
+                    self.audio = Some(audio);
+                    self.recovery.retry_at = None;
+                }
+                Err(err) => {
+                    self.recovery.warn(now, err);
+                    self.recovery.schedule(now);
+                }
+            }
+        }
+    }
+}
 impl Audio {
-    pub fn open(rate: u32, buffer: u32) -> Result<Self> {
+    fn open(rate: u32, buffer: u32, verbose: bool) -> Result<Self> {
         let device = cpal::default_host()
             .default_output_device()
             .context("no audio output")?;
@@ -154,7 +244,7 @@ impl Audio {
             });
         let chosen = requested.as_ref().unwrap_or(&default);
         let mut config = chosen.config();
-        if config.sample_rate.0 != rate {
+        if verbose && config.sample_rate.0 != rate {
             eprintln!(
                 "Audio: {rate} Hz unavailable, using {} Hz",
                 config.sample_rate.0
@@ -168,7 +258,9 @@ impl Audio {
         let format = chosen.sample_format();
         Self::start(&device, format, &config)
             .or_else(|e| {
-                eprintln!("Audio: {size}-frame buffer unavailable ({e}), using system buffer");
+                if verbose {
+                    eprintln!("Audio: {size}-frame buffer unavailable ({e}), using system buffer");
+                }
                 config.buffer_size = cpal::BufferSize::Default;
                 Self::start(&device, format, &config)
             })
@@ -176,23 +268,27 @@ impl Audio {
                 if config.sample_rate == default.sample_rate() {
                     return Err(e);
                 }
-                eprintln!("Audio: cannot open requested stream ({e}), using device defaults");
+                if verbose {
+                    eprintln!("Audio: cannot open requested stream ({e}), using device defaults");
+                }
                 Self::start(&device, default.sample_format(), &default.config())
             })
     }
 
     fn start(device: &cpal::Device, format: SampleFormat, config: &StreamConfig) -> Result<Self> {
         let (queue, rx) = sync_channel(64);
+        let (tx, errors) = sync_channel(1);
         let settings = Arc::new(Settings::default());
         let stream = match format {
-            SampleFormat::F32 => stream::<f32>(device, config, rx, settings.clone())?,
-            SampleFormat::I16 => stream::<i16>(device, config, rx, settings.clone())?,
-            SampleFormat::U16 => stream::<u16>(device, config, rx, settings.clone())?,
+            SampleFormat::F32 => stream::<f32>(device, config, rx, settings.clone(), tx)?,
+            SampleFormat::I16 => stream::<i16>(device, config, rx, settings.clone(), tx)?,
+            SampleFormat::U16 => stream::<u16>(device, config, rx, settings.clone(), tx)?,
             _ => bail!("unsupported audio output format"),
         };
         stream.play()?;
         Ok(Self {
             _stream: stream,
+            errors,
             queue,
             settings,
         })
@@ -230,7 +326,9 @@ fn stream<T: SizedSample + FromSample<f32>>(
     config: &StreamConfig,
     rx: Receiver<SoundEvent>,
     settings: Arc<Settings>,
+    errors: SyncSender<cpal::StreamError>,
 ) -> Result<Stream> {
+    let status = settings.clone();
     let channels = config.channels as usize;
     let rate = 24000. / config.sample_rate.0 as f32;
     let mut voices = Vec::<Voice>::with_capacity(25);
@@ -240,6 +338,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
     Ok(device.build_output_stream(
         config,
         move |output: &mut [T], _| {
+            settings.failing.store(false, Ordering::Relaxed);
             while let Ok(event) = rx.try_recv() {
                 if voices.len() < 24 {
                     voices.push(variants.voice(event));
@@ -273,7 +372,14 @@ fn stream<T: SizedSample + FromSample<f32>>(
                 &mut ambient,
             );
         },
-        |err| eprintln!("Audio: {err}"),
+        move |err| {
+            if !status.failing.swap(true, Ordering::Relaxed) {
+                let _ = errors.try_send(err);
+            } else if cfg!(target_os = "linux") {
+                // CPAL 0.16 immediately polls again on ALSA POLLERR.
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        },
         None,
     )?)
 }
@@ -403,6 +509,24 @@ impl OfflineMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn persistent_output_failure_backs_off_until_playback_recovers() {
+        let t = Instant::now();
+        let mut recovery = Recovery::default();
+        assert!(!recovery.restart(t, true));
+        assert!(!recovery.restart(t + Duration::from_millis(100), false));
+        assert!(!recovery.restart(t + Duration::from_secs(1), true));
+        assert!(recovery.restart(t + Duration::from_secs(2), true));
+        assert!(!recovery.retry_due(t + Duration::from_secs(2)));
+        assert!(recovery.retry_due(t + Duration::from_secs(3)));
+        recovery.schedule(t + Duration::from_secs(3));
+        assert!(!recovery.retry_due(t + Duration::from_secs(4)));
+        assert!(recovery.retry_due(t + Duration::from_secs(5)));
+        assert!(!recovery.restart(t + Duration::from_secs(5), false));
+        assert!(!recovery.restart(t + Duration::from_secs(16), false));
+        recovery.schedule(t + Duration::from_secs(16));
+        assert!(recovery.retry_due(t + Duration::from_secs(17)));
+    }
     fn render(id: i32, gains: [f32; 4]) -> Vec<f32> {
         let mut out = vec![0.; AUDIO[id as usize].1.len()];
         let mut voices = vec![Voice::new(SoundEvent::global(id))];

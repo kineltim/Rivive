@@ -16,7 +16,7 @@ struct Session {
     window: Arc<Window>,
     renderer: Renderer,
     controller: controller::Driver,
-    audio: Option<audio::Audio>,
+    audio: audio::Output,
     app: App,
     prefs: Option<prefs::Preferences>,
     last_frame: Instant,
@@ -81,12 +81,6 @@ impl Session {
         app.keys.focused = window.has_focus();
         renderer.load_custom(&mut app);
         prefs.apply(&mut app);
-        let audio = audio::Audio::open(
-            app.options.snd_rate as u32,
-            app.options.snd_buffer_size as u32,
-        )
-        .map_err(|e| eprintln!("Sound disabled: {e}"))
-        .ok();
         app.display
             .adapters
             .clone_from(&renderer.canvas.gpu.adapters);
@@ -114,7 +108,7 @@ impl Session {
             window,
             renderer,
             controller: Default::default(),
-            audio,
+            audio: Default::default(),
             app,
             prefs: Some(prefs),
             last_frame: now,
@@ -207,7 +201,12 @@ impl Session {
         if std::mem::take(&mut app.console.minimize) {
             self.window.set_minimized(true);
         }
-        if let Some(audio) = &self.audio {
+        self.audio.update(
+            now,
+            app.options.snd_rate as u32,
+            app.options.snd_buffer_size as u32,
+        );
+        if let Some(audio) = self.audio.as_ref() {
             let mut levels = app.levels;
             if app.options.snd_game == 0 {
                 levels.game = 0;
@@ -350,7 +349,7 @@ impl Session {
         } else if app.keys.vote_open {
             app.voting_menu(&self.renderer);
         } else if app.keys.sound_open {
-            app.draw_sound_panel(&self.renderer.canvas, self.audio.is_some());
+            app.draw_sound_panel(&self.renderer.canvas, self.audio.as_ref().is_some());
         } else if app.keys.console_open {
             let console = if app.remote.open {
                 &mut app.remote.console

@@ -155,6 +155,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | `bash tests/friends_gui.sh ./rivive` | Ввод в главном меню и панель друзей |
 | `bash tests/community_gui.sh ./rivive` | Вкладки сообществ, страны, команды `F1` и сохранение настроек |
 | `bash tests/library_gui.sh ./rivive` | Библиотека демо в отдельном профиле |
+| `bash tests/audio_recovery_gui.sh ./rivive` | Linux: имитация постоянного `POLLERR` на первом потоке ALSA, проверка одного предупреждения и записи звука после переоткрытия устройства |
 | `bash tests/video_recorder_gui.sh ./rivive` | Запись видео из проигрывателя с помощью FFmpeg и `ffprobe` |
 | `bash tests/demo_gui.sh ./rivive` | Клипы, клавиши и перемотка на записи 0.7 |
 | `bash tests/live_demo_gui.sh ./rivive` | Прямой просмотр растущей записи с локальным сервером |
