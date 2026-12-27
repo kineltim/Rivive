@@ -55,9 +55,44 @@ press ctrl+y
 press ctrl+y
 press ctrl+s
 test -s data/rivive/maps/Portal.map
+cp data/rivive/maps/Portal.map tiles.map
+press q
+click 152 321
+xdotool mousemove --window "$win" 600 420
+press Insert
+xdotool mousemove --window "$win" 815 463
+press Insert
+xdotool mousedown 1
+sleep .2
+xdotool mousemove --window "$win" 772 424
+sleep .3
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-align.png"; fi
+xdotool mouseup 1
+press ctrl+s
+if cmp -s tiles.map data/rivive/maps/Portal.map; then exit 1; fi
+cp data/rivive/maps/Portal.map aligned.map
+press ctrl+z
+press ctrl+s
+if cmp -s aligned.map data/rivive/maps/Portal.map; then exit 1; fi
+press ctrl+y
+press ctrl+s
+cmp aligned.map data/rivive/maps/Portal.map
+click 772 420
+press r
+click 1010 420
+press ctrl+s
+if cmp -s aligned.map data/rivive/maps/Portal.map; then exit 1; fi
+press F1
+console 'editor_add_image bg_cloud1 2048 1024'
+press F1
+click 160 490
+press ctrl+s
 press Escape
 press F1
 console 'editor Portal'
+press q
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-quads.png"; fi
+press q
 press F5
 sleep 2.5
 press F1

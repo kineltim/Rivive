@@ -128,7 +128,7 @@
 
 ## Настройки
 
-Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 389. Требуют сопоставления по поведению или переноса — 34.
+Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 391. Требуют сопоставления по поведению или переноса — 32.
 
 | Имя в DDNet | Подсказка Rivive | Регистрация в DDNet |
 | --- | --- | --- |
@@ -440,14 +440,14 @@
 | `dummy_name` | F1 | [config_variables.h#L248](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L248) |
 | `dummy_skin` | F1 | [config_variables.h#L254](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L254) |
 | `dummy_use_custom_color` | F1 | [config_variables.h#L251](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L251) |
-| `ed_align_quads` | — | [config_variables.h#L139](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L139) |
+| `ed_align_quads` | F1, bind | [config_variables.h#L139](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L139) |
 | `ed_auto_map_reload` | — | [config_variables.h#L141](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L141) |
 | `ed_autosave_interval` | F1, bind | [config_variables.h#L133](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L133) |
 | `ed_autosave_max` | F1, bind | [config_variables.h#L134](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L134) |
 | `ed_layer_selector` | F1, bind | [config_variables.h#L142](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L142) |
 | `ed_limit_max_zoom_level` | F1, bind | [config_variables.h#L136](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L136) |
 | `ed_show_ingame_entities` | F1, bind | [config_variables.h#L143](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L143) |
-| `ed_show_quads_rect` | — | [config_variables.h#L140](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L140) |
+| `ed_show_quads_rect` | F1, bind | [config_variables.h#L140](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L140) |
 | `ed_showkeys` | F1, bind | [config_variables.h#L138](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L138) |
 | `ed_smooth_zoom_time` | F1, bind | [config_variables.h#L135](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L135) |
 | `ed_zoom_target` | F1, bind | [config_variables.h#L137](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L137) |

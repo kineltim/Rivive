@@ -11,6 +11,7 @@ pub(super) mod backups;
 mod files;
 mod layers;
 mod overview;
+mod quads;
 mod region;
 use layers::Palette;
 use std::{
@@ -79,6 +80,7 @@ pub(super) struct Editor {
     pages: [[Cell; 4]; 2],
     style: layers::Style,
     overview: overview::Cache,
+    quads: quads::Tool,
     brush: Cell,
     drag: Option<region::Drag>,
     stamp: Option<region::Stamp>,
@@ -176,6 +178,7 @@ impl Editor {
                 items: false,
             },
             overview: Default::default(),
+            quads: Default::default(),
             palettes: [
                 [1, 0, 0, 0, 0, 0],
                 [26, 1, 0, 0, 0, 0],
@@ -323,6 +326,7 @@ impl Editor {
         }
     }
     fn history(&mut self, redo: bool) {
+        self.quads.clear();
         self.commit();
         let Some(is_art) = (if redo {
             self.redo_kind.pop()
@@ -404,12 +408,24 @@ impl Editor {
         }
         let area = Rect::new(LEFT, TOP, 1024. - LEFT, 720. - TOP - BOTTOM);
         if !keys.focused || keys.overlay_open() {
+            self.quads.cancel();
             self.commit();
             self.pan = None;
             self.drag = None;
             return;
         }
-        self.layer_input(keys, mouse);
+        if keys.pressed(KeyCode::KeyQ) || keys.clicked() && quads::TOGGLE.contains(mouse) {
+            self.commit();
+            self.drag = None;
+            self.stamp = None;
+            self.quads.clear();
+            self.quads.active ^= true;
+            self.status.clear();
+            return;
+        }
+        if !self.quads.active {
+            self.layer_input(keys, mouse);
+        }
         let axis = |a, b| i32::from(keys.down(a)) - i32::from(keys.down(b));
         let shift = vec2(
             axis(KeyCode::ArrowRight, KeyCode::ArrowLeft) as f32,
@@ -453,6 +469,12 @@ impl Editor {
             .clamp(Vec2::ZERO, vec2(map.width as f32, map.height as f32) * 32.);
         let cell = (self.world(mouse) / 32.).floor().as_ivec2();
         let inside = area.contains(mouse) && self.pan.is_none();
+        if self.quads.active {
+            if let Err(e) = self.quad_input(keys, mouse, inside, opts) {
+                self.status = e.to_string();
+            }
+            return;
+        }
         let right = MouseButton::Right;
         if !keys.button_down(right) {
             self.selecting_layer = false;
@@ -634,10 +656,12 @@ impl Renderer {
         } else {
             e.commit();
             e.drag = None;
+            e.quads.cancel();
             e.pan = None;
         }
         let v = e.view();
         let map = e.doc.map();
+        let dimensions = (map.width, map.height);
         let step = 32. * v.scale;
         let a = v.screen(Vec2::ZERO);
         let size = vec2(map.width as f32, map.height as f32) * step;
@@ -703,7 +727,9 @@ impl Renderer {
             }
         }
         let cell = (e.world(mouse) / 32.).floor().as_ivec2();
-        if enabled
+        if e.quads.active {
+            e.draw_quads(c, &app.options);
+        } else if enabled
             && e.pan.is_none()
             && (e.drag.is_some()
                 || Rect::new(LEFT, TOP, 1024. - LEFT, 720. - TOP - BOTTOM).contains(mouse))
@@ -739,8 +765,8 @@ impl Renderer {
             "{}{}   ·   {} × {}",
             e.name,
             if e.dirty { " *" } else { "" },
-            map.width,
-            map.height
+            dimensions.0,
+            dimensions.1
         );
         text(c, &fit(c, &label, 190., 18), 14., 39., 18, WHITE);
         let open = button(
@@ -751,100 +777,106 @@ impl Renderer {
             mouse,
             false,
         );
-        button(
-            k,
-            c,
-            Rect::new(8., 69., 158., 37.),
-            layers::title(e.layer, app.ru),
-            mouse,
-            false,
-        );
-        if matches!(e.layer, PhysicsLayer::Game | PhysicsLayer::Switch) {
-            for (i, (page, key, title)) in [
-                (
-                    Palette::Traps,
-                    "H",
-                    tr("Lasers and traps", "Лазеры и ловушки"),
-                ),
-                (
-                    Palette::Items,
-                    "J",
-                    tr("Spawns and pickups", "Спавны и предметы"),
-                ),
-                (
-                    Palette::Devices,
-                    "K",
-                    tr("Plasma, draggers, doors", "Плазма, тяга и двери"),
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let r = layers::page_rect(i);
-                button(k, c, r, key, mouse, e.page == page);
-                if r.contains(mouse) {
-                    let tip = if e.page == page {
-                        tr("Back to tiles", "Вернуться к тайлам")
-                    } else {
-                        title
-                    };
-                    c.draw_rectangle(LEFT, 599., c.width(tip, 16) + 24., 36., INK);
-                    text(c, tip, LEFT + 12., 623., 16, MINT);
-                }
-            }
-        }
-        let (palette, step) = e.palette();
-        for (i, &(id, en, ru)) in palette.iter().enumerate() {
-            let y = 111. + i as f32 * step;
-            let r = Rect::new(9., y, LEFT - 18., step - 2.);
-            let active = id == e.brush[0];
-            if active || r.contains(mouse) {
-                c.draw_rectangle(
-                    r.x,
-                    r.y,
-                    r.w,
-                    r.h,
-                    if active {
-                        MINT
-                    } else {
-                        Color::from_hex(0x304e6c)
-                    },
-                );
-            }
-            let mut preview = e.brush;
-            preview[0] = id;
-            self.layer_tile(
-                e.layer,
-                preview,
-                vec2(31., y + r.h * 0.5),
-                r.h.min(31.),
-                1.,
-                e.style,
-            );
-            text(
+        button(k, c, quads::TOGGLE, "Q", mouse, e.quads.active);
+        if e.quads.active {
+            e.quad_panel(c, k, mouse, app.ru, enabled, &mut app.options);
+        } else {
+            button(
+                k,
                 c,
-                tr(en, ru),
-                53.,
-                y + r.h * 0.5 + 5.,
-                16,
-                if active { INK } else { WHITE },
+                Rect::new(8., 69., 115., 37.),
+                layers::title(e.layer, app.ru),
+                mouse,
+                false,
             );
-            if enabled && k.clicked() && r.contains(mouse) {
-                e.stamp = None;
-                if e.layer == PhysicsLayer::Switch
-                    && matches!(id, 98 | 99) != matches!(e.brush[0], 98 | 99)
+            if matches!(e.layer, PhysicsLayer::Game | PhysicsLayer::Switch) {
+                for (i, (page, key, title)) in [
+                    (
+                        Palette::Traps,
+                        "H",
+                        tr("Lasers and traps", "Лазеры и ловушки"),
+                    ),
+                    (
+                        Palette::Items,
+                        "J",
+                        tr("Spawns and pickups", "Спавны и предметы"),
+                    ),
+                    (
+                        Palette::Devices,
+                        "K",
+                        tr("Plasma, draggers, doors", "Плазма, тяга и двери"),
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
                 {
-                    e.brush[3] = 0;
-                }
-                if e.page != Palette::Tiles && e.layer == PhysicsLayer::Switch {
-                    e.brush[2] = 0;
-                    e.brush[3] = 0;
-                }
-                e.brush[0] = id;
-                if e.layer == PhysicsLayer::Game {
-                    e.brush[1] = 0;
+                    let r = layers::page_rect(i);
+                    button(k, c, r, key, mouse, e.page == page);
+                    if r.contains(mouse) {
+                        let tip = if e.page == page {
+                            tr("Back to tiles", "Вернуться к тайлам")
+                        } else {
+                            title
+                        };
+                        c.draw_rectangle(LEFT, 599., c.width(tip, 16) + 24., 36., INK);
+                        text(c, tip, LEFT + 12., 623., 16, MINT);
+                    }
                 }
             }
+            let (palette, step) = e.palette();
+            for (i, &(id, en, ru)) in palette.iter().enumerate() {
+                let y = 111. + i as f32 * step;
+                let r = Rect::new(9., y, LEFT - 18., step - 2.);
+                let active = id == e.brush[0];
+                if active || r.contains(mouse) {
+                    c.draw_rectangle(
+                        r.x,
+                        r.y,
+                        r.w,
+                        r.h,
+                        if active {
+                            MINT
+                        } else {
+                            Color::from_hex(0x304e6c)
+                        },
+                    );
+                }
+                let mut preview = e.brush;
+                preview[0] = id;
+                self.layer_tile(
+                    e.layer,
+                    preview,
+                    vec2(31., y + r.h * 0.5),
+                    r.h.min(31.),
+                    1.,
+                    e.style,
+                );
+                text(
+                    c,
+                    tr(en, ru),
+                    53.,
+                    y + r.h * 0.5 + 5.,
+                    16,
+                    if active { INK } else { WHITE },
+                );
+                if enabled && k.clicked() && r.contains(mouse) {
+                    e.stamp = None;
+                    if e.layer == PhysicsLayer::Switch
+                        && matches!(id, 98 | 99) != matches!(e.brush[0], 98 | 99)
+                    {
+                        e.brush[3] = 0;
+                    }
+                    if e.page != Palette::Tiles && e.layer == PhysicsLayer::Switch {
+                        e.brush[2] = 0;
+                        e.brush[3] = 0;
+                    }
+                    e.brush[0] = id;
+                    if e.layer == PhysicsLayer::Game {
+                        e.brush[1] = 0;
+                    }
+                }
+            }
+            e.parameters(c, k, mouse, app.ru, enabled);
         }
         text(
             c,
@@ -854,7 +886,6 @@ impl Renderer {
             15,
             MUTED,
         );
-        e.parameters(c, k, mouse, app.ru, enabled);
         if enabled && app.options.ed_showkeys != 0 {
             let pressed = k.pressed_names();
             if !pressed.is_empty() {
@@ -896,6 +927,11 @@ impl Renderer {
             )
         } else if !e.status.is_empty() {
             e.status.as_str()
+        } else if e.quads.active {
+            tr(
+                "Q  Tiles    Drag pivot to move    Shift+click  Group    Shift+drag  Pivot    RMB  Cancel",
+                "Q  Тайлы    Центр  Перенос    Shift+клик  Группа    Shift+ЛКМ  Центр    ПКМ  Отмена",
+            )
         } else {
             tr(
                 "Tab / 1–6  Layer     LMB  Paint     RMB  Erase     MMB  Pick     Shift + drag  Fill     Ctrl + drag  Copy",
@@ -980,6 +1016,7 @@ impl Renderer {
                     app.editor.as_mut().unwrap().status = format!("{err:#}");
                 }
             }
+            Some(4) if e.quads.cancel() => {}
             Some(4) if e.drag.take().is_some() || e.stamp.take().is_some() => {
                 e.status.clear();
             }

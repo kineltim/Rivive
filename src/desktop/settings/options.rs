@@ -93,6 +93,8 @@ options! {
     ed_showkeys,0,1;
     ed_layer_selector,1,1;
     ed_show_ingame_entities,0,1;
+    ed_align_quads,1,1;
+    ed_show_quads_rect,0,1;
     cl_text_entities_editor,1,1;
     gh_sort,1,2;
     gh_sort_order,0,1;

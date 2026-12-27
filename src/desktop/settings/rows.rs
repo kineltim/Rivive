@@ -85,6 +85,8 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 ed_layer_selector,"Ctrl + RMB selects layer","Ctrl + ПКМ выбирает слой";
                 ed_show_ingame_entities,"Preview items as in game","Предметы в редакторе как в игре";
                 cl_text_entities_editor,"Show entity values in editor","Параметры тайлов в редакторе";
+                ed_align_quads,"Align quads","Выравнивать квады";
+                ed_show_quads_rect,"Show quad bounds","Показывать границы квадов";
             }
         }
         3 => {
