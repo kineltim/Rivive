@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::skin::roots::read_roots;
 use anyhow::{Context, ensure};
 use serde_json::Value;
 use std::{
@@ -42,14 +43,42 @@ fn valid(name: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c, '/' | '\\'))
 }
-fn file(i: usize, name: &str) -> Result<PathBuf> {
+fn nested_png(i: usize) -> String {
+    format!("{}.png", if i == 0 { "ddnet" } else { DIRS[i] })
+}
+
+fn external(i: usize, name: &str, roots: &[PathBuf]) -> Result<image::RgbaImage> {
     ensure!(valid(name), "Invalid asset name");
-    let dir = folder(i)?;
-    if i == 0 && dir.join(name).is_dir() {
-        Ok(dir.join(name).join("ddnet.png"))
-    } else {
-        Ok(dir.join(format!("{name}.png")))
+    let mut error = anyhow::anyhow!("Asset not found");
+    for root in roots {
+        let dir = root.join("assets").join(DIRS[i]);
+        let mut paths = [
+            dir.join(format!("{name}.png")),
+            dir.join(name).join(nested_png(i)),
+        ];
+        if i == 0 {
+            paths.reverse();
+        }
+        for path in paths {
+            if !path.is_file() {
+                continue;
+            }
+            match read_png(i, path) {
+                Ok(pixels) => return Ok(pixels),
+                Err(e) => error = e,
+            }
+        }
     }
+    Err(error)
+}
+
+fn read_png(i: usize, path: PathBuf) -> Result<image::RgbaImage> {
+    let mut data = Vec::new();
+    fs::File::open(path)?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() <= 16 * 1024 * 1024, "Asset exceeds 16 MiB");
+    decode(i, &data)
 }
 
 fn decode(i: usize, bytes: &[u8]) -> Result<image::RgbaImage> {
@@ -79,22 +108,14 @@ fn decode(i: usize, bytes: &[u8]) -> Result<image::RgbaImage> {
 }
 
 fn pixels(i: usize, name: &str) -> Result<image::RgbaImage> {
-    let mut data = Vec::new();
-    let bytes: &[u8] = match (i, name) {
-        (_, "default") => BASE[i],
-        (0, "comfort") => include_bytes!("../../../assets/entities.png"),
-        (1, "game_06") => include_bytes!("../../../assets/game_06.png"),
-        _ => {
-            let path = file(i, name)?;
-            ensure!(path.is_file(), "Asset not found");
-            fs::File::open(path)?
-                .take(16 * 1024 * 1024 + 1)
-                .read_to_end(&mut data)?;
-            ensure!(data.len() <= 16 * 1024 * 1024, "Asset exceeds 16 MiB");
-            &data
-        }
-    };
-    decode(i, bytes)
+    if name == "default" {
+        return decode(i, BASE[i]);
+    }
+    external(i, name, &read_roots()).or_else(|e| match (i, name) {
+        (0, "comfort") => decode(i, include_bytes!("../../../assets/entities.png")),
+        (1, "game_06") => decode(i, include_bytes!("../../../assets/game_06.png")),
+        _ => Err(e),
+    })
 }
 
 pub struct Packs {
@@ -122,6 +143,29 @@ impl Default for Packs {
     }
 }
 impl Packs {
+    pub(in crate::desktop) fn import_ddnet(&mut self, text: &str) -> Vec<String> {
+        // Only decode the final value for each slot, even in a large config.
+        let mut names = [None; 6];
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            if let Some((key, value)) = line.trim().split_once(char::is_whitespace)
+                && let Some(i) = ASSETS.iter().position(|&k| k == key)
+            {
+                names[i] = Some(binds::unquote(value));
+            }
+        }
+        self.choices.clear();
+        names
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, name)| {
+                let name = name?;
+                Some(match self.select(i, name) {
+                    Ok(()) => format!("{}  {}", ASSETS[i], name),
+                    Err(e) => format!("{}: {e}", ASSETS[i]),
+                })
+            })
+            .collect()
+    }
     fn select(&mut self, i: usize, name: &str) -> Result<()> {
         self.pending[i] = Some(pixels(i, name)?);
         self.names[i] = name.into();
@@ -153,6 +197,9 @@ impl Packs {
         }
     }
     fn scan(&mut self) {
+        self.scan_in(&read_roots());
+    }
+    fn scan_in(&mut self, roots: &[PathBuf]) {
         let i = self.tab;
         self.choices = vec!["default".into()];
         if i == 0 {
@@ -161,12 +208,13 @@ impl Packs {
         if i == 1 {
             self.choices.push("game_06".into());
         }
-        if let Ok(dir) = folder(i)
-            && let Ok(files) = fs::read_dir(dir)
-        {
+        for root in roots {
+            let Ok(files) = fs::read_dir(root.join("assets").join(DIRS[i])) else {
+                continue;
+            };
             for entry in files.flatten().take(4096) {
                 let path = entry.path();
-                let key = if i == 0 && path.is_dir() && path.join("ddnet.png").is_file() {
+                let key = if path.is_dir() && path.join(nested_png(i)).is_file() {
                     path.file_name()
                 } else if path.extension().is_some_and(|ext| ext == "png") && path.is_file() {
                     path.file_stem()
@@ -410,6 +458,64 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ddnet_selection_leaves_missing_and_invalid_slots_alone() {
+        let mut p = Packs::default();
+        let report=p.import_ddnet("exec bad.cfg\ncl_assets_entities \"comfort\"\ncl_asset_game \"../bad\"\ncl_asset_hud \"default\"; quit");
+        assert_eq!(report.len(), 3);
+        assert_eq!(p.names[0], "comfort");
+        assert_eq!(p.names[1], "default");
+        assert!(p.pending[0].is_some() && p.pending[1..].iter().all(Option::is_none));
+    }
+    #[test]
+    fn ddnet_directories_and_flat_packs_share_selection_priority() -> Result<()> {
+        let tmp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let roots = [tmp.join("rivive"), tmp.join("ddnet")];
+        for (i, kind) in DIRS.iter().enumerate() {
+            let dir = roots[1].join("assets").join(kind);
+            let nested = dir.join("Custom");
+            fs::create_dir_all(&nested)?;
+            let png = if i == 0 {
+                "ddnet.png".to_owned()
+            } else {
+                format!("{kind}.png")
+            };
+            fs::write(nested.join(png), BASE[i])?;
+            fs::write(dir.join("Flat.png"), BASE[i])?;
+            let mut packs = Packs {
+                tab: i,
+                ..Default::default()
+            };
+            packs.scan_in(&roots);
+            for name in ["Flat", "Custom"] {
+                assert!(packs.choices.iter().any(|n| n == name));
+                assert_eq!(external(i, name, &roots)?, decode(i, BASE[i])?);
+            }
+        }
+        let local = roots[0].join("assets/game");
+        fs::create_dir_all(&local)?;
+        let file = local.join("Custom.png");
+        fs::write(&file, include_bytes!("../../../assets/game_06.png"))?;
+        let mut packs = Packs {
+            tab: 1,
+            ..Default::default()
+        };
+        packs.scan_in(&roots);
+        assert_eq!(packs.choices.iter().filter(|n| *n == "Custom").count(), 1);
+        assert_eq!(
+            external(1, "Custom", &roots)?,
+            decode(1, include_bytes!("../../../assets/game_06.png"))?
+        );
+        fs::write(file, b"broken")?;
+        assert_eq!(external(1, "Custom", &roots)?, decode(1, BASE[1])?);
+        assert!(external(1, "../Flat", &roots).is_err());
+        assert_eq!(
+            fs::read(roots[1].join("assets/game/Custom/game.png"))?,
+            BASE[1]
+        );
+        fs::remove_dir_all(tmp)?;
+        Ok(())
+    }
     #[test]
     fn asset_selection_rejects_bad_paths_and_wrong_grid() -> Result<()> {
         let mut p = Packs::default();

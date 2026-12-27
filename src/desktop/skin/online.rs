@@ -344,12 +344,15 @@ fn agent() -> ureq::Agent {
 type Pixels = (image::RgbaImage, image::RgbaImage);
 struct Job {
     name: String,
+    local: bool,
     result: mpsc::Receiver<Pixels>,
     generation: u64,
 }
 #[derive(Default)]
 pub(in crate::desktop) struct Downloads {
     pub settings: Settings,
+    pub(super) local: Catalog,
+    visible: std::cell::RefCell<std::collections::BTreeSet<String>>,
     generation: u64,
     jobs: Vec<Job>,
     ready: HashMap<String, (Sheets, Instant)>,
@@ -359,36 +362,76 @@ pub(in crate::desktop) struct Downloads {
 }
 impl Downloads {
     pub fn lookup(&self, name: &str) -> Option<&Sheets> {
+        if self.local.contains_key(name) {
+            self.visible.borrow_mut().insert(name.to_owned());
+        }
         self.ready.get(name).map(|p| &p.0)
     }
     pub fn reset(&mut self, settings: &Settings) {
         self.generation = self.generation.wrapping_add(1);
         self.settings = settings.clone();
         self.ready.clear();
+        self.visible.get_mut().clear();
         self.failed.clear();
         self.next = None;
     }
     fn queue(&mut self, name: String, config: &Config) -> Result<()> {
-        let url = self.settings.url(&name)?;
-        let agent = self.agent.get_or_insert_with(agent).clone();
+        let paths = self.local.get(&name).cloned();
+        let local = paths.is_some();
+        let remote = if !local {
+            ensure!(self.settings.enabled, "skin downloads disabled");
+            Some((
+                self.settings.url(&name)?,
+                self.agent.get_or_insert_with(agent).clone(),
+            ))
+        } else {
+            None
+        };
         let http = config.https;
         let dir = config.cache.as_ref().map(|p| p.with_file_name("skins"));
         let (send, result) = mpsc::channel();
         thread::Builder::new()
             .name("skin-download".into())
             .spawn(move || {
-                let _ = fetch(&agent, &url, dir.as_deref(), http, |pixels| {
+                let publish = |pixels: image::RgbaImage| {
                     let mut custom = pixels.clone();
                     grayscale(&mut custom);
                     let _ = send.send((pixels, custom));
-                });
+                };
+                if let Some(paths) = paths {
+                    if let Some(pixels) = read_skin(&paths) {
+                        publish(pixels);
+                    }
+                } else if let Some((url, agent)) = remote {
+                    let _ = fetch(&agent, &url, dir.as_deref(), http, publish);
+                }
             })?;
         self.jobs.push(Job {
             name,
+            local,
             result,
             generation: self.generation,
         });
         Ok(())
+    }
+    fn request(&mut self, name: String, now: Instant, config: &Config) {
+        if let Some((_, last)) = self.ready.get_mut(&name) {
+            *last = now;
+            return;
+        }
+        let local = self.local.contains_key(&name);
+        // A slow HTTP request must not block local previews.
+        if (!local && !self.settings.enabled)
+            || !valid(&name)
+            || self.failed.contains_key(&name)
+            || self.jobs.iter().any(|j| j.name == name)
+            || self.jobs.iter().filter(|j| j.local == local).count() >= MAX_JOBS
+        {
+            return;
+        }
+        if let Err(e) = self.queue(name, config) {
+            eprintln!("Skin job failed: {e}");
+        }
     }
     fn poll(&mut self, canvas: &Canvas, now: Instant, capacity: usize) {
         for i in (0..self.jobs.len()).rev() {
@@ -445,11 +488,14 @@ impl Renderer {
             .saturating_sub(self.skins.len() + self.local_skins.len())
             .max(1);
         d.poll(&self.canvas, now, capacity);
-        if !d.settings.enabled
-            || d.settings.vanilla
-            || d.jobs.len() >= MAX_JOBS
-            || d.next.is_some_and(|at| now < at)
-        {
+        if d.settings.vanilla {
+            return;
+        }
+        // Catalog previews also request local textures when HTTP is disabled.
+        for name in std::mem::take(d.visible.get_mut()) {
+            d.request(name, now, &app.config);
+        }
+        if d.next.is_some_and(|at| now < at) {
             return;
         }
         d.next = Some(now + RESCAN);
@@ -459,20 +505,7 @@ impl Renderer {
             if self.local_skins.contains_key(&name) || self.skins.contains_key(name.as_str()) {
                 return;
             }
-            if let Some((_, last)) = d.ready.get_mut(&name) {
-                *last = now;
-                return;
-            }
-            if d.jobs.len() >= MAX_JOBS
-                || d.failed.contains_key(&name)
-                || !valid(&name)
-                || d.jobs.iter().any(|j| j.name == name)
-            {
-                return;
-            }
-            if let Err(e) = d.queue(name, &app.config) {
-                eprintln!("Skin job failed: {e}");
-            }
+            d.request(name, now, &app.config);
         };
         let mut request = |name: String| {
             if let Some(variant) = app.skin_settings.prefixed(&name) {
@@ -502,6 +535,54 @@ mod tests {
         net::TcpListener,
     };
     const PNG: &[u8] = include_bytes!("../../../assets/skins/default.png");
+
+    #[test]
+    fn local_catalog_loads_late_entries_without_network_or_cache_writes() -> Result<()> {
+        let tmp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let roots = [tmp.join("rivive"), tmp.join("ddnet")];
+        let dir = roots[1].join("skins");
+        let downloaded = roots[1].join("downloadedskins");
+        let local = roots[0].join("skins");
+        for path in [&dir, &downloaded, &local] {
+            fs::create_dir_all(path)?;
+        }
+        for i in 0..70 {
+            fs::write(dir.join(format!("tee{i}.png")), PNG)?;
+        }
+        fs::write(downloaded.join("Последний.PNG"), PNG)?;
+        fs::write(downloaded.join("tee1.png"), PNG)?;
+        fs::write(local.join("tee1.png"), PNG)?;
+        let mut d = Downloads {
+            local: custom(&roots),
+            ..Default::default()
+        };
+        d.settings.enabled = false;
+        assert_eq!(d.local.len(), 71);
+        assert_eq!(
+            d.local["tee1"],
+            [
+                local.join("tee1.png"),
+                dir.join("tee1.png"),
+                downloaded.join("tee1.png")
+            ]
+        );
+        let config = Config {
+            cache: Some(tmp.join("cache/maps")),
+            https: false,
+            ..Default::default()
+        };
+        assert!(d.queue("unknown".into(), &config).is_err());
+        assert!(d.lookup("Последний").is_none());
+        let name = d.visible.get_mut().pop_first().unwrap();
+        d.request(name, Instant::now(), &config);
+        let (original, _) = d.jobs[0].result.recv_timeout(Duration::from_secs(5))?;
+        assert_eq!(original, decode(PNG)?);
+        assert!(d.agent.is_none());
+        assert!(!tmp.join("cache").exists());
+        assert_eq!(fs::read(downloaded.join("Последний.PNG"))?, PNG);
+        fs::remove_dir_all(tmp)?;
+        Ok(())
+    }
 
     fn origin(bytes: &'static [u8]) -> Result<(String, thread::JoinHandle<Result<String>>)> {
         let listen = TcpListener::bind("127.0.0.1:0")?;

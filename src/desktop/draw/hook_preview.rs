@@ -6,6 +6,7 @@ pub(super) struct Overlay<'a> {
     app: &'a App,
     client: &'a Client,
     view: View,
+    now: Instant,
     local: Option<i32>,
     playback: bool,
 }
@@ -25,7 +26,7 @@ fn invert(mut color: Color, enabled: bool) -> Color {
     color
 }
 impl<'a> Overlay<'a> {
-    pub(super) fn new(app: &'a App, client: &'a Client, view: View) -> Option<Self> {
+    pub(super) fn new(app: &'a App, client: &'a Client, view: View, now: Instant) -> Option<Self> {
         let o = &app.hud.plates;
         if o.cl_hook_coll_alpha == 0
             || o.cl_show_hook_coll_own == 0 && o.cl_show_hook_coll_other == 0
@@ -37,6 +38,7 @@ impl<'a> Overlay<'a> {
             app,
             client,
             view,
+            now,
             local: client.snapshot()?.local_id(),
             playback: client.playback().is_some(),
         })
@@ -106,13 +108,35 @@ impl<'a> Overlay<'a> {
             let base = View::new(Vec2::ZERO, 1., self.view.half * 2.).scale;
             (1. + (width - 1) as f32 * 0.5) * base
         };
-        let draw = |a: Vec2, b: Vec2, c| {
+        let line = |a: Vec2, b: Vec2, c| {
             let a = self.view.screen(a);
             let b = self.view.screen(b);
             canvas.draw_line(a.x, a.y, b.x, b.y, thickness, c);
         };
+        let hit = path
+            .player
+            .and_then(|id| self.client.render_pose(id, self.now))
+            .map(|p| Vec2::from(p.position));
+        let draw = |a: Vec2, b: Vec2, c| {
+            if let Some((near, far)) = hit.and_then(|p| hidden_interval(a, b, p)) {
+                if near > 0. {
+                    line(a, a.lerp(b, near), c);
+                }
+                if opt.cl_hook_coll_through_tee == 0 {
+                    return true;
+                }
+                if far < 1. {
+                    line(a.lerp(b, far), b, c);
+                }
+            } else {
+                line(a, b, c);
+            }
+            false
+        };
         for [a, b] in path.segments {
-            draw(a.into(), b.into(), color);
+            if draw(a.into(), b.into(), color) {
+                return;
+            }
         }
         if let Some([a, b]) = path.tip {
             let tip = invert(unpack(colors[3], true), held);
@@ -123,9 +147,35 @@ impl<'a> Overlay<'a> {
     }
 }
 
+// Clip the rendered segment without changing the predicted hook trajectory.
+fn hidden_interval(a: Vec2, b: Vec2, p: Vec2) -> Option<(f32, f32)> {
+    let d = b - a;
+    let len2 = d.length_squared();
+    if len2 == 0. {
+        return None;
+    }
+    let t = (p - a).dot(d) / len2;
+    let h2 = (14.0_f32 * 1.45).powi(2) - (a + t * d).distance_squared(p);
+    if h2 <= 0. {
+        return None;
+    }
+    let r = (h2 / len2).sqrt();
+    (t + r > 0. && t - r < 1.).then_some(((t - r).max(0.), (t + r).min(1.)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_masks_the_hit_tee_without_redirecting_the_ray() {
+        let a = Vec2::ZERO;
+        let b = vec2(100., 0.);
+        let (near, far) = hidden_interval(a, b, vec2(50., 0.)).unwrap();
+        assert!((near - 0.297).abs() < 0.001 && (far - 0.703).abs() < 0.001);
+        assert_eq!(hidden_interval(a, b, vec2(50., 21.)), None);
+        assert_eq!(hidden_interval(a, b, vec2(-40., 0.)), None);
+        assert_eq!(hidden_interval(a, b, a).unwrap().0, 0.);
+    }
     #[test]
     fn line_modes_and_inversion_preserve_alpha() {
         for (i, pair) in [[false, false], [false, true], [true, true]]

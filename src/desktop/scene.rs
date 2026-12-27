@@ -37,7 +37,53 @@ impl View {
         let hi = ((self.center + ext) / 32.).floor().as_ivec2();
         (lo.x..=hi.x, lo.y..=hi.y)
     }
+
+    // DDNet repeats the outermost cells, including corners. Only cull a
+    // side if there is an empty row or column between it and the content.
+    pub(super) fn tile_rect(
+        &self,
+        size: UVec2,
+        [left, top, right, bottom]: [i32; 4],
+    ) -> Option<[i32; 4]> {
+        if right < left || bottom < top {
+            return None;
+        }
+        let (xs, ys) = self.tiles();
+        let mut lo = glam::ivec2(*xs.start(), *ys.start());
+        let mut hi = glam::ivec2(*xs.end(), *ys.end());
+        if left > 0 {
+            lo.x = lo.x.max(left);
+        }
+        if top > 0 {
+            lo.y = lo.y.max(top);
+        }
+        if right < size.x as i32 - 1 {
+            hi.x = hi.x.min(right);
+        }
+        if bottom < size.y as i32 - 1 {
+            hi.y = hi.y.min(bottom);
+        }
+        let w = hi.x.checked_sub(lo.x)?.checked_add(1)?;
+        let h = hi.y.checked_sub(lo.y)?.checked_add(1)?;
+        (w > 0 && h > 0).then_some([lo.x, lo.y, w, h])
+    }
 }
+pub(super) fn tile_cells(
+    size: UVec2,
+    [x0, y0, w, h]: [i32; 4],
+    mut draw: impl FnMut(i32, i32, usize),
+) {
+    if size.min_element() == 0 || i64::from(w) * i64::from(h) > 1_000_000 {
+        return;
+    }
+    for y in y0..=y0 + (h - 1) {
+        let row = y.clamp(0, size.y as i32 - 1) as usize * size.x as usize;
+        for x in x0..=x0 + (w - 1) {
+            draw(x, y, row + x.clamp(0, size.x as i32 - 1) as usize);
+        }
+    }
+}
+
 struct Group {
     offset: Vec2,
     parallax: Vec2,
@@ -558,60 +604,30 @@ impl Scene {
                         if tint.0[3] <= 0. {
                             continue;
                         }
-                        let (xs, ys) = camera.tiles();
-                        // Border texels repeat outside the map. Only trim sides
-                        // whose outermost row/column contains no visible cells.
-                        let [mut x0, mut y0, mut x1, mut y1] =
-                            [*xs.start(), *ys.start(), *xs.end(), *ys.end()];
-                        if occupied[2] < 0 {
+                        let Some(rect) = camera.tile_rect(*size, *occupied) else {
                             continue;
-                        }
-                        if occupied[0] > 0 {
-                            x0 = x0.max(occupied[0]);
-                        }
-                        if occupied[1] > 0 {
-                            y0 = y0.max(occupied[1]);
-                        }
-                        if occupied[2] < size.x as i32 - 1 {
-                            x1 = x1.min(occupied[2]);
-                        }
-                        if occupied[3] < size.y as i32 - 1 {
-                            y1 = y1.min(occupied[3]);
-                        }
-                        if x1 < x0 || y1 < y0 {
-                            continue;
-                        }
-                        let width = x1 - x0 + 1;
-                        let height = y1 - y0 + 1;
+                        };
                         if let Some(grid) = grid
-                            && canvas.tile_layer(grid, camera, clip, tint, [x0, y0, width, height])
+                            && canvas.tile_layer(grid, camera, clip, tint, rect)
                         {
                             emitted += 1;
                             continue;
                         }
-                        if width as i64 * height as i64 > 1_000_000 {
-                            continue;
-                        }
-                        let (xs, ys) = (x0..=x1, y0..=y1);
                         let cell = 32. * camera.scale;
-                        for y in ys {
-                            let row = y.clamp(0, size.y as i32 - 1) as usize * size.x as usize;
-                            for x in xs.clone() {
-                                let [id, flags] =
-                                    tiles[row + x.clamp(0, size.x as i32 - 1) as usize];
-                                if id == 0 {
-                                    continue;
-                                }
-                                let p = camera.screen(vec2(x as f32, y as f32) * 32.);
-                                let dx = vec2(cell, 0.);
-                                let dy = vec2(0., cell);
-                                add(
-                                    [p, p + dx, p + dy, p + dx + dy],
-                                    tile_uv(id, flags),
-                                    [tint; 4],
-                                );
+                        tile_cells(*size, rect, |x, y, i| {
+                            let [id, flags] = tiles[i];
+                            if id == 0 {
+                                return;
                             }
-                        }
+                            let p = camera.screen(vec2(x as f32, y as f32) * 32.);
+                            let dx = vec2(cell, 0.);
+                            let dy = vec2(0., cell);
+                            add(
+                                [p, p + dx, p + dy, p + dx + dy],
+                                tile_uv(id, flags),
+                                [tint; 4],
+                            );
+                        });
                     }
                     Layer::Quads { quads, .. } => {
                         let world_min =
@@ -700,6 +716,29 @@ pub(super) fn tile_uv(id: u8, flags: u8) -> [Vec2; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn border_cells_repeat_only_occupied_edges() {
+        let view = View {
+            center: Vec2::splat(32.),
+            half: Vec2::splat(63.),
+            scale: 1.,
+        };
+        let size = uvec2(2, 2);
+        let rect = view.tile_rect(size, [0, 0, 1, 1]).unwrap();
+        assert_eq!(rect, [-1, -1, 4, 4]);
+        let mut indices = Vec::new();
+        tile_cells(size, rect, |_, _, i| indices.push(i));
+        assert_eq!(indices, [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3]);
+        assert_eq!(view.tile_rect(size, [1, 0, 1, 0]), Some([1, -1, 2, 2]));
+        assert_eq!(view.tile_rect(size, [2, 2, -1, -1]), None);
+        let outside = View {
+            center: Vec2::splat(-96.),
+            ..view
+        };
+        assert_eq!(outside.tile_rect(size, [1, 1, 1, 1]), None);
+        assert_eq!(outside.tile_rect(size, [0, 0, 0, 0]), Some([-5, -5, 4, 4]));
+    }
+
     #[test]
     #[ignore = "requires Vulkan"]
     fn overview_matches_tile_quads_and_handles_extreme_zoom() -> Result<()> {

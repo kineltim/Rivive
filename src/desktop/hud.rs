@@ -53,6 +53,8 @@ plate_options! {
     cl_hook_coll_size_other,0,0,20,"Other line width","Толщина чужих линий";
     cl_hook_coll_alpha,100,0,100,"Line opacity","Непрозрачность линии";
     cl_video_show_hook_coll_other,0,0,1,"Other hook lines in video","Чужие линии на видео";
+    cl_hook_coll_through_tee,0,0,1,"Continue line past tees","Продолжать линию за игроком";
+    cl_emote_size,100,50,200,"Emoticon size (%)","Размер эмоций (%)";
 }
 pub(super) const PACKED_COLORS: &[&str] = &[
     "cl_hook_coll_color_no_coll",
@@ -534,6 +536,8 @@ mod tests {
         a.command("cl_hook_coll_color_tee_coll 0xabcdef")?;
         a.command("cl_hook_coll_size 20")?;
         a.command("cl_show_hook_coll_other 2")?;
+        a.command("cl_hook_coll_through_tee 1")?;
+        a.command("cl_emote_size 125")?;
         assert!(a.command("cl_hook_coll_size 21").is_err());
         assert!(a.command("cl_hook_coll_color_no_coll 0xff111111").is_err());
         assert_eq!(a.hud.packed_colors[3], 0xfe11aa77);

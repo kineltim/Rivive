@@ -368,6 +368,15 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
         b.search();
         return;
     }
+    text(c, tr("Friend's name", "Имя друга"), 64., 563., 16, WHITE);
+    text(
+        c,
+        tr("Clan (optional)", "Клан (необязательно)"),
+        395.,
+        563.,
+        16,
+        WHITE,
+    );
     for (i, label) in [tr("Name", "Имя"), tr("Clan", "Клан")]
         .into_iter()
         .enumerate()
@@ -426,8 +435,6 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
     }
     let hint = if !page.error.is_empty() {
         &page.error
-    } else if !b.status.is_empty() {
-        &b.status
     } else {
         tr(
             "Leave the name empty to follow an entire clan",

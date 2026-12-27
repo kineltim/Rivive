@@ -189,6 +189,7 @@ impl Controls {
         view: View,
         keys: &Keys,
         partner: Option<i32>,
+        copy_to: Option<&mut Client>,
     ) -> Result<()> {
         self.stats = false;
         self.input.scoreboard = false;
@@ -236,7 +237,7 @@ impl Controls {
             }
         }
         if keys.hit(Action::Kill) {
-            c.kill()?;
+            dummy::kill(c, copy_to)?;
         }
         if keys.hit(Action::Yes) || keys.hit(Action::No) {
             c.vote(keys.hit(Action::Yes))?;

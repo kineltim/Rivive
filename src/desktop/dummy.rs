@@ -367,7 +367,24 @@ impl Dummy {
     }
 }
 
+pub(super) fn kill(active: &mut Client, copy_to: Option<&mut Client>) -> Result<()> {
+    active.kill()?;
+    if let Some(other) = copy_to.filter(|c| c.state() == State::Online) {
+        other.kill()?;
+    }
+    Ok(())
+}
+
 impl App {
+    pub(super) fn kill_players(&mut self) -> Result<()> {
+        let main = self.client.as_mut().context("Not connected")?;
+        anyhow::ensure!(main.state() == State::Online, "Not online");
+        match self.dummy.as_mut() {
+            Some(d) if d.active => kill(&mut d.client, (d.mode == Mode::Copy).then_some(main)),
+            Some(d) if d.mode == Mode::Copy => kill(main, Some(&mut d.client)),
+            _ => kill(main, None),
+        }
+    }
     pub fn active_client(&self) -> &Client {
         match &self.dummy {
             Some(d) if d.active => &d.client,
@@ -612,7 +629,13 @@ impl App {
                 self.controls.input.scoreboard = false;
             }
         } else if !controlling_dummy && let Some(view) = view {
-            self.controls.update(main, view, &self.keys, partner)?;
+            let copy_to = self
+                .dummy
+                .as_mut()
+                .filter(|d| d.mode == Mode::Copy)
+                .map(|d| &mut d.client);
+            self.controls
+                .update(main, view, &self.keys, partner, copy_to)?;
         }
         let Some(d) = &mut self.dummy else {
             return self.controls.send(main);
@@ -622,8 +645,13 @@ impl App {
             && controlling_dummy
             && let Some(view) = view
         {
-            self.controls
-                .update(&mut d.client, view, &self.keys, partner)
+            self.controls.update(
+                &mut d.client,
+                view,
+                &self.keys,
+                partner,
+                (d.mode == Mode::Copy).then_some(&mut *main),
+            )
         } else {
             Ok(())
         };
@@ -946,6 +974,17 @@ mod tests {
         a.keys.release_key(KeyCode::KeyS);
         wait_flags(&mut a, [false, false])?;
         eprintln!("Both DDNet sockets confirmed aim flag on main, then dummy, then neither");
+        a.command("cl_dummy_copy_moves 1")?;
+        a.keys.press(KeyCode::KeyK, false, None);
+        step(&mut a)?;
+        a.keys.release_key(KeyCode::KeyK);
+        while [main, dummy]
+            .iter()
+            .any(|&id| !a.active_client().stats(id).is_some_and(|s| s.deaths > 0))
+        {
+            step(&mut a)?;
+        }
+        eprintln!("DDNet confirmed both deaths from a single copied kill bind");
         Ok(())
     }
 

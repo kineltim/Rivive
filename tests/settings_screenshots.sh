@@ -102,12 +102,19 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     xdotool key p
     sleep 7
     shot internet
-    visit types 1186 579
-    visit type 1050 617
-    visit reset 1050 617 2
-    visit countries 1050 579
-    visit country 1020 610
-    visit country-reset 1020 610 2
+    offset=0
+    if [[ $kind == rivive ]]; then
+        visit regions 1100 576
+        xdotool key Escape
+        sleep .5
+        offset=24
+    fi
+    visit types 1186 "$((579+offset))"
+    visit type 1050 "$((617+offset))"
+    visit reset 1050 "$((617+offset))" 2
+    visit countries 1050 "$((579+offset))"
+    visit country 1020 "$((610+offset))"
+    visit country-reset 1020 "$((610+offset))" 2
     visit community 1060 91
     visit community-reset 1060 91 2
     visit favorites 326 30

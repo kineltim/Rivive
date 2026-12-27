@@ -247,16 +247,13 @@ impl Renderer {
         let Some(layers) = &self.entity_grid.layers else {
             return false;
         };
-        let [x, y, w, h] = rect;
+        let dims = glam::uvec2(map.width as u32, map.height as u32);
+        let [x, _, w, _] = rect;
         let mut visible = [(0usize, [0i32; 4]); 5];
         let mut count = 0;
         for (index, layer) in layers.iter().enumerate() {
-            let lx0 = x.max(layer.occupied[0]);
-            let ly0 = y.max(layer.occupied[1]);
-            let lx1 = (x + w - 1).min(layer.occupied[2]);
-            let ly1 = (y + h - 1).min(layer.occupied[3]);
-            if lx0 <= lx1 && ly0 <= ly1 {
-                visible[count] = (index, [lx0, ly0, lx1 - lx0 + 1, ly1 - ly0 + 1]);
+            if let Some(bounds) = view.tile_rect(dims, layer.occupied) {
+                visible[count] = (index, bounds);
                 count += 1;
             }
         }
@@ -311,6 +308,46 @@ mod tests {
 
     #[test]
     #[ignore = "requires Vulkan"]
+    fn entity_borders_match_cpu_across_and_beyond_edges() -> Result<()> {
+        use crate::desktop::vulkan::{Capture, Gpu};
+        let size = Vec2::splat(128.);
+        let mut r = Renderer::new(Canvas::new(Gpu::new(None)?, size)?)?;
+        let cap = Capture::new(&r.canvas.gpu, 128, 128)?;
+        let map = Arc::new(Map {
+            width: 2,
+            height: 2,
+            tiles: vec![1, 3, 0, 1],
+            flags: vec![1, 8, 0, 2],
+            front: vec![[0; 4], [0; 4], [9, 8, 0, 0], [0; 4]],
+            ..Default::default()
+        });
+        for center in [32., -96., 160.] {
+            let view = View {
+                center: Vec2::splat(center),
+                half: size * 0.5,
+                scale: 1.,
+            };
+            r.canvas.begin(size);
+            r.entity_view_cpu(view, &map, 0.8, None);
+            let mut cpu = Vec::new();
+            cap.render(&mut r.canvas.gpu, r.canvas.frame.get_mut(), &mut cpu)?;
+            r.canvas.begin(size);
+            r.entity_view(view, &map, &settings::Options::default(), 0.8);
+            assert!(!r.canvas.frame.borrow().tiles.is_empty());
+            let mut gpu = Vec::new();
+            cap.render(&mut r.canvas.gpu, r.canvas.frame.get_mut(), &mut gpu)?;
+            let diff = cpu
+                .iter()
+                .zip(&gpu)
+                .map(|(a, b)| a.abs_diff(*b) as usize)
+                .sum::<usize>();
+            assert!(diff < cpu.len() / 4, "center {center}: difference {diff}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Vulkan"]
     fn overlay_matches_cpu_and_drops_old_map() -> Result<()> {
         use crate::desktop::vulkan::{Capture, Gpu};
         let size = vec2(256., 128.);
@@ -348,7 +385,7 @@ mod tests {
                 assert!(r.draw_entity_grid(view, &map, 0.8, [0, 0, 32, 16], None));
                 assert_eq!(r.canvas.frame.borrow().tiles.len(), 5);
             } else {
-                r.entity_view_cpu(view, &map, 0.8, [0, 0, 31, 15], None);
+                r.entity_view_cpu(view, &map, 0.8, None);
                 assert!(r.canvas.frame.borrow().tiles.is_empty());
             }
             let mut out = Vec::new();

@@ -1,6 +1,6 @@
 use super::{
     assets::SKINS,
-    ui::{INK, MINT, center, fit},
+    ui::{MINT, center, fit},
     *,
 };
 use rivive::{
@@ -237,44 +237,40 @@ impl Renderer {
             (*xs.end()).min(map.width as i32 - 1),
             (*ys.end()).min(map.height as i32 - 1),
         );
-        if x0 > x1 || y0 > y1 {
-            return;
-        }
-        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        // Only labels and arrows stop at the map boundary.
+        let (w, h) = ((x1 - x0 + 1).max(0), (y1 - y0 + 1).max(0));
         if self.draw_entity_grid(view, map, alpha, [x0, y0, w, h], label_font) {
             return;
         }
-        self.entity_view_cpu(view, map, alpha, [x0, y0, x1, y1], label_font);
+        self.entity_view_cpu(view, map, alpha, label_font);
     }
-    fn entity_view_cpu(
-        &self,
-        view: View,
-        map: &Map,
-        alpha: f32,
-        [x0, y0, x1, y1]: [i32; 4],
-        label_font: Option<u16>,
-    ) {
+    fn entity_view_cpu(&self, view: View, map: &Map, alpha: f32, label_font: Option<u16>) {
         let z = view.scale;
         let size = 32. * z;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let i = y as usize * map.width + x as usize;
-                let p = view.screen(vec2(x as f32, y as f32) * 32. + Vec2::splat(16.));
-                for [id, flags] in entity_grid::cells(map, i) {
-                    if id > 0 && id < 190 {
-                        self.editor_tile(id, flags, p, size, alpha);
-                    }
-                }
-                if let Some(t) = map.speedup.get(i)
-                    && t[0] > 0
-                {
-                    self.speedup_arrow(p, z, t, alpha);
-                }
-                if let Some(font) = label_font {
-                    self.entity_tile_labels(map, i, p, size, font, alpha);
+        let dims = glam::uvec2(map.width as u32, map.height as u32);
+        let [w, h] = dims.as_ivec2().to_array();
+        let Some(rect) = view.tile_rect(dims, [0, 0, w - 1, h - 1]) else {
+            return;
+        };
+        scene::tile_cells(dims, rect, |x, y, i| {
+            let p = view.screen(vec2(x as f32, y as f32) * 32. + Vec2::splat(16.));
+            for [id, flags] in entity_grid::cells(map, i) {
+                if id > 0 && id < 190 {
+                    self.editor_tile(id, flags, p, size, alpha);
                 }
             }
-        }
+            if !(0..w).contains(&x) || !(0..h).contains(&y) {
+                return;
+            }
+            if let Some(t) = map.speedup.get(i)
+                && t[0] > 0
+            {
+                self.speedup_arrow(p, z, t, alpha);
+            }
+            if let Some(font) = label_font {
+                self.entity_tile_labels(map, i, p, size, font, alpha);
+            }
+        });
     }
     fn player_hook(&self, view: View, p: Vec2, endpoint: Option<[f32; 2]>, tint: Color) {
         let z = view.scale;
@@ -283,12 +279,12 @@ impl Renderer {
             let dir = (hook - p).normalize_or_zero();
             let len = (hook - p).length() / z;
             let angle = dir.to_angle();
-            for i in 1..((len / 12.) as i32).min(100) {
+            for i in 1..((len / 24.).ceil() as i32).min(1025) {
                 self.canvas.sprite(
                     &self.game,
                     game_rect(2, 0, 1, 1),
-                    p + dir * i as f32 * 12. * z,
-                    Vec2::splat(22. * z),
+                    hook - dir * i as f32 * 24. * z,
+                    vec2(24., 16.) * z,
                     angle,
                     false,
                     tint,
@@ -298,7 +294,7 @@ impl Renderer {
                 &self.game,
                 game_rect(3, 0, 2, 1),
                 hook,
-                vec2(32., 16.) * z,
+                vec2(24., 16.) * z,
                 angle,
                 false,
                 tint,
@@ -367,7 +363,7 @@ impl Renderer {
         let partner_id = partner
             .and_then(Client::snapshot)
             .and_then(Snapshot::local_id);
-        let preview = hook_preview::Overlay::new(app, c, view);
+        let preview = hook_preview::Overlay::new(app, c, view, now);
         let render_tick = c.render_tick(now);
         let keep_frozen_skin = s
             .extended(GAME_INFO_EX)
@@ -404,6 +400,8 @@ impl Renderer {
         let last = app.controls.observed_id(c, s).or(local);
         let others = s.objects(CHARACTER).filter(|(id, _)| Some(*id) != last);
         let own = last.and_then(|id| s.get(CHARACTER, id).map(|ch| (id, ch)));
+        // Draw every chain and aim line behind every tee, regardless of ID.
+        let mut players = Vec::new();
         for (id, ch) in others.chain(own) {
             let mine = Some(id) == local;
             let alpha = if !mine && c.other_team(id) {
@@ -418,7 +416,11 @@ impl Renderer {
                 continue;
             };
             let p = view.screen(Vec2::from(pose.position));
-            if let Some(preview) = &preview {
+            players.push((id, ch, pose, p, alpha));
+            self.player_hook(view, p, pose.hook, WHITE.with_alpha(alpha));
+        }
+        if let Some(preview) = &preview {
+            for &(id, ch, pose, _, alpha) in &players {
                 preview.draw(
                     &self.canvas,
                     id,
@@ -428,7 +430,9 @@ impl Renderer {
                     Some(id) == partner_id,
                 );
             }
-            self.player_hook(view, p, pose.hook, WHITE.with_alpha(alpha));
+        }
+        for (id, ch, pose, p, alpha) in players {
+            let mine = Some(id) == local;
             if (p - view.half)
                 .abs()
                 .cmpgt(view.half + Vec2::splat(z * 100.))
@@ -556,12 +560,13 @@ impl Renderer {
             }
             self.draw_player(&style, p, z, angle, step, ch[20]);
             let afk = status & 1 != 0;
+            let emote_scale = z * app.hud.plates.cl_emote_size as f32 / 100.;
             if afk && app.hud.cl_afk_emote != 0 && Some(id) != partner_id || !afk && ch[15] & 4 != 0
             {
                 self.icon(
                     if afk { 12 } else { 4 },
                     p + vec2(24., -40.) * z,
-                    32. * z,
+                    64. * emote_scale,
                     alpha,
                 );
             }
@@ -569,7 +574,8 @@ impl Renderer {
                 && let Some(&(icon, time)) = c.emoticons.get(&id)
                 && c.chat.show_emoticon(s, id)
                 && let Some(age) = c.game_now().checked_duration_since(time)
-                && let Some((points, opacity)) = overhead_emote(p, z, age.as_secs_f32(), alpha)
+                && let Some((points, opacity)) =
+                    overhead_emote(p, emote_scale, age.as_secs_f32(), alpha)
             {
                 let cell = vec2((icon % 4) as f32, (icon / 4) as f32);
                 self.canvas.quad(
@@ -632,7 +638,7 @@ impl Renderer {
         } in labels
         {
             if freeze > tick && freeze_start > 0 && freeze_start < freeze {
-                let size = (18. * z).clamp(13., 24.) as u16;
+                let size = (18. * z).round() as u16;
                 let alpha = opt.bar_alpha(
                     s.extended_get(DDNET_CHARACTER, id).unwrap_or_default(),
                     alpha,
@@ -641,26 +647,13 @@ impl Renderer {
                     continue;
                 }
                 {
-                    let width = (56. * z).clamp(35., 90.);
                     let left = (i64::from(freeze) - i64::from(tick)) as f32
                         / (freeze - freeze_start) as f32;
-                    let top = p.y + 32. * z;
-                    self.canvas.draw_rectangle(
-                        p.x - width / 2. - 1.,
-                        top - 1.,
-                        width + 2.,
-                        6.,
-                        INK.with_alpha(alpha),
-                    );
-                    self.canvas.draw_rectangle(
-                        p.x - width / 2.,
-                        top,
-                        width * left.clamp(0., 1.),
-                        4.,
-                        SKYBLUE.with_alpha(alpha),
-                    );
+                    self.freeze_bar(p, z, left, alpha);
                 }
-
+                if size < 5 {
+                    continue;
+                }
                 center(
                     &self.canvas,
                     &format!("{:.1}", (i64::from(freeze) - i64::from(tick)) as f32 / 50.),
@@ -668,6 +661,42 @@ impl Renderer {
                     y,
                     size,
                     SKYBLUE.with_alpha(alpha),
+                );
+            }
+        }
+    }
+    fn freeze_bar(&self, p: Vec2, z: f32, left: f32, alpha: f32) {
+        let unit = self.hud_sheet.width() / 16.;
+        let cut = 8. + 48. * left.clamp(0., 1.);
+        // The end caps are square. Only the inner half of each cap fills.
+        for (start, width, full, empty) in
+            [(0., 16., 0., 3.), (16., 32., 1., 2.), (48., 16., 0., 3.)]
+        {
+            let split = cut.clamp(start, start + width);
+            for (a, b, cell, mirror) in [
+                (start, split, full, start == 48.),
+                (split, start + width, empty, start == 0.),
+            ] {
+                if a >= b {
+                    continue;
+                }
+                let uv = |x| {
+                    let t = (x - start) / width;
+                    if mirror { 1. - t } else { t }
+                };
+                self.canvas.sprite(
+                    &self.hud_sheet,
+                    Rect::new(
+                        (cell + uv(a)) * unit,
+                        2. * unit,
+                        (uv(b) - uv(a)) * unit,
+                        unit,
+                    ),
+                    p + vec2((a + b) * 0.5 - 32., 40.) * z,
+                    vec2(b - a, 16.) * z,
+                    0.,
+                    false,
+                    WHITE.with_alpha(alpha),
                 );
             }
         }
@@ -710,11 +739,6 @@ impl Renderer {
         }
         if let Some(scene) = map {
             scene.draw(&self.canvas, view, app.view_zoom(), time, false);
-        }
-        if alpha > 0.
-            && let Some(m) = &c.map
-        {
-            self.entity_view(view, m, &app.options, alpha);
         }
         self.begin_effects(c, s, app);
         self.fx.draw(self, view, particles::Layer::Trail);
@@ -837,6 +861,11 @@ impl Renderer {
             }
         }
         let labels = self.players(s, c, view, app, now);
+        if alpha > 0.
+            && let Some(m) = &c.map
+        {
+            self.entity_view(view, m, &app.options, alpha);
+        }
         if let Some(scene) = map {
             scene.draw(&self.canvas, view, app.view_zoom(), time, true);
         }

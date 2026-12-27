@@ -1,8 +1,8 @@
 //! Gameplay bindings use physical keys. Text editing and menus keep their own shortcuts.
 use super::settings_bind::Setting as ConfigSetting;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, env, fs, io::Read, path::PathBuf};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -552,6 +552,64 @@ fn commands(actions: &[Action]) -> String {
 }
 
 pub struct Bindings(HashMap<Chord, Vec<Action>>);
+
+fn ddnet_config() -> Result<PathBuf> {
+    let dir = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let root = if cfg!(windows) {
+        dir("APPDATA").map(|p| p.join("DDNet"))
+    } else if cfg!(target_os = "macos") {
+        dir("HOME").map(|p| p.join("Library/Application Support/DDNet"))
+    } else {
+        dir("XDG_DATA_HOME")
+            .or_else(|| dir("HOME").map(|p| p.join(".local/share")))
+            .map(|p| p.join("ddnet"))
+    };
+    Ok(root
+        .context("Missing DDNet data directory")?
+        .join("settings_ddnet.cfg"))
+}
+
+// DDNet's ConfigSaveCallback writes one quoted, escaped argument per bind.
+// Reject trailing console commands and never dispatch the file as a script.
+fn ddnet_bind(args: &str) -> Result<(Chord, Vec<Action>)> {
+    ensure!(args.len() <= 2200, "binding too long");
+    let (key, value) = args
+        .split_once(char::is_whitespace)
+        .context("missing action")?;
+    let chord = Chord::parse(key)?;
+    let mut chars = value
+        .trim()
+        .strip_prefix('"')
+        .context("missing quote")?
+        .chars();
+    let mut command = String::new();
+    loop {
+        match chars.next() {
+            Some('"') if chars.as_str().is_empty() => break,
+            Some('\\') => match chars.next() {
+                Some(c @ ('\\' | '"')) => command.push(c),
+                _ => bail!("invalid escape"),
+            },
+            Some(c) if c != '"' && !c.is_control() => command.push(c),
+            _ => bail!("invalid quoted action"),
+        }
+    }
+    let actions = sequence(&command)?;
+    ensure!(commands(&actions).len() <= 1024, "binding too long to save");
+    Ok((chord, actions))
+}
+
+#[derive(Default)]
+pub(super) struct BindSync {
+    pub keys: Vec<String>,
+    pub occupied: usize,
+    pub invalid: usize,
+}
+
 impl Default for Bindings {
     fn default() -> Self {
         let mut map = HashMap::new();
@@ -568,7 +626,55 @@ impl Default for Bindings {
         Self(map)
     }
 }
+pub(super) fn ddnet_settings() -> Result<String> {
+    let path = ddnet_config()?;
+    let read = || -> Result<_> {
+        ensure!(fs::metadata(&path)?.is_file(), "expected regular file");
+        read_settings(fs::File::open(&path)?)
+    };
+    read().with_context(|| format!("Cannot import {}", path.display()))
+}
+fn read_settings(source: impl Read) -> Result<String> {
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let mut text = String::new();
+    source.take(LIMIT + 1).read_to_string(&mut text)?;
+    ensure!(
+        text.len() as u64 <= LIMIT && !text.contains('\0'),
+        "invalid DDNet config"
+    );
+    Ok(text)
+}
 impl Bindings {
+    pub(super) fn sync_ddnet(&mut self, preview: bool, replace: bool) -> Result<BindSync> {
+        Ok(self.import_ddnet(&ddnet_settings()?, preview, replace))
+    }
+    fn import_ddnet(&mut self, text: &str, preview: bool, replace: bool) -> BindSync {
+        let mut report = BindSync::default();
+        let mut pending = HashMap::new();
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let Some((verb, args)) = line.trim().split_once(char::is_whitespace) else {
+                continue;
+            };
+            if !verb.eq_ignore_ascii_case("bind") {
+                continue;
+            }
+            let Ok((key, actions)) = ddnet_bind(args.trim_start()) else {
+                report.invalid += 1;
+                continue;
+            };
+            if (!replace && self.0.contains_key(&key)) || pending.contains_key(&key) {
+                report.occupied += 1;
+                continue;
+            }
+            report.keys.push(key.name());
+            pending.insert(key, actions);
+        }
+        if !preview {
+            self.0.extend(pending);
+        }
+        report
+    }
+
     pub fn key_name(b: Button, mask: u8) -> Result<String> {
         ensure!(KEYS.iter().any(|(_, key)| *key == b), "reserved key");
         let name = Chord(b, mask).name();
@@ -689,6 +795,51 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ddnet_sync_is_additive_and_repeatable() -> Result<()> {
+        let mut b = Bindings::default();
+        b.bind("mouse4", "+fire")?;
+        let before = b.save();
+        let cfg = concat!(
+            "\u{feff}unbindall\r\nexec autoexec.cfg\nunbind mouse4\n",
+            "bind a \"kill\"\nbind mouse4 \"+jump\"\n",
+            r#"bind ctrl+shift+j "+hook; say \"Привет; мир\"""#,
+            "\r\n",
+            "bind shift+ctrl+j \"kill\"\nbind mouse5 \"+jump\"\n",
+            "bind f1 \"kill\"\nbind j \"+jump; exec bad.cfg\"\n",
+            "bind r \"kill\"; quit\nbind n \"\"\nbind b \"+fire\n"
+        )
+        .as_bytes();
+        let cfg = std::str::from_utf8(cfg)?;
+        let preview = b.import_ddnet(cfg, true, false);
+        assert_eq!(preview.keys, ["shift+ctrl+j", "mouse5"]);
+        assert_eq!((preview.occupied, preview.invalid), (3, 5));
+        assert_eq!(b.save(), before);
+        assert_eq!(b.import_ddnet(cfg, false, false).keys, preview.keys);
+        assert_eq!(b.get(Key(KeyA), 0), &[Left]);
+        assert_eq!(b.get(Mouse(MouseButton::Back), 0), &[Fire]);
+        assert_eq!(
+            b.get(Key(KeyJ), 3),
+            &[Hook, Say("Привет; мир".into(), false)]
+        );
+        assert!(b.import_ddnet(cfg, false, false).keys.is_empty());
+        b.import_ddnet("bind a \"+jump\"", false, true);
+        assert_eq!(b.get(Key(KeyA), 0), &[Jump]);
+        let mut restored = Bindings::default();
+        restored.load(&b.save());
+        assert_eq!(restored.0, b.0);
+        Ok(())
+    }
+
+    #[test]
+    fn ddnet_sync_rejects_bad_files_before_merging() {
+        for tail in [vec![0xff], vec![0], vec![b' '; 4 * 1024 * 1024]] {
+            let mut cfg = b"bind j \"+jump\"\n".to_vec();
+            cfg.extend(tail);
+            assert!(read_settings(cfg.as_slice()).is_err());
+        }
+    }
+
     #[test]
     fn team_commands_and_ready_binds() -> Result<()> {
         for (alias, team) in [("spec", -1), ("red", 0), ("blue", 1)] {

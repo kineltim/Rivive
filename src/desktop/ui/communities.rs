@@ -1,7 +1,7 @@
 use super::*;
 use winit::event::MouseButton;
 
-const VISIBLE: usize = 12;
+const VISIBLE: usize = 11;
 
 pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, col: usize, area: Rect) -> bool {
     let c = &renderer.canvas;
@@ -200,7 +200,14 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     let b = &mut app.browser;
     let g = &mut b.groups;
     c.rounded(Rect::new(34., 34., 956., 652.), 14., INK.with_alpha(0.97));
-    text(c, tr("Communities", "Сообщества"), 62., 87., 32, WHITE);
+    text(
+        c,
+        tr("Server regions", "Регионы серверов"),
+        62.,
+        87.,
+        29,
+        WHITE,
+    );
     text(
         c,
         &format!("{}  {}", tr("Found", "Найдено"), b.filtered.len()),
@@ -235,6 +242,43 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         b.search();
         return;
     }
+    text(
+        c,
+        tr(
+            "My region for ping estimates",
+            "Мой регион для оценки пинга",
+        ),
+        64.,
+        564.,
+        15,
+        MINT,
+    );
+    let current = b.location_code();
+    for (i, (code, label)) in [
+        ("auto", tr("Auto", "Авто")),
+        ("eu", tr("Europe", "Европа")),
+        ("as", tr("Asia", "Азия")),
+        ("as:cn", tr("China", "Китай")),
+        ("af", tr("Africa", "Африка")),
+        ("na", tr("N. America", "С. Америка")),
+        ("sa", tr("S. America", "Ю. Америка")),
+        ("oc", tr("Oceania", "Океания")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = Rect::new(62. + i as f32 * 113., 571., 107., 27.);
+        if button(k, c, r, label, mouse, current == code) {
+            if let Err(e) = b.order_command("br_location", code) {
+                app.console.error(e.to_string());
+            }
+            return;
+        }
+        if current == code {
+            c.draw_rectangle(r.x + 6., r.y + r.h - 3., r.w - 12., 3., MINT);
+        }
+    }
+    let g = &mut b.groups;
     if !g.ready() {
         let waiting = g.loading() || b.status == "Loading servers…";
         center(
@@ -296,7 +340,7 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     {
         let rows = &g.rows[col];
         let offset = &mut g.offsets[col];
-        let view = Rect::new(x, 166., w, 417.);
+        let view = Rect::new(x, 166., w, 378.);
         if view.contains(mouse) {
             let step = if k.pressed(KeyCode::PageDown) {
                 VISIBLE as isize
@@ -315,10 +359,11 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         if rows.len() > VISIBLE {
             let count = format!("{}–{} / {}", start + 1, start + VISIBLE, rows.len());
             text(c, &count, x + w - 5. - c.width(&count, 13), 187., 13, MUTED);
-            let height = 372. * VISIBLE as f32 / rows.len() as f32;
+            let track = 31. * VISIBLE as f32;
+            let height = track * VISIBLE as f32 / rows.len() as f32;
             c.draw_rectangle(
                 x + w - 2.,
-                202. + 372. * start as f32 / rows.len() as f32,
+                202. + track * start as f32 / rows.len() as f32,
                 3.,
                 height,
                 MINT,
@@ -427,10 +472,10 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         return;
     }
     let help = tr(
-        "★  Pin up to five tabs     ·     Right click to isolate     ·     Wheel to scroll",
-        "★  До пяти вкладок     ·     ПКМ — оставить один     ·     Колесо — прокрутка",
+        "Left click: toggle     Right click: select only one     ★ Pin tab     Wheel: scroll",
+        "ЛКМ: вкл./выкл.    ПКМ: оставить один    ★ Закрепить    Колесо: прокрутка",
     );
-    text(c, help, 64., 609., 16, MUTED);
+    text(c, help, 64., 625., 15, MUTED);
     let note = hint.unwrap_or_else(|| {
         tr(
             "Countries and types are saved separately for each tab.",

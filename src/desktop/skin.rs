@@ -1,4 +1,5 @@
 pub(super) mod online;
+pub(super) mod roots;
 impl App {
     pub(super) fn use_skin7(&self) -> bool {
         if self.client.is_some() {
@@ -16,14 +17,19 @@ use super::{
     *,
 };
 use anyhow::ensure;
-use std::{fs, io::Cursor, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Cursor, Read},
+    path::{Path, PathBuf},
+};
 
-const MAX_CUSTOM: usize = 64;
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) fn names() -> Vec<String> {
     SKINS.iter().map(|(name, _)| name.to_string()).collect()
 }
 fn decode(data: &[u8]) -> Result<image::RgbaImage> {
-    ensure!(data.len() <= 4 * 1024 * 1024, "skin file too large");
+    ensure!(data.len() as u64 <= MAX_BYTES, "skin file too large");
     let mut reader = image::io::Reader::with_format(Cursor::new(data), image::ImageFormat::Png);
     let mut limits = image::io::Limits::default();
     limits.max_image_width = Some(2048);
@@ -33,7 +39,7 @@ fn decode(data: &[u8]) -> Result<image::RgbaImage> {
     let pixels = reader.decode()?.into_rgba8();
     let w = pixels.width();
     ensure!(
-        w >= 8 && w.is_multiple_of(8) && w == 2 * pixels.height(),
+        valid_grid(w, pixels.height()),
         "expected a 2:1 tee skin with an 8 × 4 grid"
     );
     Ok(if w > 512 {
@@ -42,46 +48,54 @@ fn decode(data: &[u8]) -> Result<image::RgbaImage> {
         pixels
     })
 }
-fn custom(dir: &Path) -> Result<Vec<(String, image::RgbaImage)>> {
-    if !dir.is_dir() {
-        return Ok(vec![]);
-    }
-    let mut files = Vec::new();
-    for file in fs::read_dir(dir)?.flatten().take(10000) {
-        let path = file.path();
-        if !path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("png"))
-            || !file.file_type().is_ok_and(|t| t.is_file())
-            || !file.metadata().is_ok_and(|m| m.len() <= 4 * 1024 * 1024)
-        {
-            continue;
-        }
-        let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if name.trim().is_empty()
-            || name.len() >= 24
-            || name.contains(['/', '\\'])
-            || name.chars().any(char::is_control)
-        {
-            continue;
-        }
-        files.push((name.to_owned(), path));
-    }
-    files.sort();
-    let mut result = Vec::new();
-    for (name, path) in files.into_iter().take(256) {
-        if let Ok(bytes) = fs::read(path)
-            && let Ok(pixels) = decode(&bytes)
-        {
-            result.push((name, pixels));
-            if result.len() == MAX_CUSTOM {
-                break;
+fn valid_grid(w: u32, h: u32) -> bool {
+    (8..=2048).contains(&w) && w.is_multiple_of(8) && h == w / 2
+}
+
+type Catalog = BTreeMap<String, Vec<PathBuf>>;
+
+// Index headers only. Full decoding and texture uploads are limited to skins in use.
+fn custom(roots: &[PathBuf]) -> Catalog {
+    let mut catalog = Catalog::new();
+    for folder in ["skins", "downloadedskins"] {
+        for root in roots {
+            let Ok(entries) = fs::read_dir(root.join(folder)) else {
+                continue;
+            };
+            for entry in entries.flatten().take(10000) {
+                let path = entry.path();
+                let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if !online::valid(name)
+                    || !path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("png"))
+                    || !entry
+                        .metadata()
+                        .is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES)
+                    || (folder == "downloadedskins" && SKINS.iter().any(|(n, _)| *n == name))
+                    || !image::image_dimensions(&path).is_ok_and(|(w, h)| valid_grid(w, h))
+                {
+                    continue;
+                }
+                catalog.entry(name.to_owned()).or_default().push(path);
             }
         }
     }
-    Ok(result)
+    catalog
+}
+
+fn read_skin(paths: &[PathBuf]) -> Option<image::RgbaImage> {
+    paths.iter().find_map(|path| {
+        let mut bytes = vec![];
+        fs::File::open(path)
+            .ok()?
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        decode(&bytes).ok()
+    })
 }
 impl Renderer {
     pub fn load_custom(&mut self, app: &mut App) {
@@ -91,24 +105,23 @@ impl Renderer {
             picker.native.refresh();
         }
         self.downloads.reset(&app.skin_settings);
-        let result = demos::directory().and_then(|dir| custom(&dir.with_file_name("skins")));
-        match result {
-            Ok(files) => {
-                self.local_skins.clear();
-                app.skin_names = names();
-                for (name, pixels) in files {
-                    if !app.skin_names.contains(&name) {
-                        app.skin_names.push(name.clone());
-                    }
-                    self.local_skins
-                        .insert(name, Sheets::from_pixels(&self.canvas, pixels));
-                }
-                app.skin_names.sort_by_cached_key(|s| s.to_lowercase());
-                if let Some(picker) = &mut app.skin_picker {
-                    picker.reset = true;
-                }
+        let mut files = custom(&roots::read_roots());
+        self.local_skins.clear();
+        app.skin_names = names();
+        // Bundled textures are looked up before the asynchronous cache.
+        for name in &app.skin_names {
+            if let Some(paths) = files.remove(name)
+                && let Some(pixels) = read_skin(&paths)
+            {
+                self.local_skins
+                    .insert(name.clone(), Sheets::from_pixels(&self.canvas, pixels));
             }
-            Err(e) => app.console.error(format!("Skins · {e}")),
+        }
+        app.skin_names.extend(files.keys().cloned());
+        self.downloads.local = files;
+        app.skin_names.sort_by_cached_key(|s| s.to_lowercase());
+        if let Some(picker) = &mut app.skin_picker {
+            picker.reset = true;
         }
     }
 }
@@ -462,7 +475,9 @@ impl Picker {
             if app.favorite_skins.contains(name) {
                 text(c, "★", x + 8., y + 20., 17, Color::from_hex(0xffcb70));
             }
-            if renderer.local_skins.contains_key(name) {
+            if renderer.local_skins.contains_key(name)
+                || renderer.downloads.local.contains_key(name)
+            {
                 text(c, "PNG", x + 98., y + 17., 13, MUTED);
             }
             center(
@@ -573,7 +588,9 @@ mod tests {
     #[test]
     fn custom_pngs_are_bounded_and_checked() -> Result<()> {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir(&dir)?;
+        let root = dir;
+        let dir = root.join("skins");
+        fs::create_dir_all(&dir)?;
         fs::write(dir.join("valid.png"), SKINS[0].1)?;
         fs::write(dir.join("broken.png"), b"bad data")?;
         fs::write(
@@ -581,10 +598,11 @@ mod tests {
             include_bytes!("../../assets/particles.png"),
         )?;
         fs::write(dir.join("very-long-name-over-23-bytes.png"), SKINS[0].1)?;
-        let found = custom(&dir)?;
-        fs::remove_dir_all(dir)?;
+        let found = custom(std::slice::from_ref(&root));
+        assert!(read_skin(&found["valid"]).is_some());
+        fs::remove_dir_all(root)?;
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].0, "valid");
+
         Ok(())
     }
     #[test]

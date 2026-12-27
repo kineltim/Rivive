@@ -121,6 +121,10 @@ impl Ping {
     }
 }
 impl Browser {
+    pub fn location_code(&self) -> &'static str {
+        self.location.code()
+    }
+
     pub fn load_order(&mut self, v: &Value) {
         self.sort = v["br_sort"]
             .as_u64()

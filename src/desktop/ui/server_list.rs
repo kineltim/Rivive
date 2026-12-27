@@ -29,9 +29,13 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         6.,
         BLACK.with_alpha(0.3),
     );
-    for (i, glyph) in [Icon::List, Icon::Info, Icon::Friends]
-        .into_iter()
-        .enumerate()
+    for (i, (glyph, label)) in [
+        (Icon::List, tr("Filters", "Фильтры")),
+        (Icon::Info, tr("Players", "Игроки")),
+        (Icon::Friends, tr("Friends", "Друзья")),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let r = Rect::new(side + i as f32 * 82., 52. + shift, 82., 28.8);
         let hot = r.contains(m);
@@ -44,7 +48,8 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 0.12
             }),
         );
-        icon(c, glyph, vec2(r.x + 41., 66. + shift));
+        glyph.draw(c, vec2(r.x + 12., r.y + 14.), 12, WHITE);
+        center(c, label, r.x + 50., r.y + 19., 13, WHITE);
         if hot && k.clicked() {
             b.pages.toolbox = i as u8;
             b.pages.side_scroll = 0;
@@ -82,7 +87,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             ),
             (
                 162.8,
-                tr("Show friends only", "Только друзья"),
+                tr("Friends only", "Только друзья"),
                 &mut f.br_filter_friends,
             ),
             (184.4, tr("No password", "Без пароля"), &mut f.br_filter_pw),
@@ -107,7 +112,12 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 &mut f.br_filter_connecting_players,
             ),
         ] {
-            let r = Rect::new(x, y + shift - 9., if y == 311. { 175. } else { 232. }, 18.);
+            let width = match y {
+                162.8 => 137.,
+                311. => 175.,
+                _ => 232.,
+            };
+            let r = Rect::new(x, y + shift - 9., width, 18.);
             let y = y + shift;
             let hot = r.contains(m);
             if hot && k.clicked() {
@@ -123,6 +133,19 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 center(c, "×", x + 8.5, y + 5., 16, WHITE);
             }
             c.outlined(label, x + 25., y + 5., 14, WHITE);
+        }
+        if button(
+            k,
+            c,
+            Rect::new(x + 139., 152.8 + shift, 93., 20.),
+            tr("Add friend", "Добавить"),
+            m,
+            false,
+        ) {
+            b.tool(2);
+            b.pages.contacts.field = Some(0);
+            app.selected = true;
+            return true;
         }
         let code = f.br_filter_country_index;
         let flag = Rect::new(x + 175., 299. + shift, 42., 24.);
@@ -293,7 +316,20 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 return true;
             }
         }
-        let top = y + 42.;
+        let region = Rect::new(x, y + 35., 232., 25.);
+        if button(
+            k,
+            c,
+            region,
+            tr("Server regions  Ctrl+G", "Регионы серверов  Ctrl+G"),
+            m,
+            false,
+        ) {
+            app.selected = false;
+            b.groups.open = true;
+            return true;
+        }
+        let top = y + 64.;
         let col = if b.groups.show_types { 2 } else { 1 };
         if communities::compact(renderer, app, m, col, Rect::new(x, top, 232., 663. - top)) {
             return true;
@@ -401,7 +437,20 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
         b.copy_text(text);
         return;
     }
-    let start = top + 105.;
+    if !s.clients.is_empty() {
+        center(
+            c,
+            tr(
+                "Click a name to add/remove",
+                "Клик по имени: в друзья / убрать",
+            ),
+            x + 115.,
+            top + 117.,
+            13,
+            MINT,
+        );
+    }
+    let start = top + 123.;
     let n = ((689. - start) / 34.) as usize;
     let offset = &mut b.pages.side_scroll;
     if m.x >= x && m.y >= start && app.keys.wheel != 0. {

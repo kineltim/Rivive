@@ -257,6 +257,8 @@ pub(super) const COMMANDS: &[&str] = &[
     "unbind",
     "unbindall",
     "binds_reset",
+    "binds_sync_ddnet",
+    "assets_sync_ddnet",
     "cl_antiping_weapons",
     "cl_antiping_preinput",
     "inp_mousesens",
@@ -1986,8 +1988,12 @@ impl App {
                 ensure!(id.is_some() || arg.is_empty(), "{name}");
                 self.controls.spectate(c, action, id)?;
             }
-            "team" | "emote" | "say" | "say_team" | "whisper" | "kill" | "ready_change"
-            | "vote" | "callvote" => {
+            "kill" => {
+                ensure!(arg.is_empty(), "kill");
+                self.kill_players()?;
+            }
+            "team" | "emote" | "say" | "say_team" | "whisper" | "ready_change" | "vote"
+            | "callvote" => {
                 let c = match &mut self.dummy {
                     Some(d) if d.active => &mut d.client,
                     _ => self.client.as_mut().context("Not connected")?,
@@ -2006,10 +2012,6 @@ impl App {
                     "ready_change" => {
                         ensure!(arg.is_empty(), "ready_change");
                         c.ready_change()?;
-                    }
-                    "kill" => {
-                        ensure!(arg.is_empty(), "kill");
-                        c.kill()?;
                     }
                     "callvote" => {
                         let (number, reason) = split(arg);
@@ -2202,6 +2204,43 @@ impl App {
                     }
                     self.console.print(self.keys.bindings.describe(key)?);
                 }
+            }
+            "assets_sync_ddnet" => {
+                ensure!(arg.is_empty(), "assets_sync_ddnet");
+                let report = self.packs.import_ddnet(&binds::ddnet_settings()?);
+                ensure!(
+                    !report.is_empty(),
+                    "No asset settings in settings_ddnet.cfg"
+                );
+                for line in report {
+                    self.console.print(line);
+                }
+            }
+            "binds_sync_ddnet" => {
+                ensure!(
+                    matches!(arg, "" | "preview" | "replace"),
+                    "binds_sync_ddnet [preview|replace]"
+                );
+                let preview = arg == "preview";
+                let report = self.keys.bindings.sync_ddnet(preview, arg == "replace")?;
+                if preview {
+                    for keys in report.keys.chunks(10) {
+                        self.console.print(keys.join(", "));
+                    }
+                }
+                self.console.print(format!(
+                    "DDNet: {} {}, {} {}, {} {}",
+                    if preview {
+                        tr("available", "доступно")
+                    } else {
+                        tr("added", "добавлено")
+                    },
+                    report.keys.len(),
+                    tr("occupied", "занято"),
+                    report.occupied,
+                    tr("unsupported", "не поддержано"),
+                    report.invalid
+                ));
             }
             "unbindall" | "binds_reset" => {
                 ensure!(arg.is_empty(), "{cmd}");
@@ -2760,6 +2799,7 @@ mod tests {
             "zoom inf",
             "bind a missing",
             "bind f1 kill",
+            "binds_sync_ddnet other.cfg",
             "say offline",
             "cl_dummy 1",
         ] {

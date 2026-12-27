@@ -14,7 +14,14 @@ unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MA
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
-mkdir -p cfg/rivive/presets
+mkdir -p cfg/rivive/presets data/ddnet
+cat >data/ddnet/settings_ddnet.cfg <<'PROFILE'
+bind shift+ctrl+j "+jump"
+bind a "kill"
+cl_assets_entities "comfort"
+cl_asset_game "game_06"
+quit
+PROFILE
 cat >cfg/rivive/flight.cfg <<'PROFILE'
 # Two profiles, one file name with spaces, and a quoted chain of actions.
 exec "presets/air pair.cfg"
@@ -60,6 +67,7 @@ start_game "$1" 1
 press F1
 console 'exec cycle.cfg'
 console 'exec flight.cfg'
+console 'assets_sync_ddnet; binds_sync_ddnet preview; binds_sync_ddnet'
 console 'cl_timeout_seed testprofile'
 console 'ui_color 0xe4a046ae; ui_close_window_after_changing_setting 0'
 console 'cl_hud_scale 165; reset cl_hud_scale'
@@ -73,6 +81,8 @@ python3 - <<'PY'
 import json, os
 p=json.load(open("cfg/rivive/settings.json"))
 assert os.stat("cfg/rivive/settings.json").st_mode & 0o077 == 0
+assert p["cl_assets_entities"]=="comfort" and p["cl_asset_game"]=="game_06"
+assert p["binds"]["shift+ctrl+j"]=="+jump" and "a" not in p["binds"]
 assert p["cl_timeout_seed"] == "testprofile"
 assert p["cl_dummy_restore_weapon"]==0 and p["cl_dummy_resetonswitch"]==2
 assert (p["snd_volume"],p["snd_chat_volume"],p["snd_game_volume"])==(30,41,24)
