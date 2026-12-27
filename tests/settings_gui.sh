@@ -193,6 +193,13 @@ wait "$guest" || true
 guest=
 head -3 guest.log
 xdotool key Escape; snap pause
+xdotool mousemove --window "$win" 1187 29 click 3; snap quick
+click 626 29; snap quickanti
+click 752 29; snap quickcamera
+click 895 29; snap quickvideo
+click 973 256; snap quickscale
+click 472 29; snap quickreturn
+click 77 29
 click 194 29; snap roster
 click 334 29; snap serverinfo
 click 53 383; snap favorite
@@ -237,7 +244,7 @@ for key, value in {
     "snd_chat_volume": 30, "snd_game_volume": 30, "snd_background_music_volume": 30,
     "cl_dyncam": 0, "cl_dyncam_smoothness": 0, "cl_dyncam_stabilizing": 50,
     "cl_auto_demo_record": False,
-    "cl_menu_map": "autumn",
+    "cl_hud_scale": 140,
     "cl_menu_map": "autumn", "cl_overlay_entities": 100,
     "sensitivity": 0.03, "window_size": [1280, 800],
     "cl_laser_sg_inner_color": 1467241,
