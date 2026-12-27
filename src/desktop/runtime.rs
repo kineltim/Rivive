@@ -78,6 +78,9 @@ impl Session {
                 })?;
         let mut renderer = Renderer::new(Canvas::new(gpu, size)?)?;
         let mut app = App::new(size, config, server.as_deref(), muted);
+        if let Err(e) = demos::init_directories() {
+            eprintln!("Demo directories: {e}");
+        }
         app.keys.focused = window.has_focus();
         renderer.load_custom(&mut app);
         prefs.apply(&mut app);
@@ -141,6 +144,10 @@ impl Session {
             self.renderer.load_custom(app);
         }
         self.renderer.update_skins(app, now);
+        if let Err(e) = app.poll_menu_server() {
+            app.menu_server = None;
+            app.error = e.to_string();
+        }
         if let Err(e) = app.poll_local() {
             app.local = None;
             app.error = e.to_string();
@@ -283,8 +290,17 @@ impl Session {
             }
         } else if app.editor.is_some() {
             self.renderer.edit_map(app);
-        } else if !self.renderer.menu(app) && !app.ask_to_leave(confirmation::Request::Quit) {
-            return Ok(false);
+        } else {
+            let previous = app.menu_hover.take();
+            if !self.renderer.menu(app) && !app.ask_to_leave(confirmation::Request::Quit) {
+                return Ok(false);
+            }
+            if let Some(old) = previous
+                && app.menu_hover.is_some_and(|v| v.0 == old.0)
+            {
+                app.menu_hover = Some(old);
+            }
+            self.renderer.menu_hint(app);
         }
         let online = app
             .client

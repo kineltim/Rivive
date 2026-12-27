@@ -132,7 +132,48 @@ impl Local {
         Ok(server)
     }
 }
+// A server started from the home screen outlives individual connections.
+pub(super) struct MenuServer {
+    server: Local,
+    ready: bool,
+    pub joining: bool,
+}
 impl App {
+    pub(super) fn toggle_menu_server(&mut self) -> Result<()> {
+        self.error.clear();
+        if self.menu_server.take().is_none() {
+            self.menu_server = Some(MenuServer {
+                server: Local::tutorial(self.config.maps.as_deref())?,
+                ready: false,
+                joining: false,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn poll_menu_server(&mut self) -> Result<()> {
+        let Some(host) = &mut self.menu_server else {
+            return Ok(());
+        };
+        ensure!(
+            host.server.child.as_mut().unwrap().try_wait()?.is_none(),
+            "local server exited"
+        );
+        if !host.ready {
+            match host.server.ready.try_recv() {
+                Ok(true) => host.ready = true,
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                _ => bail!("local server did not start"),
+            }
+        }
+        if std::mem::take(&mut host.joining) && self.client.is_none() && self.pending.is_none() {
+            let address = host.server.peer.to_string();
+            self.config.password.clear();
+            self.join_from_browser(address, false);
+        }
+        Ok(())
+    }
+
     pub(super) fn test_map(&mut self) -> Result<()> {
         ensure!(
             self.client.is_none() && self.local.is_none(),
@@ -182,6 +223,44 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires DDNET_SERVER, Tutorial.map and loopback UDP"]
+    fn menu_server_survives_disconnect_until_stopped() -> Result<()> {
+        let mut app = App::new(
+            vec2(1280., 800.),
+            Config {
+                cache: None,
+                ..Default::default()
+            },
+            None,
+            true,
+        );
+        app.toggle_menu_server()?;
+        let dir = app.menu_server.as_ref().unwrap().server.dir.clone();
+        for _ in 0..2 {
+            app.poll_menu_server()?;
+            assert!(app.client.is_none());
+            app.menu_server.as_mut().unwrap().joining = true;
+            let start = Instant::now();
+            loop {
+                app.poll_menu_server()?;
+                if let Some(c) = &mut app.client {
+                    c.update(&Input::default())?;
+                    if c.state() == State::Online {
+                        assert_eq!(c.map_name, "Tutorial");
+                        break;
+                    }
+                }
+                ensure!(start.elapsed() < Duration::from_secs(10), "join timeout");
+                thread::sleep(Duration::from_millis(5));
+            }
+            app.disconnect();
+            assert!(dir.exists());
+        }
+        app.toggle_menu_server()?;
+        assert!(!dir.exists());
+        Ok(())
+    }
     #[test]
     #[ignore = "requires DDNET_SERVER, Tutorial.map and loopback UDP"]
     fn tutorial_joins_local_server_and_removes_temporary_files() -> Result<()> {

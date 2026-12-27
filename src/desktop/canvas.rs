@@ -404,6 +404,10 @@ impl Canvas {
     }
     // Non-overlapping strips keep translucent corners the same opacity as the center.
     pub fn rounded(&self, rect: Rect, radius: f32, color: Color) {
+        self.rounded_corners(rect, radius, color, [true; 4]);
+    }
+    // Top left, top right, bottom left, bottom right.
+    pub fn rounded_corners(&self, rect: Rect, radius: f32, color: Color, corners: [bool; 4]) {
         let Rect { x, y, w, h } = rect;
         let r = radius.min(w * 0.5).min(h * 0.5);
         if r <= 0. {
@@ -419,9 +423,14 @@ impl Canvas {
             (0., 1.),
         ] {
             let b = vec2(u, v) * r;
-            for (edge, sign) in [(y, 1.), (y + h, -1.)] {
-                let left = |p: Vec2| vec2(x + p.x, edge + sign * p.y);
-                let right = |p: Vec2| vec2(x + w - p.x, edge + sign * p.y);
+            for (edge, sign, i) in [(y, 1., 0), (y + h, -1., 2)] {
+                let left = |p: Vec2| vec2(x + if corners[i] { p.x } else { 0. }, edge + sign * p.y);
+                let right = |p: Vec2| {
+                    vec2(
+                        x + w - if corners[i + 1] { p.x } else { 0. },
+                        edge + sign * p.y,
+                    )
+                };
                 self.solid([left(a), right(a), left(b), right(b)], color);
             }
             a = b;

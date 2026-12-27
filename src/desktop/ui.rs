@@ -106,10 +106,51 @@ pub(super) fn button(
     hot && keys.clicked()
 }
 impl Renderer {
+    pub(super) fn menu_hint(&self, app: &App) {
+        let Some((i, at)) = app.menu_hover else {
+            return;
+        };
+        if at.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        let tr = language(app.ru);
+        let name = match i {
+            0 => tr("Main menu", "Главное меню"),
+            1 => tr("Internet", "Интернет"),
+            2 => tr("LAN", "Локальная сеть"),
+            3 => tr("Favorites", "Избранное"),
+            4 => tr("Demos", "Демо"),
+            5 => tr("Editor", "Редактор"),
+            6 => tr("Settings", "Настройки"),
+            7 => tr("Quit", "Выход"),
+            _ => {
+                let Some(id) = app.browser.groups.favorites.get(i - 8) else {
+                    return;
+                };
+                &app.browser.groups.name(id)
+            }
+        };
+        let c = &self.canvas;
+        let mouse = c.menu_layout(app.keys.cursor);
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let name = fit(c, name, 420., 16);
+        let w = c.width(&name, 16) + 20.;
+        let x = (mouse.x - w * 0.5).clamp(512. - edge, 512. + edge - w);
+        c.rounded(Rect::new(x, 46., w, 30.), 6., BLACK.with_alpha(0.85));
+        c.outlined(&name, x + 10., 67., 16, WHITE);
+    }
     pub(super) fn menu_bar(&self, app: &mut App, mouse: Vec2) -> bool {
         let edge = (360. * self.canvas.size.x / self.canvas.size.y).max(512.) - 12.;
         let left = 512. - edge;
         let right = 512. + edge;
+        let count = if app.browser.groups.ready() {
+            app.browser.groups.favorites.len().min(5)
+        } else {
+            0
+        };
+        let communities = (0..count)
+            .map(|i| (left + 322. + 90. * i as f32, 90., Icon::Star))
+            .take_while(|(x, _, _)| x + 90. <= right - 194.);
         for (i, (x, width, glyph)) in [
             (
                 left,
@@ -129,10 +170,15 @@ impl Renderer {
             (right - 40., 40., Icon::Power),
         ]
         .into_iter()
+        .chain(communities)
         .enumerate()
         {
             let r = Rect::new(x, 12., width, 28.);
             let hot = r.contains(mouse);
+            if hot {
+                app.menu_hover = Some((i, Instant::now()));
+            }
+            let page = if i >= 8 { i + 1 } else { i + 5 };
             let active = if app.news_scroll.is_some() {
                 false
             } else if app.library.is_some() {
@@ -140,11 +186,11 @@ impl Renderer {
             } else if app.start_settings {
                 i == 6
             } else {
-                (1..=3).contains(&i) && i + 5 == app.browser.page()
+                ((1..=3).contains(&i) || i >= 8) && page == app.browser.page()
             };
-            self.canvas.rounded(
+            self.canvas.rounded_corners(
                 r,
-                8.,
+                12.,
                 if i == 0 && app.options.ui_unread_news != 0 {
                     Color::from_hex(0x00ff00).with_alpha(if hot { 0.5 } else { 0.25 })
                 } else {
@@ -156,8 +202,23 @@ impl Renderer {
                         0.25
                     })
                 },
+                [true, true, false, false],
             );
-            icon(&self.canvas, glyph, vec2(x + width * 0.5, 26.));
+            let p = vec2(x + width * 0.5, 26.);
+            if i >= 8 {
+                let groups = &app.browser.groups;
+                if !groups.icons.draw(
+                    &self.canvas,
+                    &groups.favorites[i - 8],
+                    p,
+                    hot || active,
+                    44.,
+                ) {
+                    center(&self.canvas, "…", p.x, 30., 20, WHITE);
+                }
+            } else {
+                icon(&self.canvas, glyph, p);
+            }
             if hot && app.keys.clicked() {
                 if active || !app.commit_profile() {
                     return true;
@@ -169,9 +230,9 @@ impl Renderer {
                 app.field = None;
                 app.keys.reset();
                 match i {
-                    1..=3 => {
+                    1..=3 | 8.. => {
                         app.browsing = true;
-                        app.browser.set_page(i + 5, true);
+                        app.browser.set_page(page, true);
                     }
                     4 => app.library = Some(super::library::Library::open()),
                     5 => {
@@ -299,7 +360,37 @@ impl Renderer {
                 48.,
             );
             let hot = r.contains(m);
-            c.rounded(r, 12., BLACK.with_alpha(if hot { 0.375 } else { 0.25 }));
+            let split = i == 3 && app.menu_server.is_some();
+            let half = if app.options.cl_show_start_menu_images == 0 {
+                228.
+            } else {
+                132.
+            };
+            let join = split && hot && m.x < r.x + half;
+            if split {
+                for (x, w, color, hover) in [
+                    (r.x, half, 0x00ff00, join),
+                    (r.x + half, r.w - half, 0xff0000, hot && !join),
+                ] {
+                    let left = x == r.x;
+                    c.rounded_corners(
+                        Rect::new(x, r.y, w, r.h),
+                        12.,
+                        Color::from_hex(color).with_alpha(if hover { 0.375 } else { 0.25 }),
+                        [left, !left, left, !left],
+                    );
+                }
+                let text = tr("Join", "Войти");
+                c.outlined(
+                    text,
+                    r.x + half * 0.5 - c.width(text, 18) * 0.5,
+                    r.y + 30.,
+                    18,
+                    WHITE,
+                );
+            } else {
+                c.rounded(r, 12., BLACK.with_alpha(if hot { 0.375 } else { 0.25 }));
+            }
             if app.options.cl_show_start_menu_images != 0
                 && let Some(pair) = self.start_art.buttons.get(i)
             {
@@ -309,14 +400,21 @@ impl Renderer {
                     vec2(192., 48.),
                 );
             }
-            let mid = if i == 5 || app.options.cl_show_start_menu_images == 0 {
+            let label = if split {
+                tr("Stop server", "Остановить")
+            } else {
+                label
+            };
+            let mid = if split {
+                r.x + half * 1.5
+            } else if i == 5 || app.options.cl_show_start_menu_images == 0 {
                 512.
             } else {
                 r.x + 132.
             };
             c.outlined(label, mid - c.width(label, 18) * 0.5, r.y + 30., 18, WHITE);
             if hot && app.keys.clicked() {
-                clicked = Some(i);
+                clicked = Some(if join { 6 } else { i });
             }
         }
         if app.keys.console_open {
@@ -366,10 +464,15 @@ impl Renderer {
         {
             app.error = e.to_string();
         }
-        if clicked == Some(3)
-            || app.keys.pressed(KeyCode::F5)
-            || shortcuts && app.keys.pressed(KeyCode::KeyR)
+        if clicked == Some(3) || shortcuts && app.keys.pressed(KeyCode::KeyR) {
+            if let Err(e) = app.toggle_menu_server() {
+                app.error = e.to_string();
+            }
+        } else if (clicked == Some(6) || shortcuts && app.keys.pressed(KeyCode::KeyJ))
+            && let Some(host) = &mut app.menu_server
         {
+            host.joining = true;
+        } else if app.keys.pressed(KeyCode::F5) {
             app.practice = Some(super::practice::Practice::new(app));
             app.error.clear();
         }
@@ -644,7 +747,9 @@ impl Renderer {
         let mouse = self.canvas.menu_layout(app.keys.cursor);
         let canvas = &self.canvas;
         let tr = language(app.ru);
-        if app.local.is_some() && app.practice.is_none() {
+        if (app.local.is_some() && app.practice.is_none())
+            || app.menu_server.as_ref().is_some_and(|s| s.joining)
+        {
             dialog::frame(
                 canvas,
                 tr("Starting local server", "Запуск локального сервера"),
@@ -655,6 +760,9 @@ impl Renderer {
                 || app.keys.pressed(KeyCode::Escape)
             {
                 app.local = None;
+                if let Some(host) = &mut app.menu_server {
+                    host.joining = false;
+                }
                 app.keys.reset();
             }
             return true;

@@ -60,6 +60,16 @@ pub(super) fn directory() -> Result<PathBuf> {
         .context("missing user data directory")?;
     Ok(dir.join("rivive/demos"))
 }
+pub(super) fn init_directories() -> Result<()> {
+    let root = directory()?;
+    // Initialize a new library once. Respect folders renamed or removed later.
+    if !root.try_exists()? {
+        for path in ["auto/marked", "auto/race", "auto/server", "replays"] {
+            std::fs::create_dir_all(root.join(path))?;
+        }
+    }
+    Ok(())
+}
 fn demo_path(name: &str) -> Result<PathBuf> {
     let stem = name.strip_suffix(".demo").unwrap_or(name);
     ensure!(

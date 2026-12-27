@@ -56,6 +56,21 @@ press Escape
 press Escape
 kill -0 "$game"
 press Escape
+press r
+sleep .6
+server=$(pgrep -P "$game" -x DDNet-Server)
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-hosting.png"; fi
+press j
+sleep 2
+press F1
+console status
+console dump_local_console
+grep -Eh '^Online .*Tutorial' data/rivive/dumps/local_*.txt
+console disconnect
+press F1
+kill -0 "$server"
+press r
+if kill -0 "$server" 2>/dev/null; then exit 1; fi
 press F3
 sleep .5
 press Return

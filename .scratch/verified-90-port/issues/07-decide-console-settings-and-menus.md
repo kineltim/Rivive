@@ -26,3 +26,7 @@ Using the classification from [04: Research missing console commands and 38 sett
 **2026-12-27.** Compared the password retry prompt at 1280x800. Tested password correction, folder rename, nonempty folder protection, a named MP4 export, ghost loading from the filtered list and RCON add, force and remove on a local server. The separate G and V panels retain Rivive controls. Export requires a free filename. Speed, start paused, playback auto camera, remaining settings and browser actions are still open.
 
 **Tutorial.** Replaced the text filter with selection by official DDNet Tutorial address, player capacity and latency. Tested the selector with fixture entries and the local fallback with a real server through Shift-click. Public connectivity remains for issue 08.
+
+**Demo camera and rendering.** The player now toggles recorded camera settings on the original perspective. Tested a 1.75 zoom recording on loopback and compared audio and video durations at five export speeds. Background rendering supports all 22 speeds and pause. Interactive camera changes during export remain separate in `start_video`.
+
+**Home and navigation.** Compared both clients at 1280x800 with a running server and a fresh demo library. `R` starts and stops an isolated Tutorial server, `J` joins it. The server survives disconnects. The browser now shows up to five favorite community tabs after the directory loads. Live community icons still need a visual check.
