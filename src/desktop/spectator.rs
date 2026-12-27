@@ -1,9 +1,5 @@
-//! Spectator targets are scoped to one connection. Keep a stable roster while
-//! the key is held and recheck identity before sending a selection.
-use super::{
-    ui::{INK, MINT, MUTED, center, fit, text},
-    *,
-};
+//! Spectator targets are scoped to one connection. Recheck identity on release.
+use super::*;
 use anyhow::ensure;
 use rivive::snapshot::{CHARACTER, Flag, Snapshot};
 
@@ -11,7 +7,6 @@ mod locations;
 pub(super) use locations::Locations;
 mod multiview;
 pub(super) use multiview::MultiView;
-const PAGE: usize = 16;
 
 // UI-only IDs, never sent as player IDs.
 const RED_FLAG: i32 = -3;
@@ -123,244 +118,8 @@ fn cycle(list: &[Target], id: i32, reverse: bool) -> Option<&Target> {
         at.and_then(|i| list.get(i + 1)).or_else(|| list.first())
     }
 }
-fn rect(i: usize) -> Rect {
-    let i = i % PAGE;
-    Rect::new(
-        120. + (i % 2) as f32 * 396.,
-        145. + (i / 2) as f32 * 55.,
-        388.,
-        50.,
-    )
-}
-
-pub(super) struct Picker {
-    list: Vec<Target>,
-    selected: usize,
-    mouse: Vec2,
-    absolute: Option<Vec2>,
-    group: Vec<Target>,
-    changed: bool,
-    auto: bool,
-}
-impl Picker {
-    fn new(mut list: Vec<Target>, id: i32) -> Self {
-        list.insert(
-            0,
-            Target {
-                id: -1,
-                name: String::new(),
-            },
-        );
-        let selected = list.iter().position(|t| t.id == id).unwrap_or(0);
-        let mut picker = Self {
-            list,
-            selected,
-            mouse: Vec2::ZERO,
-            absolute: None,
-            group: Vec::new(),
-            changed: false,
-            auto: false,
-        };
-        picker.point_at(selected);
-        picker
-    }
-    fn inset(&self) -> f32 {
-        (8 - self.list.len().min(PAGE).div_ceil(2)) as f32 * 27.5
-    }
-    fn row(&self, i: usize) -> Rect {
-        let mut r = rect(i);
-        r.y += self.inset();
-        r
-    }
-    fn auto_button(&self) -> Rect {
-        Rect::new(464., 88. + self.inset(), 298., 40.)
-    }
-    fn point_at(&mut self, i: usize) {
-        self.selected = i.min(self.list.len() - 1);
-        let r = self.row(self.selected);
-        self.mouse = vec2(r.x + 32., r.y + 25.);
-    }
-    fn move_cursor(&mut self, k: &Keys, demo: bool) {
-        let delta = if k.pressed(KeyCode::PageUp) {
-            -(PAGE as i32)
-        } else if k.pressed(KeyCode::PageDown) {
-            PAGE as i32
-        } else if k.pressed(KeyCode::ArrowLeft) || k.wheel > 0. {
-            -1
-        } else if k.pressed(KeyCode::ArrowRight) || k.wheel < 0. {
-            1
-        } else if k.pressed(KeyCode::ArrowUp) {
-            -2
-        } else if k.pressed(KeyCode::ArrowDown) {
-            2
-        } else {
-            0
-        };
-        if delta != 0 {
-            self.point_at((self.selected as i32 + delta).max(0) as usize);
-        } else {
-            let scale = (k.size / vec2(1024., 720.)).min_element().max(0.001);
-            if demo || k.pointer_fallback() {
-                let position = (k.cursor - k.size * 0.5) / scale + vec2(512., 360.);
-                if self.absolute.replace(position) == Some(position) {
-                    return;
-                }
-                self.mouse = position;
-            } else if k.motion_delta != Vec2::ZERO {
-                self.mouse = (self.mouse + k.motion_delta / scale).clamp(
-                    vec2(120., 90. + self.inset()),
-                    vec2(903., 579. - self.inset()),
-                );
-            } else {
-                return;
-            }
-            let start = self.selected / PAGE * PAGE;
-            if let Some(i) = (start..(start + PAGE).min(self.list.len()))
-                .find(|i| self.row(*i).contains(self.mouse))
-            {
-                self.selected = i;
-            }
-        }
-    }
-    pub fn draw(&self, app: &App, renderer: &Renderer) {
-        let c = &renderer.canvas;
-        let client = app.active_client();
-        let Some(s) = client.snapshot() else { return };
-        let demo = client.playback().is_some();
-        let tr = language(app.ru);
-        c.menu_layout(Vec2::ZERO);
-        let inset = self.inset();
-        c.draw_rectangle(
-            98.,
-            75. + inset,
-            828.,
-            570. - inset * 2.,
-            INK.with_alpha(0.97),
-        );
-        text(
-            c,
-            tr("Spectate", "Наблюдение"),
-            120.,
-            120. + inset,
-            30,
-            WHITE,
-        );
-        let page = self.selected / PAGE;
-        let pages = self.list.len().div_ceil(PAGE);
-        let auto = self.auto_button();
-        let hover = auto.contains(self.mouse);
-        c.rounded(
-            auto,
-            7.,
-            MINT.with_alpha(if self.auto || hover { 0.24 } else { 0.09 }),
-        );
-        center(
-            c,
-            tr("Auto multi-view", "Автовыбор группы"),
-            auto.x + auto.w / 2.,
-            auto.y + 27.,
-            19,
-            if self.auto || hover { MINT } else { WHITE },
-        );
-        text(
-            c,
-            &format!("{} / {}", page + 1, pages),
-            810.,
-            118. + inset,
-            20,
-            MUTED,
-        );
-        for (i, t) in self.list.iter().enumerate().skip(page * PAGE).take(PAGE) {
-            let r = self.row(i);
-            let active = self.selected == i;
-            let valid = t.valid(s, demo);
-            let marked = self.group.contains(t);
-            let color = if !valid {
-                MUTED
-            } else if active || marked {
-                MINT
-            } else {
-                WHITE
-            };
-            c.draw_rectangle(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                color.with_alpha(if active { 0.17 } else { 0.055 }),
-            );
-            if active {
-                c.draw_rectangle(r.x, r.y, 3., r.h, MINT);
-            }
-            if t.id < 0 {
-                let label = if let Some(flag) = flag_for(t.id) {
-                    renderer.flag_icon(flag.team(), vec2(r.x + 32., r.y + 25.), 38.);
-                    flag_label(flag, app.ru)
-                } else if t.id == -2 {
-                    tr("Recorded camera", "Камера записи")
-                } else {
-                    tr("Free view", "Свободная камера")
-                };
-                text(c, label, r.x + 62., r.y + 32., 19, color);
-                continue;
-            }
-            if valid {
-                renderer.player_tee(
-                    (s, t.id, 1.),
-                    vec2(r.x + 32., r.y + 25.),
-                    0.79,
-                    0.,
-                    Default::default(),
-                    0,
-                );
-            }
-            let name = if valid {
-                &t.name
-            } else {
-                tr("Left", "Вышел")
-            };
-            text(
-                c,
-                &fit(
-                    c,
-                    &if app.hud.cl_show_ids != 0 {
-                        format!("{}  {}", t.id, name)
-                    } else {
-                        name.to_string()
-                    },
-                    240.,
-                    18,
-                ),
-                r.x + 62.,
-                r.y + 31.,
-                18,
-                color,
-            );
-            if marked {
-                text(c, "+", r.x + 360., r.y + 32., 22, MINT);
-            }
-            if valid && let Some(team) = client.race_team(t.id).filter(|n| *n > 0) {
-                text(c, &format!("#{team}"), r.x + 315., r.y + 31., 17, MUTED);
-            }
-        }
-        center(
-            c,
-            tr(
-                "Release to select    ·    Right click to group    ·    PgUp / PgDn    ·    Esc  Cancel",
-                "Отпустите для выбора    ·    ПКМ в группу    ·    PgUp / PgDn    ·    Esc  Отмена",
-            ),
-            512.,
-            621. - inset,
-            17,
-            MUTED,
-        );
-        if !demo && !app.keys.pointer_fallback() {
-            c.draw_circle(self.mouse.x, self.mouse.y, 5., INK);
-            c.draw_circle(self.mouse.x, self.mouse.y, 3., MINT);
-        }
-        c.screen_layout();
-    }
-}
+mod picker;
+pub(super) use picker::Picker;
 
 impl Controls {
     pub(super) fn observed_id(&self, c: &Client, s: &Snapshot) -> Option<i32> {
@@ -496,59 +255,10 @@ impl Controls {
             self.lock_view(c, !self.spec_lock)?;
             return Ok(true);
         }
-        if k.hit(Action::SpecMenu) && !k.held(Action::Scoreboard) && !k.board.active {
-            let mut players = roster(c, s);
-            if c.can_follow_flag() {
-                players.splice(
-                    0..0,
-                    [RED_FLAG, BLUE_FLAG].map(|id| Target {
-                        id,
-                        name: String::new(),
-                    }),
-                );
-            }
-            if demo {
-                players.insert(
-                    0,
-                    Target {
-                        id: -2,
-                        name: String::new(),
-                    },
-                );
-            }
-            let mut p = Picker::new(players, self.current_id(c, s));
-            p.group = self.multi.targets.clone();
-            self.picker = Some(p);
-        }
-        if let Some(p) = &mut self.picker {
-            p.move_cursor(k, demo);
-            if p.auto_button().contains(p.mouse) && k.clicked() {
-                p.auto = !p.auto;
-            } else if k.button_pressed(winit::event::MouseButton::Right)
-                && !p.auto_button().contains(p.mouse)
-                && p.list[p.selected].id >= -1
-                && p.list[p.selected].valid(s, demo)
-            {
-                multiview::toggle(&mut p.group, p.list[p.selected].clone());
-                p.changed = true;
-                p.auto = false;
-            }
-            if !k.held(Action::SpecMenu) {
-                let p = self.picker.take().unwrap();
-                let t = p.list[p.selected].clone();
-                if p.auto || (!p.changed && p.auto_button().contains(p.mouse)) {
-                    if !self.auto_multiview(c, k)? {
-                        c.echo("No group in view");
-                    }
-                } else if p.changed {
-                    if p.group.iter().all(|t| t.valid(s, demo)) {
-                        self.set_multiview(c, p.group)?;
-                    }
-                } else if t.valid(s, demo) {
-                    self.apply_target(c, t)?;
-                }
-            }
-            return Ok(true);
+        if self.picker.is_some()
+            || (k.hit(Action::SpecMenu) && !k.held(Action::Scoreboard) && !k.board.active)
+        {
+            return self.update_picker(c, k);
         }
         let mut group = None;
         for action in k.actions() {
@@ -632,23 +342,5 @@ mod tests {
         assert_eq!(cycle(&list, 7, false).unwrap().id, 9);
         assert_eq!(cycle(&list, 1, true).unwrap().id, 9);
         assert!(cycle(&[], 1, false).is_none());
-    }
-    #[test]
-    fn picker_tracks_selected_player_across_pages() {
-        let mut p = Picker::new(
-            (0..128)
-                .map(|id| Target {
-                    id,
-                    name: String::new(),
-                })
-                .collect(),
-            127,
-        );
-        assert_eq!(p.selected, 128);
-        p.point_at(500);
-        assert_eq!(p.selected, 128);
-        assert!(rect(0).contains(p.mouse));
-        p.point_at(15);
-        assert!(rect(PAGE - 1).contains(p.mouse));
     }
 }
