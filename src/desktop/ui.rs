@@ -981,11 +981,10 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         } else {
             1
         };
-        let mut tab = (b.pages.toolbox + step) % 3;
-        if tab == 1 && b.filtered.is_empty() {
-            tab = (tab + step) % 3;
-        }
-        b.tool(tab);
+        b.pages.toolbox = (b.pages.toolbox + step) % 3;
+        b.pages.side_scroll = 0;
+        b.input = 0;
+        b.close_tools();
         app.selected = false;
         return;
     }
@@ -1051,7 +1050,10 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     if app.keys.pressed(KeyCode::F7) {
         b.measure();
     }
-    if app.keys.pressed(KeyCode::Tab) {
+    if app.keys.pressed(KeyCode::Tab) && b.pages.toolbox == 2 && b.input >= 5 {
+        b.input = if b.input == 5 { 6 } else { 5 };
+        app.selected = true;
+    } else if app.keys.pressed(KeyCode::Tab) {
         b.tool(0);
         return;
     }
@@ -1069,8 +1071,8 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     for (x, width, label, sort) in [
         (left + 26., 21., "★", Sort::Favorites),
         (left + 47., 44., "", Sort::Country),
-        (left + 91., width - 505., tr("Name", "Название"), Sort::Name),
-        (right - 414., 60., tr("Type", "Тип"), Sort::Mode),
+        (left + 91., width - 519., tr("Name", "Название"), Sort::Name),
+        (right - 428., 74., tr("Type", "Тип"), Sort::Mode),
         (right - 354., 176., tr("Map", "Карта"), Sort::Map),
         (right - 178., 22., "♥", Sort::Friends),
         (right - 154., 72., tr("Players", "Игроки"), Sort::Players),
@@ -1102,7 +1104,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             delta = n;
         }
     }
-    if wheel != 0. {
+    if wheel != 0. && mouse.x < right {
         delta = -3 * wheel.signum() as isize;
     }
     b.select(delta, ROWS);
@@ -1196,6 +1198,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
                     *prev == endpoint && t.elapsed() < std::time::Duration::from_millis(450)
                 });
             b.last_click = (!choose).then(|| (endpoint, std::time::Instant::now()));
+            b.pages.side_scroll = 0;
             b.selected = index;
             b.input = 0;
         }
@@ -1244,7 +1247,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             .filter(|p| b.friends.contains(&p.name, &p.clan))
             .count();
         canvas.outlined(
-            &fit(canvas, &s.name, width - 510., 15),
+            &fit(canvas, &s.name, width - 524., 15),
             left + 94.,
             y + 16.,
             15,
@@ -1286,8 +1289,8 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         );
         text(
             canvas,
-            &fit(canvas, &s.mode, 57., 15),
-            right - 411.,
+            &fit(canvas, &s.mode, 71., 15),
+            right - 425.,
             y + 16.,
             15,
             if app.options.ui_colorize_gametype != 0 {
@@ -1296,14 +1299,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
                 WHITE
             },
         );
-        use super::browser::Ping;
-        let latency = match s.ping {
-            Ping::Unknown => "–".into(),
-            Ping::Estimated(ms) => format!("~{ms}"),
-            Ping::Pending => "…".into(),
-            Ping::Timeout => "×".into(),
-            Ping::Measured(ms) => ms.to_string(),
-        };
+        let latency = s.ping_label();
         let tint = app.hud.browser_ping(s.ping);
         center(canvas, &latency, right - 49., y + 16., 15, tint);
         center(

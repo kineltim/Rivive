@@ -486,8 +486,12 @@ impl Library {
                 if e.folder { "\u{f07b}" } else { "\u{f008}" },
                 left + 6.,
                 y + 16.,
-                13,
-                WHITE,
+                14,
+                if e.folder || e.info.is_some() {
+                    WHITE
+                } else {
+                    Color::from_hex(0x999999)
+                },
             );
             c.outlined(
                 &fit(c, &name, column - left - 31., 15),
@@ -517,8 +521,6 @@ impl Library {
                     15,
                     WHITE,
                 );
-            } else if e.loaded {
-                c.outlined("!", column + 14., y + 16., 15, Color::from_hex(0xffad97));
             }
             c.outlined(
                 &e.date,
@@ -569,6 +571,8 @@ impl Library {
             let e = &self.entries[index];
             let title = if e.folder {
                 tr("Folder", "Папка")
+            } else if e.loaded && e.info.is_none() {
+                tr("Invalid Demo", "Ошибка чтения демо")
             } else {
                 tr("Demo", "Демо")
             };

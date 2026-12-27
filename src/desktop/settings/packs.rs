@@ -105,7 +105,7 @@ pub struct Packs {
     scroll: f32,
     grab: Option<f32>,
     previews: std::collections::HashMap<String, Option<canvas::Texture>>,
-    query: String,
+    queries: [String; 6],
 }
 impl Default for Packs {
     fn default() -> Self {
@@ -117,7 +117,7 @@ impl Default for Packs {
             scroll: 0.,
             grab: None,
             previews: Default::default(),
-            query: String::new(),
+            queries: Default::default(),
         }
     }
 }
@@ -214,31 +214,30 @@ impl Renderer {
         let k = &a.keys;
         let packs = &mut a.packs;
         let w = (right - left) / 6.;
-        c.rounded(
-            Rect::new(left, 64., right - left, 24.),
-            5.,
-            BLACK.with_alpha(0.25),
-        );
         for (i, label) in [
-            tr("Entities", "Тайлы"),
+            tr("Entities", "Наложение"),
             tr("Game", "Игра"),
             tr("Emoticons", "Эмоции"),
             tr("Particles", "Частицы"),
             "HUD",
-            tr("Extras", "Прочее"),
+            tr("Extras", "Доп."),
         ]
         .into_iter()
         .enumerate()
         {
-            let b = Rect::new(left + i as f32 * w, 64., w, 24.);
+            let b = Rect::new(left + i as f32 * w, 64.8, w, 24.);
             let hot = b.contains(m);
-            if hot || i == packs.tab {
-                c.rounded(b, 5., if hot { WHITE } else { BLACK }.with_alpha(0.25));
-            }
-            c.outlined(label, b.x + (w - c.width(label, 16)) / 2., 82., 16, WHITE);
-            if hot && k.clicked() {
+            let color = if i == packs.tab {
+                BLACK.with_alpha(0.5)
+            } else if hot {
+                WHITE.with_alpha(0.25)
+            } else {
+                BLACK.with_alpha(0.25)
+            };
+            c.rounded_corners(b, 4.8, color, [i == 0, i == 5, i == 0, i == 5]);
+            c.outlined(label, b.x + (w - c.width(label, 16)) / 2., 83., 16, WHITE);
+            if hot && k.clicked() && i != packs.tab {
                 packs.tab = i;
-                packs.query.clear();
                 packs.scan();
                 a.selected = false;
             }
@@ -258,30 +257,39 @@ impl Renderer {
         {
             packs.scan();
         }
-        let old = packs.query.clone();
+        let filter = &mut packs.queries[i];
+        let old = filter.clone();
         let clear = Rect::new(left + 240., 660., 24., 24.);
         if clear.contains(m) && k.clicked() {
-            packs.query.clear();
+            filter.clear();
+            a.selected = false;
         }
-        k.edit(&mut packs.query, 48, &mut a.selected);
-        if old != packs.query {
+        k.edit(filter, 48, &mut a.selected);
+        if old != *filter {
             packs.scroll = 0.;
         }
-        c.outlined("\u{f002}", left, 677., 13, WHITE);
-        c.rounded(
-            Rect::new(left + 22., 660., 242., 24.),
+        c.outlined("\u{f002}", left + 2., 677., 12, WHITE);
+        c.rounded_corners(
+            Rect::new(left + 22., 660., 218., 24.),
             4.,
             WHITE.with_alpha(0.5),
+            [true, false, true, false],
         );
-        c.draw_rectangle(clear.x, clear.y, clear.w, clear.h, BLACK.with_alpha(0.25));
-        c.outlined("×", clear.x + 5., 677., 16, WHITE);
-        let hint = if packs.query.is_empty() {
+        c.rounded_corners(
+            clear,
+            4.,
+            WHITE.with_alpha(if clear.contains(m) { 0.5 } else { 0.33 }),
+            [false, true, false, true],
+        );
+        ui::Icon::Close.draw(c, vec2(clear.x + 12., 672.), 12, WHITE);
+        let hint = if filter.is_empty() {
             tr("Search", "Поиск")
         } else {
-            &packs.query
+            filter.as_str()
         };
-        c.outlined(&fit(c, hint, 207., 16), left + 26., 677., 16, WHITE);
-        let query = packs.query.to_lowercase();
+        let tint = WHITE.with_alpha(if filter.is_empty() { 0.75 } else { 1. });
+        c.outlined(&fit(c, hint, 207., 17), left + 26., 678., 17, tint);
+        let query = filter.to_lowercase();
         let names: Vec<_> = packs
             .choices
             .iter()
@@ -291,7 +299,7 @@ impl Renderer {
         let row = height + 42.;
         let columns = ((right - left) / 192.).floor().max(1.) as usize;
         let total = names.len().div_ceil(columns) as f32 * row;
-        let mut grid = Rect::new(left, 100., right - left, 548.);
+        let mut grid = Rect::new(left, 100.8, right - left, 547.2);
         if total > grid.h {
             let max = total - grid.h;
             let page =
@@ -342,15 +350,15 @@ impl Renderer {
                 c.rounded(
                     b,
                     6.,
-                    WHITE.with_alpha(if packs.names[i] == *name { 0.5 } else { 0.2 }),
+                    WHITE.with_alpha(if packs.names[i] == *name { 0.5 } else { 0.15 }),
                 );
             }
-            let label = fit(c, name, width - 10., 15);
+            let label = fit(c, name, width - 12., 16);
             c.outlined(
                 &label,
-                x + (width - c.width(&label, 15)) / 2.,
+                x + (width - c.width(&label, 16)) / 2.,
                 y + 21.,
-                15,
+                16,
                 WHITE,
             );
             let tex = packs.previews.entry(name.clone()).or_insert_with(|| {
@@ -374,29 +382,6 @@ impl Renderer {
             }
         }
         c.menu_clip(None);
-        if names.is_empty() {
-            let mid = (left + right) / 2.;
-            center(
-                c,
-                tr("No matches", "Ничего не найдено"),
-                mid,
-                365.,
-                19,
-                WHITE,
-            );
-            if !query.is_empty()
-                && appearance::small_button(
-                    c,
-                    Rect::new(mid - 120., 378., 240., 22.),
-                    tr("Reset filter", "Сбросить фильтр"),
-                    m,
-                )
-                && k.clicked()
-            {
-                packs.query.clear();
-                packs.scroll = 0.;
-            }
-        }
         if let Some(name) = pick {
             a.settings.error = packs
                 .select(i, &name)
@@ -404,13 +389,16 @@ impl Renderer {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
-        if appearance::small_button(
-            c,
-            Rect::new(right - 210., 660., 168., 24.),
-            tr("Assets directory", "Папка ресурсов"),
-            m,
-        ) && k.clicked()
-        {
+        let directory = Rect::new(right - 210., 660., 168., 24.);
+        let hot = directory.contains(m);
+        c.rounded(
+            directory,
+            5.,
+            WHITE.with_alpha(if hot { 0.75 } else { 0.5 }),
+        );
+        let label = tr("Assets directory", "Расп. текстур");
+        center(c, label, directory.x + 84., 678., 16, WHITE);
+        if hot && k.clicked() {
             a.settings.error = folder(i)
                 .and_then(files::directory)
                 .err()

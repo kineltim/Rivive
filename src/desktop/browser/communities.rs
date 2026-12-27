@@ -173,6 +173,8 @@ pub struct Groups {
     pub active: Option<String>,
     pub open: bool,
     pub offsets: [usize; 3],
+    pub inline_offsets: [usize; 3],
+    pub show_types: bool,
     pub rows: [Vec<Row>; 3],
     masked: [BTreeSet<String>; 2],
 }
@@ -182,6 +184,7 @@ pub struct Row {
     pub label: String,
     pub flag: Option<i32>,
     pub count: usize,
+    pub players: usize,
 }
 impl Groups {
     pub(super) fn tutorial(&self, addr: &SocketAddr) -> bool {
@@ -266,6 +269,7 @@ impl Groups {
         self.types.clear();
         self.active = None;
         self.offsets = [0; 3];
+        self.inline_offsets = [0; 3];
     }
     pub fn filtered(&self) -> bool {
         self.active.is_some()
@@ -312,6 +316,42 @@ impl Groups {
             .collect();
         if !self.excluded(col, key) && values.iter().all(|s| self.excluded(col, s)) {
             values.clear();
+        }
+        self.replace_exclusions(col, values);
+    }
+    // The compact DDNet filters operate on the currently selectable items.
+    // Other communities may expose additional countries and game types later.
+    pub fn filter_click(&mut self, col: usize, key: &str, button: winit::event::MouseButton) {
+        use winit::event::MouseButton;
+        let rows = &self.rows[col];
+        let mut values = match col {
+            0 => self.hidden.clone(),
+            1 => self.regions.get(self.scope()).cloned().unwrap_or_default(),
+            _ => self.types.get(self.scope()).cloned().unwrap_or_default(),
+        };
+        let other = |r: &Row| r.key != key && !(col != 0 && r.key.eq_ignore_ascii_case("none"));
+        let all = values.is_empty();
+        let last = !self.excluded(col, key)
+            && rows
+                .iter()
+                .filter(|r| other(r))
+                .all(|r| self.excluded(col, &r.key));
+        if button == MouseButton::Middle || (!all && last) {
+            for row in rows {
+                values.remove(&row.key);
+                if let Some(flag) = row.flag {
+                    values.remove(&flag.to_string());
+                }
+            }
+        } else if all && button == MouseButton::Left {
+            values.extend(rows.iter().filter(|r| other(r)).map(|r| r.key.clone()));
+        } else if self.excluded(col, key) {
+            values.remove(key);
+            if let Some(flag) = rows.iter().find(|r| r.key == key).and_then(|r| r.flag) {
+                values.remove(&flag.to_string());
+            }
+        } else if rows.len() > 1 {
+            values.insert(key.into());
         }
         self.replace_exclusions(col, values);
     }
@@ -452,12 +492,19 @@ impl Groups {
                         label: if i == 0 { t.name.clone() } else { key.into() },
                         flag: (i == 1).then_some(t.flag),
                         count: 0,
+                        players: 0,
                     })
                     .count += 1;
             }
         }
+        for entry in entries {
+            if let Some(row) = columns[0].get_mut(entry.group.id.as_str()) {
+                row.players += entry.players;
+            }
+        }
         self.rows = columns.map(|m| m.into_values().collect());
-        self.rows[0].sort_by_key(|row| (row.key == "none", std::cmp::Reverse(row.count)));
+        self.rows[0]
+            .sort_by_key(|row| (std::cmp::Reverse(row.players), std::cmp::Reverse(row.count)));
         for i in 0..2 {
             let map = if i == 0 { &self.regions } else { &self.types };
             let mask = &mut self.masked[i];
@@ -532,6 +579,54 @@ mod tests {
         b.groups.assign(&mut b.entries);
         b.search();
         b
+    }
+    #[test]
+    fn reset_keeps_the_community_tab_and_other_tabs_filters() {
+        let mut b = sample();
+        b.groups.favorites.push("ddnet".into());
+        b.groups.hidden.insert("kog".into());
+        b.groups
+            .regions
+            .insert("all".into(), BTreeSet::from(["EUR".into()]));
+        b.set_page(9, false);
+        b.groups
+            .filter_click(1, "EUR", winit::event::MouseButton::Left);
+        b.reset_filters();
+        assert_eq!(b.page(), 9);
+        assert_eq!(b.filtered.len(), 2);
+        assert!(b.groups.hidden.contains("kog"));
+        assert!(b.groups.regions["all"].contains("EUR"));
+    }
+    #[test]
+    fn compact_filters_select_toggle_restore_and_preserve_unavailable_items() {
+        use winit::event::MouseButton::*;
+        let mut b = sample();
+        b.groups.filter_click(0, "ddnet", Left);
+        b.search();
+        assert_eq!(b.filtered.len(), 2);
+        b.groups.filter_click(1, "EUR", Left);
+        b.search();
+        assert_eq!(b.filtered.len(), 1);
+        b.groups.filter_click(1, "EUR", Left);
+        b.search();
+        assert_eq!(b.filtered.len(), 2);
+        b.groups.filter_click(0, "ddnet", Middle);
+        b.search();
+        assert_eq!(b.filtered.len(), 6);
+        b.groups.filter_click(1, "RUS", Left);
+        b.search();
+        assert!(!b.groups.excluded(1, "none"));
+        b.groups.filter_click(1, "RUS", Middle);
+        b.groups.filter_click(0, "kog", Right);
+        b.search();
+        assert_eq!(b.filtered.len(), 5);
+        b.groups
+            .regions
+            .entry("all".into())
+            .or_default()
+            .insert("missing".into());
+        b.groups.filter_click(1, "EUR", Middle);
+        assert!(b.groups.regions["all"].contains("missing"));
     }
     #[test]
     fn tutorial_uses_only_official_addresses_and_reserves_ten_player_slots() {

@@ -263,6 +263,9 @@ mod tests {
         b.favorites_only = true;
         b.filter = "x".into();
         b.reset_filters();
+        assert_eq!(b.page(), 8);
+        assert!(b.filtered.is_empty());
+        b.set_page(6, false);
         assert_eq!(b.filtered.len(), 2);
         assert!(b.friends.contains("Runner", "Blue"));
     }

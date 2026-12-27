@@ -3,6 +3,196 @@ use winit::event::MouseButton;
 
 const VISIBLE: usize = 12;
 
+pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, col: usize, area: Rect) -> bool {
+    let c = &renderer.canvas;
+    let k = &app.keys;
+    let b = &mut app.browser;
+    let g = &mut b.groups;
+    let tr = language(app.ru);
+    let Rect { x, y, w, h } = area;
+    let header = 22.8;
+    c.rounded(area, 5., BLACK.with_alpha(0.15));
+    if col == 0 {
+        let title = Rect::new(x, y, w, header);
+        c.rounded(
+            title,
+            5.,
+            BLACK.with_alpha(if title.contains(m) { 0.35 } else { 0.15 }),
+        );
+        center(
+            c,
+            tr("Communities", "Сообщества"),
+            x + w / 2.,
+            y + 17.,
+            15,
+            WHITE,
+        );
+        if title.contains(m) && k.clicked() {
+            g.open = true;
+            return true;
+        }
+    } else {
+        for (i, label) in [tr("Countries", "Страны"), tr("Types", "Типы")]
+            .into_iter()
+            .enumerate()
+        {
+            let r = Rect::new(x + i as f32 * w / 2., y, w / 2., header);
+            if col == i + 1 || r.contains(m) {
+                c.rounded(r, 4., BLACK.with_alpha(0.25));
+            }
+            center(c, label, r.x + w / 4., y + 17., 15, WHITE);
+            if r.contains(m) && k.clicked() {
+                g.show_types = i == 1;
+                return true;
+            }
+        }
+    }
+    let rows = &g.rows[col];
+    if rows.is_empty() {
+        if col == 0 {
+            let label = if g.loading() {
+                tr("Loading…", "Загрузка…")
+            } else {
+                tr("No communities", "Нет сообществ")
+            };
+            center(c, label, x + w / 2., y + 65., 14, MUTED);
+        }
+        return false;
+    }
+    let columns = match col {
+        0 => 1,
+        1 if rows.len() > 8 => 5,
+        1 => 4,
+        _ => 3,
+    };
+    let height = if col == 1 { 26.4 } else { 20.4 };
+    let visible = (((h - header) / height + 0.001).floor() as usize).max(1);
+    let total = rows.len().div_ceil(columns);
+    let max = total.saturating_sub(visible);
+    let offset = &mut g.inline_offsets[col];
+    if area.contains(m) && k.wheel != 0. {
+        *offset = offset.saturating_add_signed(-2 * k.wheel.signum() as isize);
+    }
+    *offset = (*offset).min(max);
+    let mut width = w;
+    if max != 0 {
+        width -= 12.;
+        let rail = Rect::new(x + width, y + header, 12., h - header);
+        let thumb = (rail.h * visible as f32 / total as f32).max(12.);
+        if rail.contains(m) && (k.left_down() || k.clicked()) {
+            *offset = (((m.y - rail.y - thumb / 2.) / (rail.h - thumb)).clamp(0., 1.) * max as f32)
+                .round() as usize;
+        }
+        c.rounded(
+            Rect::new(rail.x + 3., rail.y + 3., 6., rail.h - 6.),
+            3.,
+            WHITE.with_alpha(0.22),
+        );
+        c.rounded(
+            Rect::new(
+                rail.x + 3.,
+                rail.y + (rail.h - thumb) * (*offset as f32 / max as f32),
+                6.,
+                thumb,
+            ),
+            3.,
+            WHITE.with_alpha(0.75),
+        );
+    }
+    let cw = width / columns as f32;
+    let start = *offset * columns;
+    for (i, row) in rows.iter().skip(start).take(columns * visible).enumerate() {
+        let r = Rect::new(
+            x + (i % columns) as f32 * cw,
+            y + header + (i / columns) as f32 * height,
+            cw,
+            height,
+        );
+        let hot = r.contains(m);
+        let enabled = !g.excluded(col, &row.key);
+        let alpha = if enabled { 0.9 } else { 0.2 } + if hot { 0.1 } else { 0. };
+        let mid = vec2(r.x + cw / 2., r.y + height / 2.);
+        if hot {
+            c.rounded(r, 3., WHITE.with_alpha(0.28));
+        }
+        if col == 0 {
+            let pinned = g.favorites.contains(&row.key);
+            let star = hot && m.x >= r.x + cw - 21.;
+            g.icons
+                .draw(c, &row.key, vec2(r.x + 18., mid.y), enabled, 32.);
+            c.outlined(
+                &fit(c, &row.label, cw - 99., 13),
+                r.x + 37.,
+                mid.y + 5.,
+                13,
+                WHITE.with_alpha(alpha),
+            );
+            let count = row.players.to_string();
+            c.outlined(
+                &count,
+                r.x + cw - 31. - c.width(&count, 10),
+                mid.y + 4.,
+                10,
+                WHITE.with_alpha(alpha),
+            );
+            c.outlined(
+                "\u{f007}",
+                r.x + cw - 29.,
+                mid.y + 3.,
+                8,
+                WHITE.with_alpha(alpha),
+            );
+            if pinned || hot {
+                Icon::Star.draw(
+                    c,
+                    vec2(r.x + cw - 10., mid.y),
+                    13,
+                    if pinned {
+                        Color::from_hex(0xffcc55)
+                    } else {
+                        WHITE
+                    },
+                );
+            }
+            if star && k.clicked() {
+                let id = row.key.clone();
+                if g.change(!pinned, "favorite_community", id, None).is_ok() {
+                    b.search();
+                }
+                return true;
+            }
+        } else if let Some(flag) = row.flag {
+            renderer.flags.draw_alpha(c, flag, mid, 43.2, alpha);
+        } else {
+            center(
+                c,
+                &fit(c, &row.label, cw - 4., 12),
+                mid.x,
+                mid.y + 4.,
+                12,
+                WHITE.with_alpha(alpha),
+            );
+        }
+        if hot {
+            if col != 0 {
+                let tw = c.width(&row.label, 14) + 16.;
+                c.rounded(Rect::new(x - tw - 8., mid.y - 12., tw, 24.), 4., BLACK);
+                c.outlined(&row.label, x - tw, mid.y + 5., 14, WHITE);
+            }
+            if let Some(btn) = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
+                .into_iter()
+                .find(|&btn| k.button_pressed(btn))
+            {
+                let key = row.key.clone();
+                g.filter_click(col, &key, btn);
+                b.search();
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     let tr = language(app.ru);
     let c = &renderer.canvas;

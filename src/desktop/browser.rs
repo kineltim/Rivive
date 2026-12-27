@@ -442,9 +442,16 @@ impl Browser {
     pub fn reset_filters(&mut self) {
         self.input = 0;
         self.filters = Filters::default();
-        self.groups.reset();
+        if !self.lan {
+            let scope = self.groups.scope().to_owned();
+            if self.groups.active.is_none() {
+                self.groups.hidden.clear();
+            }
+            self.groups.regions.remove(&scope);
+            self.groups.types.remove(&scope);
+            self.groups.inline_offsets = [0; 3];
+        }
         self.cancel_probes();
-        self.favorites_only = false;
         self.category = Filter::All;
         self.filter.clear();
         self.search();

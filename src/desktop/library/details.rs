@@ -2,7 +2,7 @@ use super::*;
 use crate::desktop::ui::dialog;
 
 fn size(bytes: u64) -> String {
-    if bytes >= 1048576 {
+    if bytes > 1048576 {
         format!("{:.2} MiB", bytes as f64 / 1048576.)
     } else {
         format!("{:.2} KiB", bytes as f64 / 1024.)
@@ -13,13 +13,8 @@ pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
     let tr = language(app.ru);
     let Some(info) = &e.info else {
         if e.loaded {
-            c.outlined(
-                tr("Invalid demo", "Ошибка чтения демо"),
-                x + 8.,
-                103.,
-                15,
-                WHITE,
-            );
+            c.outlined(tr("Created", "Создано"), x + 7., 96., 15, WHITE);
+            c.outlined(&e.date, x + 7., 117., 13, WHITE);
         }
         return;
     };

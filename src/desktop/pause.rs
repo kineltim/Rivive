@@ -38,7 +38,8 @@ enum MenuAction {
     Join(i32),
     ShowPlayers,
     Ready,
-    Pause,
+    LockView,
+    TogglePause,
     Dummy,
     Record,
     Controls,
@@ -573,7 +574,7 @@ impl App {
         }
         Ok(())
     }
-    fn pause_action(&mut self, action: MenuAction, observer: bool, watching: bool) -> Result<()> {
+    fn pause_action(&mut self, action: MenuAction, observer: bool) -> Result<()> {
         use MenuAction::*;
         match action {
             AutoCamera => self.toggle_auto_camera(),
@@ -595,14 +596,15 @@ impl App {
                 self.leave_menu();
             }
             Player(id, op) => self.player_action(id, op)?,
-            Spectate | ChangeTeam | Join(_) | Ready | Pause | Follow(_) => {
+            Spectate | ChangeTeam | Join(_) | Ready | LockView | TogglePause | Follow(_) => {
                 match action {
                     Follow(id) => self.command(&format!("spectate {id}"))?,
                     ChangeTeam => self.command(if observer { "team 0" } else { "team -1" })?,
                     Join(team) => self.command(&format!("team {team}"))?,
                     Ready => self.command("ready_change")?,
                     Spectate => self.command("say /spec")?,
-                    _ => self.command(if watching { "spec_lock" } else { "say /pause" })?,
+                    LockView => self.command("spec_lock")?,
+                    _ => self.command("say /pause")?,
                 }
                 self.leave_menu();
             }
@@ -668,7 +670,7 @@ impl App {
                     None,
                 );
             }
-            item(302., 115., lock, Pause, None);
+            item(302., 115., lock, LockView, None);
             return;
         }
         let local = snap.and_then(|s| Some((s, s.local_id()?)));
@@ -694,7 +696,7 @@ impl App {
             None,
         );
         if watching {
-            item(292., 125., lock, Pause, None);
+            item(292., 125., lock, LockView, None);
         } else if teams {
             let red = local
                 .and_then(|(s, id)| s.get(PLAYER_INFO, id))
@@ -721,10 +723,11 @@ impl App {
         let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
         let left = 512. - edge + 12.;
         let right = 512. + edge - 12.;
-        c.rounded(
+        c.rounded_corners(
             Rect::new(512. - edge, 40., edge * 2., 54.),
             12.,
             self.hud.menu_color(true),
+            [false, false, true, true],
         );
         let client = self.active_client();
         let blocks = client_team_button_blocks(client, observer, self.ru);
@@ -803,36 +806,25 @@ impl App {
             } else {
                 tr("Lock view", "Закрепить")
             };
-            item(left + 292., 125., lock, Pause, None);
-        } else if observer {
+            item(
+                left + 292.,
+                125.,
+                lock,
+                if watching { LockView } else { TogglePause },
+                None,
+            );
+        } else if watching {
             item(
                 left,
                 144.,
                 tr("Join game", "Войти в игру"),
-                ChangeTeam,
+                if observer { ChangeTeam } else { TogglePause },
                 blocks.join.as_deref(),
-            );
-            item(
-                left + 150.,
-                120.,
-                tr("Free view", "Своб. камера"),
-                Follow(-1),
-                None,
             );
         } else {
             item(left, 144., tr("Spectate", "Наблюдать"), ChangeTeam, None);
             item(left + 150., 78., tr("Kill", "Умереть"), Kill, None);
-            item(
-                left + 234.,
-                78.,
-                if watching {
-                    tr("Return", "Назад")
-                } else {
-                    tr("Pause", "Пауза")
-                },
-                if watching { Spectate } else { Pause },
-                None,
-            );
+            item(left + 234., 78., tr("Pause", "Пауза"), TogglePause, None);
         }
         item(
             right - 528.,
@@ -864,7 +856,7 @@ impl App {
             None,
         );
         if (observer || watching) && !client.classic7() && self.pause.tab != Tab::Shortcuts {
-            let b = Rect::new(left + if observer { 276. } else { 318. }, 53., 38., 30.);
+            let b = Rect::new(left + 150., 53., 38., 30.);
             let hot = b.contains(m);
             let enabled = self.keys.camera.cl_spec_auto_sync != 0;
             let active = self.synced_camera().is_some();
@@ -879,12 +871,10 @@ impl App {
                     0.2
                 }),
             );
-            ui::Icon::Camera.draw(
-                c,
-                vec2(b.x + 19., 68.),
-                19,
-                WHITE.with_alpha(if enabled { 1. } else { 0.5 }),
-            );
+            ui::Icon::Camera.draw(c, vec2(b.x + 19., 68.), 19, WHITE);
+            if !active {
+                c.draw_line(b.x + 7., 58., b.x + 31., 78., 2., Color::from_hex(0xff0000));
+            }
             if hot {
                 let hint = if !enabled {
                     tr(
@@ -1049,10 +1039,11 @@ impl App {
         let ops = [MuteChat, MuteEmotes, Friend];
         let op_x = |i: usize| right - 238.8 + i as f32 * 100.8;
         let mut hint = String::new();
-        c.rounded(
+        c.rounded_corners(
             Rect::new(left - 24., 40., edge * 2., 668.),
             12.,
             self.hud.menu_color(true),
+            [false, false, true, true],
         );
         c.rounded(
             Rect::new(left - 12., 52., right - left + 24., 644.),
@@ -1191,10 +1182,11 @@ impl App {
         let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
         let left = 512. - edge + 12.;
         let w = edge - 18.;
-        c.rounded(
+        c.rounded_corners(
             Rect::new(left - 12., 40., edge * 2., 668.),
             12.,
             self.hud.menu_color(true),
+            [false, false, true, true],
         );
         for (x, y, width, title) in [
             (left, 53., w, tr("Server info", "О сервере")),
@@ -1560,7 +1552,18 @@ impl App {
             ] {
                 let r = Rect::new(x, 12., width, 29.);
                 let hot = r.contains(m);
-                c.rounded(r, 8., self.hud.menu_color(tab == self.pause.tab || hot));
+                let active = tab == self.pause.tab;
+                let color = if hot && !active {
+                    WHITE.with_alpha(0.75)
+                } else {
+                    self.hud.menu_color(active)
+                };
+                c.rounded_corners(
+                    r,
+                    12.,
+                    color,
+                    [tab == Tab::Game, tab == Tab::Vote, false, false],
+                );
                 let font = if c.width(label, 19) > width - 5. {
                     16
                 } else {
@@ -1601,7 +1604,14 @@ impl App {
             {
                 let r = Rect::new(right - 40. - i as f32 * 51.5, 12., 40., 29.);
                 let hot = r.contains(m);
-                c.rounded(r, 8., self.hud.menu_color(hot));
+                let color = if !hot {
+                    self.hud.menu_color(false)
+                } else if i == 0 {
+                    Color::from_hex(0xff0000).with_alpha(0.5)
+                } else {
+                    WHITE.with_alpha(0.75)
+                };
+                c.rounded_corners(r, 12., color, [true, true, false, false]);
                 ui::icon(c, glyph, vec2(r.x + 20., 26.));
                 if hot && self.keys.clicked() {
                     match i {
@@ -1640,10 +1650,11 @@ impl App {
             Tab::Players => self.players_page(renderer, m, watching),
             Tab::Ghosts | Tab::Vote => {
                 let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
-                c.rounded(
+                c.rounded_corners(
                     Rect::new(512. - edge, 40., edge * 2., 668.),
                     12.,
                     self.hud.menu_color(true),
+                    [false, false, true, true],
                 );
                 if self.pause.tab == Tab::Vote {
                     self.voting_menu(renderer);
@@ -1676,7 +1687,7 @@ impl App {
         }
         if let Some(cmd) = action.or(page_action) {
             self.pause.message = self
-                .pause_action(cmd, observer, watching)
+                .pause_action(cmd, observer)
                 .err()
                 .map(|e| e.to_string())
                 .unwrap_or_default();
@@ -1993,7 +2004,7 @@ mod tests {
             MenuAction::Vote,
             MenuAction::Server,
         ] {
-            a.pause_action(action, false, false)?;
+            a.pause_action(action, false)?;
             assert!(!a.keys.game_menu && a.keys.overlay_open());
             a.keys.press(KeyCode::Escape, false, None);
             match action {

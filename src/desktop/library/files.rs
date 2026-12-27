@@ -22,7 +22,7 @@ impl Dialog {
             size: entry.size,
             rename,
             name: entry.name.clone(),
-            selected: true,
+            selected: false,
             error: String::new(),
         }
     }
@@ -125,7 +125,7 @@ impl Dialog {
                 .take(5)
             {
                 c.outlined(line, 155., y, 23, WHITE);
-                y += 28.;
+                y += 23.;
             }
         }
         text(

@@ -2,6 +2,163 @@
 use super::*;
 const ROWS: usize = 10;
 
+pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) -> bool {
+    let c = &renderer.canvas;
+    let k = &app.keys;
+    let tr = language(app.ru);
+    let b = &mut app.browser;
+    b.update_contacts();
+    let page = &mut b.pages.contacts;
+    let mut go = None;
+    let area = Rect::new(x, top, 230., 595. - top);
+    let scroll = &mut b.pages.side_scroll;
+    if area.contains(m) && k.wheel != 0. {
+        *scroll = scroll.saturating_add_signed(-2 * k.wheel.signum() as isize);
+    }
+    let mut y = top - *scroll as f32 * 24.;
+    c.menu_clip(Some(area));
+    for (i, title) in [
+        tr("Online friends", "Друзья в сети"),
+        tr("Online clanmates", "Соклановцы"),
+        tr("Offline", "Не в сети"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rows = page.rows.iter().enumerate().filter(|(_, r)| match i {
+            0 => r.server.is_some() && !r.saved.0.is_empty(),
+            1 => r.server.is_some() && r.saved.0.is_empty(),
+            _ => r.server.is_none(),
+        });
+        let count = rows.clone().count();
+        let r = Rect::new(x, y, 230., 21.);
+        let hot = area.contains(m) && r.contains(m);
+        c.rounded(r, 4., WHITE.with_alpha(if hot { 0.45 } else { 0.24 }));
+        let collapsed = &mut b.pages.collapsed[i];
+        if hot && k.clicked() {
+            *collapsed ^= true;
+        }
+        let label = format!("{}  {title} ({count})", if *collapsed { "+" } else { "−" });
+        c.outlined(&label, x + 6., y + 16., 14, WHITE);
+        y += 24.;
+        if *collapsed {
+            continue;
+        }
+        if count == 0
+            && i < 2
+            && !b
+                .friends
+                .entries()
+                .any(|(name, _)| name.is_empty() == (i == 1))
+        {
+            let lines = if i == 0 {
+                [
+                    tr("Add friends by entering their", "Добавьте друга внизу"),
+                    tr("name below or by clicking", "или нажмите на имя"),
+                    tr("their name in the player list.", "в списке игроков."),
+                ]
+            } else {
+                [
+                    tr("Add clanmates by entering", "Добавьте соклановцев:"),
+                    tr("their clan below and leaving", "укажите клан внизу,"),
+                    tr("the name blank.", "оставив имя пустым."),
+                ]
+            };
+            for label in lines {
+                c.outlined(label, x + 3., y + 13., 13, WHITE);
+                y += 16.;
+            }
+            y += 5.;
+        }
+        for (index, row) in rows {
+            let r = Rect::new(x, y, 230., 23.);
+            if y + 23. >= top && y < 595. {
+                let hot = area.contains(m) && r.contains(m);
+                if hot {
+                    c.rounded(r, 3., WHITE.with_alpha(0.15));
+                }
+                let label = format!("{}  {}", row.name, row.clan);
+                c.outlined(&fit(c, &label, 202., 14), x + 4., y + 16., 14, WHITE);
+                c.outlined("×", x + 210., y + 16., 15, MUTED);
+                if hot && k.clicked() {
+                    page.selected = index;
+                    if m.x >= x + 204. {
+                        page.confirm = Some(row.saved.clone());
+                        page.open = true;
+                        page.field = None;
+                    } else {
+                        go = row.server;
+                    }
+                }
+            }
+            y += 24.;
+        }
+    }
+    c.menu_clip(None);
+    *scroll = (*scroll).min(((y + *scroll as f32 * 24. - 595.) / 24.).ceil() as usize);
+    if page.open {
+        return true;
+    }
+    if let Some(id) = go {
+        select_server(app, id);
+        return true;
+    }
+    for (i, label) in [tr("Name:", "Имя:"), tr("Clan:", "Клан:")]
+        .into_iter()
+        .enumerate()
+    {
+        let y = 614. + i as f32 * 26.;
+        let r = Rect::new(x + 92., y, 138., 22.);
+        if r.contains(m) && k.clicked() {
+            b.input = i + 5;
+            app.selected = true;
+        }
+        let active = b.input == i + 5;
+        let value = &mut page.input[i];
+        if active {
+            k.edit(value, 63, &mut app.selected);
+        }
+        c.outlined(label, x, y + 17., 15, WHITE);
+        c.rounded(
+            r,
+            3.,
+            if active && app.selected {
+                BLUE
+            } else {
+                WHITE.with_alpha(0.5)
+            },
+        );
+        let shown = fit(c, value, 126., 14);
+        c.outlined(&shown, r.x + 4., y + 16., 14, WHITE);
+        if active {
+            c.draw_rectangle(r.x + 5. + c.width(&shown, 14), y + 3., 1., 16., WHITE);
+        }
+    }
+    if !page.error.is_empty() {
+        c.outlined(&fit(c, &page.error, 230., 12), x, 609., 12, PINK);
+    }
+    if button(
+        k,
+        c,
+        Rect::new(x, 667., 230., 23.),
+        tr("Add friend", "Добавить друга"),
+        m,
+        false,
+    ) || k.enter() && b.input >= 5
+    {
+        match b.friends.add(&page.input[0], &page.input[1]) {
+            Ok(()) => {
+                page.input = Default::default();
+                page.error.clear();
+                b.search_preserving_selection();
+            }
+            Err(err) => page.error = err.to_string(),
+        }
+        return true;
+    }
+    false
+}
+
 pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
     let c = &renderer.canvas;
     let k = &app.keys;

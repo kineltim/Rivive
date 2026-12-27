@@ -36,6 +36,8 @@ pub struct Pages {
     pub master: u8,
     pub limit: usize,
     pub toolbox: u8,
+    pub side_scroll: usize,
+    pub collapsed: [bool; 3],
     pub retry: bool,
     pub contacts: ContactPage,
     last_fetch: [Option<Instant>; 2],
@@ -48,6 +50,8 @@ impl Default for Pages {
             master: 0,
             limit: 100,
             toolbox: 0,
+            side_scroll: 0,
+            collapsed: [false, false, true],
             retry: false,
             contacts: ContactPage::default(),
             last_fetch: [None; 2],
@@ -225,7 +229,9 @@ impl Browser {
                     self.pages.toolbox = tab;
                     if visible {
                         self.groups.open = false;
-                        self.tool(tab);
+                        self.close_tools();
+                        self.pages.side_scroll = 0;
+                        self.input = 0;
                     }
                 }
                 self.pages.toolbox.to_string()

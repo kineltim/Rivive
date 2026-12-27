@@ -129,6 +129,7 @@ test ! -e data/rivive/demos/Renamed.demo
 test -s data/rivive/demos/Run10.demo
 press Home
 press F2
+press ctrl+a
 xdotool type --delay 35 Archive
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-folder.png"; fi
 press Return
@@ -139,6 +140,7 @@ press Return
 test -s data/rivive/demos/Archive/Practice.demo
 press Escape
 press F2
+press ctrl+a
 xdotool type --delay 35 auto
 press Return
 sleep .45

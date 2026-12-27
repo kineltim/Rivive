@@ -91,6 +91,26 @@ impl Location {
         }
     }
 }
+impl Entry {
+    pub fn ping_label(&self) -> String {
+        match self.ping {
+            Ping::Unknown | Ping::Estimated(_) => match self.location {
+                Location::Unknown => "–",
+                Location::Africa => "AFR",
+                Location::Asia => "ASI",
+                Location::China => "CHN",
+                Location::Europe => "EUR",
+                Location::North => "NA",
+                Location::South => "SA",
+                Location::Oceania => "AUS",
+            }
+            .into(),
+            Ping::Pending => "…".into(),
+            Ping::Timeout => "×".into(),
+            Ping::Measured(ms) => ms.to_string(),
+        }
+    }
+}
 impl Ping {
     pub(super) fn millis(self) -> Option<u128> {
         match self {
@@ -300,12 +320,14 @@ mod tests {
         let i = b.filtered[2];
         let ip = b.entries[i].address;
         assert!(matches!(b.entries[i].ping, Ping::Estimated(199)));
+        assert_eq!(b.entries[i].ping_label(), "CHN");
         b.selected = 2;
         b.record_ping(ip, Ping::Measured(18));
         assert_eq!(names(&b), ["Remote", "Nearby", "Local", "Empty"]);
         assert_eq!(b.selected, 0);
         b.order_command("br_location", "as:cn")?;
         assert!(matches!(b.entries[i].ping, Ping::Measured(18)));
+        assert_eq!(b.entries[i].ping_label(), "18");
         assert_ne!(Location::parse("as:cn"), Location::parse("as:jp"));
         assert!(matches!(
             Location::parse("an").estimate(Location::China),
