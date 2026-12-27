@@ -6,6 +6,8 @@ use std::f32::consts::{PI, TAU};
 #[derive(Debug, Clone, Copy)]
 pub struct RenderPose {
     pub position: [f32; 2],
+    /// Velocity for choosing a stride from the same timeline as the rendered position.
+    pub stride_velocity_x: i32,
     pub hook: Option<[f32; 2]>,
     pub angle: f32,
 }
@@ -13,6 +15,7 @@ impl RenderPose {
     fn new(pose: Pose, angle: i32) -> Self {
         Self {
             position: pose.position.map(|x| x as f32),
+            stride_velocity_x: pose.velocity_x,
             hook: pose.hook,
             angle: angle as f32 / 256.,
         }
@@ -29,6 +32,12 @@ impl RenderPose {
         let mix = |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
         Self {
             position: mix(self.position, next.position),
+            // Finish the moving segment before switching to idle at a stop.
+            stride_velocity_x: if t < 1. && next.stride_velocity_x.unsigned_abs() <= 1 {
+                self.stride_velocity_x
+            } else {
+                next.stride_velocity_x
+            },
             hook: match (self.hook, next.hook) {
                 (Some(a), Some(b)) if (a[0] - b[0]).hypot(a[1] - b[1]) <= 192. => Some(mix(a, b)),
                 _ => self.hook,
@@ -569,16 +578,28 @@ mod tests {
     fn short_angle_arc_and_warp() {
         let a = RenderPose {
             position: [0., 0.],
+            stride_velocity_x: 2560,
             hook: Some([10., 70.]),
             angle: PI - 0.1,
         };
         let mut b = RenderPose {
             position: [20., -3.],
+            stride_velocity_x: 0,
             hook: Some([30., 80.]),
             angle: -PI + 0.1,
         };
         let mid = a.between(b, 0.5);
         assert_eq!(mid.position, [10., -1.5]);
+        assert_eq!(mid.stride_velocity_x, 2560);
+        assert_eq!(a.between(b, 1.).stride_velocity_x, 0);
+        let stop = RenderPose {
+            position: a.position,
+            ..b
+        };
+        assert_eq!(a.between(stop, 0.5).stride_velocity_x, 2560);
+        assert_eq!(stop.between(stop, 0.5).stride_velocity_x, 0);
+        b.stride_velocity_x = -512;
+        assert_eq!(a.between(b, 0.5).stride_velocity_x, -512);
         assert_eq!(mid.hook, Some([20., 75.]));
         assert!((mid.angle - PI).abs() < 0.0001);
         b.position[0] = 300.;

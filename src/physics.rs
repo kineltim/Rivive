@@ -396,6 +396,8 @@ impl Hook {
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
     pub position: [i32; 2],
+    /// Horizontal velocity in the same fixed-point units as CHARACTER.VelX.
+    pub velocity_x: i32,
     pub hook: Option<[f32; 2]>,
 }
 
@@ -477,6 +479,7 @@ impl Body {
     pub fn pose(&self) -> Pose {
         Pose {
             position: [self.x as i32, self.y as i32],
+            velocity_x: (self.vx * 256.).round() as i32,
             hook: (self.hook.state > 0).then_some(self.hook.pos),
         }
     }

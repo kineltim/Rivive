@@ -101,11 +101,12 @@ impl Default for Stance {
     }
 }
 impl Stance {
-    pub(super) fn moving(x: f32, vx: i32, dir: i32, air: bool) -> Self {
+    pub(super) fn moving(x: f32, vx: i32, air: bool) -> Self {
         let mut out = Self::default();
         if air {
             out.feet = [[-3., 10., -0.1], [3., 10., -0.1]];
-        } else if vx.unsigned_abs() > 1 && (dir == 0 || dir == vx.signum()) {
+        } else if vx.unsigned_abs() > 1 {
+            // A reversed input starts braking. Keep stepping with the actual travel.
             let (seq, period) = if vx.unsigned_abs() < 5000 {
                 (&WALK, 100.)
             } else if vx > 0 {
@@ -148,11 +149,12 @@ impl Stance {
     pub(super) fn player(
         app: &App,
         c: &Client,
-        pos: [f32; 2],
+        pose: rivive::RenderPose,
         ch: &[i32],
         inactive: bool,
         angle: f32,
     ) -> Self {
+        let pos = pose.position;
         let air = c.map.as_ref().is_some_and(|map| {
             let x = (pos[0].round() as i32 / 32).clamp(0, map.width as i32 - 1);
             let y = ((pos[1] + 16.).round() as i32 / 32).clamp(0, map.height as i32 - 1);
@@ -161,9 +163,9 @@ impl Stance {
         let mut out = Self {
             dark: app.keys.camera.cl_airjumpindicator != 0 && ch[7] & 2 != 0,
             fat: app.keys.camera.cl_fat_skins != 0,
-            ..Self::moving(pos[0], ch[3], ch[6], air)
+            ..Self::moving(pos[0], pose.stride_velocity_x, air)
         };
-        if inactive && !air && ch[3].unsigned_abs() <= 1 {
+        if inactive && !air && pose.stride_velocity_x.unsigned_abs() <= 1 {
             out.sit(angle.cos() < 0.);
         }
         out
@@ -319,15 +321,22 @@ impl Renderer {
 mod tests {
     use super::*;
     #[test]
+    fn reversing_on_ground_keeps_the_stride_while_sliding() {
+        for vx in [2560, -2560, 5120, -5120] {
+            let a = Stance::moving(34., vx, false);
+            let b = Stance::moving(38., vx, false);
+            assert_ne!(a.feet, b.feet);
+            assert_ne!(Stance::moving(36., -vx, false).feet, Stance::default().feet);
+        }
+        assert_eq!(Stance::moving(38., 0, false).feet, Stance::default().feet);
+    }
+    #[test]
     fn original_tee_keyframes_and_loop() {
-        let a = Stance::moving(40., 100, 1, false);
+        let a = Stance::moving(40., 100, false);
         assert_eq!(a.feet, [[-10., 6., 0.2], [4., 6., -0.2]]);
-        assert_eq!(Stance::moving(-60., 100, 1, false).feet, a.feet);
-        assert_eq!(Stance::moving(0., 5000, 1, false).feet[0], [-18., 2., 0.27]);
-        assert_eq!(
-            Stance::moving(0., -5000, -1, false).feet[0],
-            [18., 2., -0.27]
-        );
-        assert_eq!(Stance::moving(0., 100, -1, true).feet[1], [3., 10., -0.1]);
+        assert_eq!(Stance::moving(-60., 100, false).feet, a.feet);
+        assert_eq!(Stance::moving(0., 5000, false).feet[0], [-18., 2., 0.27]);
+        assert_eq!(Stance::moving(0., -5000, false).feet[0], [18., 2., -0.27]);
+        assert_eq!(Stance::moving(0., 100, true).feet[1], [3., 10., -0.1]);
     }
 }

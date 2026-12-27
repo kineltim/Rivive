@@ -326,12 +326,7 @@ impl Renderer {
         let tint = WHITE.with_alpha(alpha);
         self.player_hook(view, p, pose.hook, tint);
         self.player_weapon(p, z, pose.angle, pose.weapon, pose.attack_age as f32, tint);
-        let step = Stance::moving(
-            pose.position[0],
-            if pose.moving { 200 } else { 0 },
-            0,
-            false,
-        );
+        let step = Stance::moving(pose.position[0], if pose.moving { 200 } else { 0 }, false);
         self.tee(
             (&ghost.skin(), ghost.colors(), alpha),
             p,
@@ -483,7 +478,7 @@ impl Renderer {
                 .and_then(|v| v.first())
                 .copied()
                 .unwrap_or(0);
-            let step = Stance::player(app, c, pose.position, ch, status & 3 != 0, angle);
+            let step = Stance::player(app, c, pose, ch, status & 3 != 0, angle);
             let ext = s.extended_get(DDNET_CHARACTER, id).unwrap_or_default();
             let (freeze_start, freeze, tick) = self_client
                 .and_then(Client::predicted_freeze)
