@@ -1146,6 +1146,12 @@ fn pseudofly_remote() -> Result<()> {
 
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
+fn pseudofly_remote_frame_pacing() -> Result<()> {
+    flight_at(true, false, false, false)
+}
+
+#[test]
+#[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn pseudofly_no_weak_hook() -> Result<()> {
     flight(true, true, false)
 }
@@ -1153,6 +1159,9 @@ fn pseudofly_no_weak_hook() -> Result<()> {
 // Fixed input trace, 18 ticks per swing with two release ticks.
 // Both connections see variable latency. Only a local pair shares inputs.
 fn flight(paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
+    flight_at(false, paired, no_weak, frozen)
+}
+fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
     let mut doc = Document::new(32, 40)?;
     doc.set(34 * 32 + 2, [192, 0])?;
     if frozen {
@@ -1301,12 +1310,21 @@ fn flight(paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
         poses.entry(tick).or_insert((pa, pb));
         let start_y = *first_y.get_or_insert(actual[1]);
         lift = lift.max(start_y - actual[1]);
+        // Keep polling both sockets while rendering at 60 Hz with occasional
+        // missed frames. The upper player has no access to the hammer input.
+        if paced
+            && prev.is_some_and(|(at, _)| {
+                now.duration_since(at) < Duration::from_millis(if steps % 5 == 4 { 32 } else { 16 })
+            })
+        {
+            continue;
+        }
         let display = upper.render_pose(top, now).unwrap();
         let partner = upper.render_pose(bottom, now).unwrap();
 
         if let Some((at, p)) = prev {
             let delta = now.duration_since(at).as_secs_f32();
-            if delta < 0.01 {
+            if delta < if paced { 0.05 } else { 0.01 } {
                 steps += 1;
                 let movement = (p[1] - display.position[1]).hypot(p[0] - display.position[0]);
                 max_frame = max_frame.max(movement);
@@ -1351,7 +1369,11 @@ fn flight(paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
                     "fly paired={paired} frozen={frozen} no_weak={no_weak}: hits={hits} connected={cycles} lift={lift} drift={off} rope={wire} max_frame={max_frame} excess={peak} raw_error={max_error} p95={p95}"
                 );
                 ensure!(
-                    samples >= 25 && steps >= 100 && cycles >= 12 && attached >= 50 && lift >= 90,
+                    samples >= 25
+                        && steps >= if paced { 65 } else { 100 }
+                        && cycles >= 12
+                        && attached >= 50
+                        && lift >= 90,
                     "insufficient flight samples or lift"
                 );
                 ensure!(wire < 0.01, "detached hook tip {wire}");

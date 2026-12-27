@@ -9,6 +9,7 @@ use rivive::{
 };
 use std::collections::HashMap;
 
+pub(super) mod emote;
 mod entities;
 mod entity_grid;
 mod hook_preview;
@@ -564,6 +565,21 @@ impl Renderer {
                     alpha,
                 );
             }
+            if app.hud.cl_showemotes != 0
+                && let Some(&(icon, time)) = c.emoticons.get(&id)
+                && c.chat.show_emoticon(s, id)
+                && let Some(age) = c.game_now().checked_duration_since(time)
+                && let Some((points, opacity)) = overhead_emote(p, z, age.as_secs_f32(), alpha)
+            {
+                let cell = vec2((icon % 4) as f32, (icon / 4) as f32);
+                self.canvas.quad(
+                    Some(&self.icons),
+                    points,
+                    ICON_CORNERS.map(|v| (cell + v) * 0.25),
+                    [WHITE.with_alpha(opacity); 4],
+                    None,
+                );
+            }
             let movement = if c.playback().is_none() && mine {
                 app.controls.displayed_move
             } else if c.playback().is_none()
@@ -600,22 +616,7 @@ impl Renderer {
         let layout = plates::Layout::new(app, c, s, z);
         let opt = &app.hud;
         for label in &mut labels {
-            let Nameplate {
-                id,
-                position: p,
-                alpha,
-                ..
-            } = *label;
-            let y = self.draw_plate(&layout, label);
-            label.bar_label_y = y;
-            if opt.cl_showemotes != 0
-                && let Some(&(icon, time)) = c.emoticons.get(&id)
-                && c.chat.show_emoticon(s, id)
-            {
-                let t = c.game_now().saturating_duration_since(time).as_secs_f32();
-                let scale = (t * 8.).min((2. - t) * 5.).clamp(0., 1.);
-                self.icon(icon, vec2(p.x, y - 42. * z), 55. * z * scale, alpha);
-            }
+            label.bar_label_y = self.draw_plate(&layout, label);
         }
         self.fx.draw(self, view, particles::Layer::Extra);
         self.fx.draw(self, view, particles::Layer::General);
@@ -1177,7 +1178,7 @@ impl Renderer {
         self.vote_hud(app, c, s);
     }
     fn hud(&self, app: &App, c: &Client, s: &Snapshot) {
-        let (w, h) = (self.canvas.size.x, self.canvas.size.y);
+        let w = self.canvas.size.x;
         let canvas = &self.canvas;
         let local = s.local_id();
         let tr = language(app.ru);
@@ -1195,42 +1196,6 @@ impl Renderer {
         }
         if report.is_some() {
             return;
-        }
-        if app.controls.icons {
-            let center = vec2(w, h) * 0.5;
-            let scale = app.keys.wheel_scale();
-            let active = app.keys.selected_icon();
-            canvas.draw_circle(center.x, center.y, 190. * scale, INK.with_alpha(0.86));
-            for i in 0..16 {
-                let p = center
-                    + Vec2::from_angle(i as f32 * std::f32::consts::PI / 8.) * (150. * scale);
-                let highlight = active == Some(i);
-                if highlight {
-                    canvas.draw_circle(p.x, p.y, 34. * scale, MINT);
-                }
-                self.icon(i, p, if highlight { 76. } else { 50. } * scale, 1.);
-            }
-            if c.eye_wheel_allowed()
-                && let Some(id) = local
-            {
-                canvas.draw_circle(center.x, center.y, 110. * scale, WHITE.with_alpha(0.13));
-                for eye in 0..6 {
-                    let p = center
-                        + Vec2::from_angle(eye as f32 * std::f32::consts::PI / 3.) * (76. * scale);
-                    let highlight = app.keys.selected_eye() == Some(eye);
-                    if highlight {
-                        canvas.draw_circle(p.x, p.y, 32. * scale, MINT);
-                    }
-                    self.player_tee(
-                        (s, id, 1.),
-                        p,
-                        scale * if highlight { 1. } else { 0.75 },
-                        0.,
-                        Stance::default(),
-                        i32::from(eye),
-                    );
-                }
-            }
         }
         let notice = if app.exporting {
             None
@@ -1297,12 +1262,10 @@ impl Renderer {
         let weapon = local
             .and_then(|id| s.get(CHARACTER, id))
             .map_or(1, |ch| ch[19]);
-        let position = if app.controls.icons {
-            canvas.size * 0.5 + app.keys.emote_cursor * app.keys.wheel_scale()
-        } else {
-            app.cursor_screen()
-        };
-        self.draw_cursor(weapon, position, 1.);
+        self.draw_cursor(weapon, app.cursor_screen(), 1.);
+        if app.controls.icons {
+            self.emote_wheel(s, app.keys.emote_cursor, c.eye_wheel_allowed());
+        }
     }
 
     fn draw_cursor(&self, weapon: i32, position: Vec2, alpha: f32) {
@@ -1326,9 +1289,57 @@ impl Renderer {
     }
 }
 
+const ICON_CORNERS: [Vec2; 4] = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE];
+
+fn overhead_emote(p: Vec2, z: f32, t: f32, alpha: f32) -> Option<([Vec2; 4], f32)> {
+    use std::f32::consts::{FRAC_PI_6, TAU};
+
+    if !(0.0..2.0).contains(&t) {
+        return None;
+    }
+    let h = (t * 10.).min(1.);
+    let angle = if t < 0.2 {
+        FRAC_PI_6 * (TAU * (t * 5.)).sin()
+    } else {
+        0.
+    };
+    let rotation = Vec2::from_angle(angle);
+    let center = p - Vec2::Y * ((23. + 32. * h) * z);
+    // DDNet's Vulkan shader rotates the square before the projection scales Y.
+    let size = vec2(1., h) * (64. * z);
+    let points = ICON_CORNERS.map(|v| center + rotation.rotate(v - Vec2::splat(0.5)) * size);
+    Some((points, alpha * ((2. - t) * 5.).min(1.)))
+}
+
 #[cfg(test)]
 mod hud_tests {
     use super::*;
+    #[test]
+    fn overhead_emote_grows_vertically_and_swings_for_ten_ticks() {
+        let p = vec2(80., 200.);
+        let frame = |t| overhead_emote(p, 2., t, 1.).unwrap().0;
+        let a = frame(0.05);
+        assert_eq!((a[0] + a[3]) * 0.5, p - vec2(0., 78.));
+        // At +30 degrees the horizontal edge is rotated before Y is halved.
+        assert!((a[1] - a[0]).distance(vec2(110.85125, 32.)) < 0.001);
+        assert!(frame(0.1)[2].distance(p + vec2(-64., -46.)) < 0.001);
+        let b = frame(0.15);
+        assert!((b[1] - b[0]).distance(vec2(110.85125, -64.)) < 0.001);
+        assert_eq!(frame(0.2)[0], p + vec2(-64., -174.));
+    }
+
+    #[test]
+    fn overhead_emote_fades_at_full_size_and_expires_after_two_seconds() {
+        let frame = |t| overhead_emote(Vec2::ZERO, 1., t, 0.4);
+        let (points, alpha) = frame(1.8).unwrap();
+        assert_eq!(alpha, 0.4);
+        let (late, alpha) = frame(1.9).unwrap();
+        assert_eq!(late, points);
+        assert_eq!(late[3] - late[0], Vec2::splat(64.));
+        assert!((alpha - 0.2).abs() < 0.00001);
+        assert!(frame(2.).is_none());
+    }
+
     #[test]
     fn hud_waits_one_second_for_watchers_and_resets_after_switches() {
         let mut delay = WatchDelay::default();

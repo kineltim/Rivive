@@ -52,6 +52,8 @@ pub struct Keys {
     pub released: bool,
     grab: CursorGrabMode,
     failed: bool,
+    fallback_offset: Vec2,
+    emote_stick: bool,
     pub size: Vec2,
     pub cursor: Vec2,
     pub(super) aim: Vec2,
@@ -106,6 +108,8 @@ impl Keys {
             released: false,
             grab: CursorGrabMode::None,
             failed: false,
+            fallback_offset: Vec2::ZERO,
+            emote_stick: false,
             size,
             cursor: size * 0.5,
             aim: vec2(100., 0.),
@@ -299,9 +303,6 @@ impl Keys {
         }) {
             self.swap_input = Some(super::dummy::Holds::read(self));
         }
-        if self.bound(b).contains(&Action::Emote) {
-            self.emote_cursor = Vec2::ZERO;
-        }
         if self.grab != CursorGrabMode::None
             && self
                 .bound(b)
@@ -386,7 +387,7 @@ impl Keys {
     }
     pub fn target(&self) -> Vec2 {
         if self.failed {
-            self.cursor - self.size * 0.5
+            self.cursor - self.fallback_offset - self.size * 0.5
         } else {
             self.aim
         }
@@ -407,12 +408,7 @@ impl Keys {
         let extent = (self.size * 0.5 - Vec2::splat(18.)).max(Vec2::ONE);
         self.size * 0.5 + delta / (delta.abs() / extent).max_element().max(1.)
     }
-    fn sector(&self, sectors: i32) -> i32 {
-        let turns = self.emote_cursor.to_angle() / std::f32::consts::TAU;
-        ((turns * sectors as f32 + 0.5).floor() as i32).rem_euclid(sectors)
-    }
     pub fn cancel_emote(&mut self) {
-        self.emote_cursor = Vec2::ZERO;
         for (&button, &mask) in &self.masks {
             if self.bindings.get(button, mask).contains(&Action::Emote) {
                 self.ended.insert(button);
@@ -420,19 +416,16 @@ impl Keys {
         }
     }
     pub fn selected_icon(&self) -> Option<i32> {
-        (self.emote_cursor.length() > 110.).then(|| self.sector(16))
+        super::draw::emote::selected_icon(self.emote_cursor)
     }
     pub fn selected_eye(&self) -> Option<u8> {
-        let d = self.emote_cursor.length();
-        (d > 40. && d <= 110.).then(|| self.sector(6) as u8)
-    }
-    pub fn wheel_scale(&self) -> f32 {
-        (self.size.min_element() / 610.).min(1.7)
+        super::draw::emote::selected_eye(self.emote_cursor)
     }
     pub fn capture(&mut self, w: &Window, active: bool) {
         let enabled = active && self.focused && !self.released;
         if !enabled {
             self.failed = false;
+            self.fallback_offset = Vec2::ZERO;
             if self.grab != CursorGrabMode::None {
                 let _ = w.set_cursor_grab(CursorGrabMode::None);
                 w.set_cursor_visible(true);
@@ -480,12 +473,19 @@ impl Keys {
         }
     }
     pub(super) fn release_pad(&mut self) {
+        self.emote_stick = false;
         self.pad_drag = false;
         self.pad_click = false;
         for index in std::mem::take(&mut self.pad_down) {
             self.release_button(Button::Pad(index));
         }
         self.pad_pressed.clear();
+    }
+    fn move_emote(&mut self, delta: Vec2) {
+        self.emote_cursor = (self.emote_cursor + delta).clamp_length_max(170.);
+    }
+    pub(super) fn center_stick(&mut self) {
+        self.emote_stick = false;
     }
     pub(super) fn stick(&mut self, raw: Vec2, delta: Vec2, playing: bool, spec: bool) {
         if !self.focused || self.released {
@@ -498,8 +498,15 @@ impl Keys {
         } else if !playing || self.overlay_open() {
             self.cursor = (self.cursor + ui).clamp(Vec2::ZERO, self.size);
         } else if self.held(Action::Emote) {
-            self.emote_cursor = (self.emote_cursor + delta).clamp_length_max(170.);
-        } else if !spec && self.camera.inp_controller_absolute != 0 {
+            self.emote_stick = true;
+            self.move_emote(delta);
+        } else if !self.emote_stick {
+            // Wait for the stick to center after releasing the wheel button.
+            self.aim_stick(raw, delta, spec);
+        }
+    }
+    fn aim_stick(&mut self, raw: Vec2, delta: Vec2, spec: bool) {
+        if !spec && self.camera.inp_controller_absolute != 0 {
             self.aim = self.camera.absolute_aim(raw);
         } else {
             let movement = delta
@@ -534,7 +541,7 @@ impl Keys {
                     return;
                 }
                 if self.held(Action::Emote) {
-                    self.emote_cursor = (self.emote_cursor + v).clamp_length_max(170.);
+                    self.move_emote(v);
                     return;
                 }
                 self.motion_delta += movement;
@@ -552,7 +559,17 @@ impl Keys {
                 self.size = vec2(s.width as f32, s.height as f32).max(Vec2::ONE);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = vec2(position.x as f32, position.y as f32)
+                let cursor = vec2(position.x as f32, position.y as f32);
+                if self.failed && self.focused && self.held(Action::Emote) {
+                    // Keep the system pointer for menus, excluding wheel travel from aim.
+                    let delta = cursor - self.cursor;
+                    self.fallback_offset += delta;
+                    self.move_emote(delta);
+                } else if self.failed {
+                    // Keep the virtual pointer within the window across repeated selections.
+                    self.fallback_offset = self.fallback_offset.clamp(cursor - self.size, cursor);
+                }
+                self.cursor = cursor;
             }
             _ if !self.focused => {}
             WindowEvent::KeyboardInput {
@@ -704,6 +721,59 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn emote_reopens_at_last_mouse_position() {
+        for cancel in [false, true] {
+            let mut keys = Keys::new(vec2(1280., 800.));
+            keys.focused = true;
+            keys.grab = CursorGrabMode::Locked;
+            let mut controls = crate::desktop::Controls::default();
+            let aim = keys.target();
+            keys.press(KeyCode::ShiftLeft, false, None);
+            keys.motion((140., 0.));
+            controls.movement(&keys);
+            assert_eq!(controls.input.target, [100, 0]);
+            keys.finish();
+            if cancel {
+                keys.cancel_emote();
+                assert!(!keys.held(Action::Emote));
+            }
+            keys.release_key(KeyCode::ShiftLeft);
+            controls.movement(&keys);
+            assert_eq!(keys.target(), aim);
+            assert_eq!(controls.input.target, [100, 0]);
+            keys.finish();
+            assert_eq!(keys.emote_cursor, vec2(140., 0.));
+            keys.press(KeyCode::ShiftLeft, false, None);
+            assert_eq!(keys.selected_icon(), Some(0));
+            keys.motion((-60., 0.));
+            assert_eq!(keys.selected_eye(), Some(0));
+        }
+    }
+
+    #[test]
+    fn emote_absolute_pointer_keeps_network_aim() {
+        let mut keys = Keys::new(vec2(800., 600.));
+        keys.focused = true;
+        keys.failed = true;
+        let mut controls = crate::desktop::Controls::default();
+        let moved = |x| WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(x, 310.),
+        };
+        keys.event(&moved(460.));
+        keys.press(KeyCode::ShiftLeft, false, None);
+        keys.event(&moved(600.));
+        controls.movement(&keys);
+        assert_eq!(controls.input.target, [60, 10]);
+        assert_eq!(keys.selected_icon(), Some(0));
+        keys.release_key(KeyCode::ShiftLeft);
+        controls.movement(&keys);
+        assert_eq!(controls.input.target, [60, 10]);
+        keys.event(&moved(605.));
+        assert_eq!(keys.target(), vec2(65., 10.));
+    }
+
     #[test]
     fn left_shift_selects_emote_without_moving_aim_at_low_sensitivity() {
         let mut keys = Keys::new(vec2(1280., 800.));

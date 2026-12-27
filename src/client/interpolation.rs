@@ -63,9 +63,22 @@ impl Segment {
                     + (old.end[i] - self.end[i]) * self.fraction
             })),
             1 => Some(std::array::from_fn(|i| old.end[i] - self.start[i])),
+            // A dropped frame can span more than one 50 Hz tick. Bridge the
+            // missing interval using the last known motion, not the velocity
+            // after a newly reported hammer hit.
+            gap @ 2..=4 => Some(std::array::from_fn(|i| {
+                old.end[i] + (gap - 1) as f32 * (old.end[i] - old.start[i]) - self.start[i]
+            })),
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Motion {
+    Local,
+    Remote,
+    SmoothRemote,
 }
 
 #[derive(Clone, Copy)]
@@ -91,7 +104,7 @@ impl Correction {
         now: Instant,
         segment: Segment,
         linked: bool,
-        smooth: bool,
+        motion: Motion,
     ) -> Self {
         let mut next = Self {
             tick,
@@ -124,10 +137,20 @@ impl Correction {
             old.linked
                 .filter(|at| now.saturating_duration_since(*at) < Duration::from_millis(160))
         });
-        if (smooth || next.linked.is_some()) && distance > 1. {
+        let linked = next.linked.is_some();
+        if (linked || !matches!(motion, Motion::Local)) && distance > 1. {
             let residual = old.remaining(now);
             next.error = std::array::from_fn(|i| residual[i] + delta[i]);
-            next.span = (next.error[0].hypot(next.error[1]) / 750.).clamp(0.045, 0.14);
+            let magnitude = next.error[0].hypot(next.error[1]);
+            next.span = if linked {
+                (magnitude / 500.).clamp(0.055, 0.18)
+            } else if matches!(motion, Motion::SmoothRemote) {
+                (magnitude / 750.).clamp(0.045, 0.14)
+            } else {
+                // Spread small snapshot corrections over one input interval.
+                // Continuous movement still follows the predicted time directly.
+                (magnitude / 900.).clamp(0.020, 0.12)
+            };
         } else {
             next.error = old.error;
             next.since = old.since;
@@ -353,7 +376,13 @@ impl Client {
                     now,
                     segment,
                     prediction.linked_to_local(id),
-                    options.smooth() && s.local_id() != Some(id),
+                    if s.local_id() == Some(id) {
+                        Motion::Local
+                    } else if options.smooth() {
+                        Motion::SmoothRemote
+                    } else {
+                        Motion::Remote
+                    },
                 );
                 slot.set(Some(corrected));
                 out.position = corrected.shown;
@@ -395,12 +424,15 @@ impl Client {
             && let Some(prev) = prediction.previous(id)
         {
             let t = fraction as f32;
-            if t < 1.
-                && (pose.position[0] - prev.position[0] as f32)
-                    .hypot(pose.position[1] - prev.position[1] as f32)
-                    <= 64.
+            if (pose.position[0] - prev.position[0] as f32)
+                .hypot(pose.position[1] - prev.position[1] as f32)
+                <= 64.
             {
-                let mut out = RenderPose::new(prev, angle).between(pose, t);
+                let mut out = if t < 1. {
+                    RenderPose::new(prev, angle).between(pose, t)
+                } else {
+                    pose
+                };
                 if pose.hook.is_none() || prev.hook.is_none() {
                     out.hook = pose.hook;
                 }
@@ -518,7 +550,7 @@ mod tests {
                     fraction: 0.,
                 },
                 false,
-                true,
+                Motion::SmoothRemote,
             )
         };
         let a = sample(None, [10., 15.], 2, t);
@@ -532,6 +564,67 @@ mod tests {
         );
         assert_eq!(sample(Some(b), [640., 15.], 5, t).shown, [640., 15.]);
         assert_eq!(sample(Some(b), [12., 15.], 14, t).shown, [12., 15.]);
+    }
+    #[test]
+    fn remote_correction_blends_without_delaying_local_input() {
+        let t = Instant::now();
+        let sample = |prev, x, ms, motion| {
+            let raw = [x, 30.];
+            Correction::sample(
+                prev,
+                raw,
+                10,
+                t + Duration::from_millis(ms),
+                Segment {
+                    tick: 13,
+                    start: raw,
+                    end: raw,
+                    fraction: 0.,
+                },
+                false,
+                motion,
+            )
+        };
+        let a = sample(None, 10., 0, Motion::Remote);
+        assert_eq!(sample(Some(a), 16., 1, Motion::Local).shown, [16., 30.]);
+        let b = sample(Some(a), 16., 1, Motion::Remote);
+        assert_eq!(b.shown, a.shown);
+        assert_eq!(sample(Some(b), 16., 11, Motion::Remote).shown, [13., 30.]);
+        assert_eq!(sample(Some(b), 16., 21, Motion::Remote).shown, [16., 30.]);
+        let large = sample(Some(a), 64., 1, Motion::Remote);
+        assert!(sample(Some(large), 64., 21, Motion::Remote).shown[0] < 32.);
+        assert_eq!(sample(Some(large), 64., 61, Motion::Remote).shown[0], 64.);
+        assert_eq!(sample(Some(b), 500., 12, Motion::Remote).shown, [500., 30.]);
+    }
+    #[test]
+    fn flight_correction_survives_a_skipped_render_tick() {
+        let t = Instant::now();
+        let sample = |prev, ms, tick, y| {
+            let raw = [10., y];
+            Correction::sample(
+                prev,
+                raw,
+                tick,
+                t + Duration::from_millis(ms),
+                Segment {
+                    tick,
+                    start: raw,
+                    end: raw,
+                    fraction: 0.,
+                },
+                true,
+                Motion::Local,
+            )
+        };
+        let first = sample(None, 0, 10, 500.);
+        let hit = sample(Some(first), 8, 10, 420.);
+        let next = sample(Some(hit), 40, 12, 420.);
+        assert!(
+            (next.shown[1] - hit.shown[1]).abs() < 32.,
+            "{:?} -> {:?}",
+            hit.shown,
+            next.shown
+        );
     }
     #[test]
     fn flight_only_corrects_new_information() {
@@ -554,7 +647,7 @@ mod tests {
                 t + Duration::from_millis(ms as u64),
                 segment,
                 true,
-                false,
+                Motion::Local,
             );
             assert_eq!(next.shown, [10., y]);
             prev = Some(next);
@@ -564,13 +657,21 @@ mod tests {
         late.start[1] -= 80.;
         late.end[1] -= 80.;
         let raw = [10., before.shown[1] - 80.];
-        let after = Correction::sample(prev, raw, before.tick, before.at, late, true, false);
+        let after =
+            Correction::sample(prev, raw, before.tick, before.at, late, true, Motion::Local);
         assert_eq!(after.shown, before.shown);
-        let repeated =
-            Correction::sample(Some(after), raw, before.tick, before.at, late, true, false);
+        let repeated = Correction::sample(
+            Some(after),
+            raw,
+            before.tick,
+            before.at,
+            late,
+            true,
+            Motion::Local,
+        );
         assert_eq!(repeated.shown, after.shown);
         assert_eq!(
-            repeated.remaining(before.at + Duration::from_millis(140)),
+            repeated.remaining(before.at + Duration::from_millis(180)),
             [0.; 2]
         );
     }

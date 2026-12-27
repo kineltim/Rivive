@@ -95,7 +95,10 @@ impl State {
             self.axes[keys.camera.inp_controller_x as usize],
             self.axes[keys.camera.inp_controller_y as usize],
         );
-        if let Some(delta) = movement(raw, deadzone(keys), keys.dt) {
+        let dead = deadzone(keys);
+        if raw.length() <= dead {
+            keys.center_stick();
+        } else if let Some(delta) = movement(raw, dead, keys.dt) {
             keys.stick(raw, delta, playing, spec);
         }
     }
@@ -299,6 +302,48 @@ mod tests {
         assert_eq!(k.target(), vec2(200., -200.));
         assert!(movement(Vec2::ZERO, 0., 0.1).is_none());
     }
+    #[test]
+    fn emote_stick_preserves_aim_until_centered() -> Result<()> {
+        for absolute in [0, 1] {
+            let mut k = keys();
+            k.camera.inp_controller_absolute = absolute;
+            k.bindings.bind("joystick0", "+emote")?;
+            let mut state = State::default();
+            let mut controls = Controls::default();
+            state.edge(&mut k, 0, true);
+            state.axis(&mut k, 0, 1.);
+            state.aim(&mut k, true, false);
+            assert_eq!(k.emote_cursor, vec2(50., 0.));
+            k.finish();
+            state.edge(&mut k, 0, false);
+            state.aim(&mut k, true, false);
+            k.sample_pad_aim();
+            controls.movement(&k);
+            assert_eq!(controls.input.target, [100, 0]);
+            assert_eq!(k.motion_delta, Vec2::ZERO);
+            k.finish();
+            state.aim(&mut k, true, false);
+            assert_eq!(k.target(), vec2(100., 0.));
+            state.axis(&mut k, 0, 0.);
+            state.aim(&mut k, true, false);
+            state.edge(&mut k, 0, true);
+            assert_eq!(k.selected_eye(), Some(0));
+            state.axis(&mut k, 0, 1.);
+            state.aim(&mut k, true, false);
+            k.cancel_emote();
+            state.aim(&mut k, true, false);
+            assert_eq!(k.target(), vec2(100., 0.));
+            assert_eq!(k.emote_cursor, vec2(100., 0.));
+            state.edge(&mut k, 0, false);
+            state.axis(&mut k, 0, 0.);
+            state.aim(&mut k, true, false);
+            state.axis(&mut k, 0, 1.);
+            state.aim(&mut k, true, false);
+            assert_ne!(k.target(), vec2(100., 0.));
+        }
+        Ok(())
+    }
+
     #[test]
     fn button_hat_and_axis_edges_survive_one_frame() -> Result<()> {
         let mut k = keys();
