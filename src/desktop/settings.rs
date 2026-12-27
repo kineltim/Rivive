@@ -5,6 +5,7 @@ use super::{
     *,
 };
 mod appearance;
+pub(super) use appearance::check;
 mod background;
 mod bindings;
 mod ddnet;

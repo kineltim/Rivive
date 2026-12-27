@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn check(c: &Canvas, rect: Rect, label: &str, checked: bool, hot: bool) {
+pub(in crate::desktop) fn check(c: &Canvas, rect: Rect, label: &str, checked: bool, hot: bool) {
     let x = rect.x + 12.;
     let y = rect.y + 12.;
     c.rounded(

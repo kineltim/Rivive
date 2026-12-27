@@ -761,6 +761,47 @@ impl App {
             self.classic_buttons(observer, watching, &blocks, |x, w, label, cmd, disabled| {
                 item(left + x, w, label, cmd, disabled)
             });
+        } else if self.pause.tab == Tab::Shortcuts {
+            item(
+                left,
+                140.,
+                if observer {
+                    tr("Join game", "Войти в игру")
+                } else {
+                    tr("Spectators", "В зрители")
+                },
+                ChangeTeam,
+                blocks.join.as_deref(),
+            );
+            if observer {
+                item(
+                    left + 146.,
+                    140.,
+                    tr("Free view", "Своб. камера"),
+                    Follow(-1),
+                    None,
+                );
+            } else {
+                item(
+                    left + 146.,
+                    140.,
+                    if watching {
+                        tr("Return", "Вернуться")
+                    } else {
+                        tr("Spectate", "Наблюдать")
+                    },
+                    Spectate,
+                    None,
+                );
+            }
+            let lock = if !watching {
+                tr("Pause", "Пауза")
+            } else if self.controls.spec_lock {
+                tr("Unlock view", "Отпустить")
+            } else {
+                tr("Lock view", "Закрепить")
+            };
+            item(left + 292., 125., lock, Pause, None);
         } else if observer {
             item(
                 left,
@@ -833,74 +874,17 @@ impl App {
         use MenuAction::*;
         let tr = language(self.ru);
         let c = &renderer.canvas;
-        let mut action = None;
-        let mut item = |r: Rect, label: &str, cmd, reason: Option<&str>| {
-            if let Some(reason) = reason {
-                c.rounded(r, 7., WHITE.with_alpha(0.035));
-                center(c, reason, r.x + r.w * 0.5, r.y + 26., 17, ui::MUTED);
-            } else if button(&self.keys, c, r, label, m, false) {
+        let mut action = self.game_page(c, m, observer, watching);
+        let mut item = |r: Rect, label: &str, cmd| {
+            if button(&self.keys, c, r, label, m, false) {
                 action = Some(cmd);
             }
         };
-        c.rounded(Rect::new(23., 71., 978., 60.), 12., BLACK.with_alpha(0.52));
-        let team = if observer {
-            tr("Join game", "Войти в игру")
-        } else {
-            tr("Spectators", "В зрители")
-        };
-        let spec = if watching {
-            tr("Return", "Вернуться")
-        } else {
-            tr("Spectate", "Наблюдать")
-        };
-        let lock = if !watching {
-            tr("Pause", "Пауза")
-        } else if self.controls.spec_lock {
-            tr("Unlock view", "Отпустить")
-        } else {
-            tr("Lock view", "Закрепить")
-        };
-        let record = if self.client.as_ref().is_some_and(|c| c.recording()) {
-            tr("Stop record", "Стоп запись")
-        } else {
-            tr("Record demo", "Запись демо")
-        };
-        let dummy = if self.dummy.is_some() {
-            tr("Disconnect Dummy", "Отключить Dummy")
-        } else {
-            tr("Connect Dummy", "Подключить Dummy")
-        };
-        let client = self.active_client();
-        let blocks = client_team_button_blocks(client, observer, self.ru);
-        let first = Rect::new(33., 81., 140., 40.);
-        let second = Rect::new(179., 81., 140., 40.);
-        let last = Rect::new(325., 81., 125., 40.);
-        if client.classic7() {
-            self.classic_buttons(observer, watching, &blocks, |x, w, label, cmd, reason| {
-                item(Rect::new(33. + x, 81., w, 40.), label, cmd, reason)
-            });
-        } else {
-            item(first, team, ChangeTeam, blocks.join.as_deref());
-            if observer {
-                item(second, tr("Free view", "Своб. камера"), Follow(-1), None);
-            } else {
-                item(second, spec, Spectate, None);
-            }
-            item(last, lock, Pause, None);
-        }
-        let mut item = |r, label, cmd| item(r, label, cmd, None);
-        item(Rect::new(456., 81., 142., 40.), record, Record);
-        item(Rect::new(604., 81., 203., 40.), dummy, Dummy);
-        item(
-            Rect::new(813., 81., 178., 40.),
-            tr("Disconnect", "Отключиться"),
-            Disconnect,
-        );
 
         c.rounded(
             Rect::new(23., 536., 565., 160.),
             13.,
-            BLACK.with_alpha(0.59),
+            self.hud.menu_color(true),
         );
         let editing_dummy = self.dummy.as_ref().is_some_and(|d| d.active);
         if renderer
@@ -912,7 +896,7 @@ impl App {
         }
         let client = self.active_client();
         let info = client.server_info.as_ref();
-        let name = info.map_or(self.address.as_str(), |v| v.name.as_str());
+        let name = info.map_or(tr("Server", "Сервер"), |v| v.name.as_str());
         c.outlined(&fit(c, name, 520., 21), 43., 571., 21, WHITE);
         let mut map = client.map_name.clone();
         if let Some(info) = info {
@@ -952,7 +936,7 @@ impl App {
         c.rounded(
             Rect::new(599., 536., 402., 160.),
             13.,
-            BLACK.with_alpha(0.59),
+            self.hud.menu_color(true),
         );
         c.outlined(tr("Settings", "Настройки"), 619., 571., 21, WHITE);
         for (i, (label, cmd)) in [
@@ -1323,14 +1307,17 @@ impl App {
 
     fn settings_page(&mut self, c: &Canvas, m: Vec2) {
         let tr = language(self.ru);
+        let rows = self.pause_rows();
+        let height = rows.len() as f32 * 36.;
+        let top = (720. - height - 66.) * 0.5;
         c.rounded(
-            Rect::new(115., 81., 794., 575.),
-            14.,
-            BLACK.with_alpha(0.65),
+            Rect::new(176., top, 672., height + 66.),
+            12.,
+            self.hud.menu_color(true),
         );
         let mut hint = tr(
-            "Mouse wheel to adjust    ·    Hold Ctrl for fine steps",
-            "Колесо меняет значение    ·    Ctrl для точной настройки",
+            "Adjust with the mouse wheel. Hold Ctrl for smaller steps.",
+            "Меняйте значение колесом мыши. Для точной настройки удерживайте Ctrl.",
         );
         if self.pause.tab == Tab::Prediction
             && self.config.prediction_options.get("cl_predict") == Some(0)
@@ -1341,26 +1328,34 @@ impl App {
             );
         }
         let mut setting = None;
-        for (i, r) in self.pause_rows().into_iter().enumerate() {
-            let y = 99. + i as f32 * 46.;
-            let rect = Rect::new(132., y, 760., 42.);
+        for (i, r) in rows.into_iter().enumerate() {
+            let y = top + 12. + i as f32 * 36.;
+            let rect = Rect::new(188., y, 648., 34.);
             let hot = rect.contains(m);
             if hot {
                 hint = r.key;
             }
-            c.rounded(rect, 6., WHITE.with_alpha(if hot { 0.17 } else { 0.055 }));
-            text(c, r.label, 150., y + 28., 18, WHITE);
+            if hot {
+                c.rounded(rect, 5., WHITE.with_alpha(0.15));
+            }
             let mut delta = 0;
             if r.max == 1 {
-                ui::checkbox(c, vec2(857., y + 21.), 14., r.value != 0);
+                settings::check(
+                    c,
+                    Rect::new(196., y + 5., 630., 24.),
+                    r.label,
+                    r.value != 0,
+                    hot,
+                );
                 if hot && self.keys.clicked() {
                     delta = 1;
                 }
             } else {
+                c.outlined(&fit(c, r.label, 408., 16), 198., y + 23., 16, WHITE);
                 if button(
                     &self.keys,
                     c,
-                    Rect::new(640., y + 3., 39., 36.),
+                    Rect::new(618., y + 4., 32., 26.),
                     "−",
                     m,
                     false,
@@ -1370,14 +1365,14 @@ impl App {
                 if button(
                     &self.keys,
                     c,
-                    Rect::new(837., y + 3., 39., 36.),
+                    Rect::new(796., y + 4., 32., 26.),
                     "+",
                     m,
                     false,
                 ) {
                     delta = 1;
                 }
-                center(c, &r.display(self.ru), 758., y + 27., 17, WHITE);
+                center(c, &r.display(self.ru), 723., y + 23., 16, WHITE);
             }
             if hot && self.keys.wheel != 0. {
                 delta = self.keys.wheel.signum() as i32;
@@ -1395,7 +1390,14 @@ impl App {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
-        text(c, hint, 149., 633., 16, WHITE.with_alpha(0.82));
+        c.draw_rectangle(196., top + height + 20., 632., 1., WHITE.with_alpha(0.22));
+        c.outlined(
+            &fit(c, hint, 632., 15),
+            196.,
+            top + height + 47.,
+            15,
+            WHITE.with_alpha(0.82),
+        );
     }
     pub(super) fn draw_pause(&mut self, renderer: &Renderer) {
         let c = &renderer.canvas;
@@ -1441,28 +1443,32 @@ impl App {
             self.pause.tab,
             Tab::Shortcuts | Tab::Prediction | Tab::Camera | Tab::Video
         ) {
-            for (x, w, label, tab) in [
-                (23., 101., tr("Game", "Игра"), Some(Tab::Game)),
-                (129., 120., tr("Players", "Игроки"), Some(Tab::Players)),
-                (254., 161., tr("Call vote", "Голосование"), None),
+            let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+            let mut x = 512. - edge;
+            for (w, label, tab) in [
+                (108., tr("Game", "Игра"), Some(Tab::Game)),
+                (108., tr("Players", "Игроки"), Some(Tab::Players)),
+                (132., tr("Call vote", "Голосование"), None),
                 (
-                    448.,
-                    136.,
-                    tr("AntiPing", "Антипинг"),
-                    Some(Tab::Prediction),
+                    142.,
+                    tr("Shortcuts", "Быстрый доступ"),
+                    Some(Tab::Shortcuts),
                 ),
-                (589., 119., tr("Camera", "Камера"), Some(Tab::Camera)),
-                (
-                    713.,
-                    156.,
-                    tr("Video & HUD", "Видео и HUD"),
-                    Some(Tab::Video),
-                ),
+                (120., tr("AntiPing", "Антипинг"), Some(Tab::Prediction)),
+                (108., tr("Camera", "Камера"), Some(Tab::Camera)),
+                (148., tr("Video & HUD", "Видео и HUD"), Some(Tab::Video)),
             ] {
-                let r = Rect::new(x, 19., w, 44.);
-                let active = tab == Some(self.pause.tab);
-                c.rounded(r, 7., self.hud.menu_color(active));
-                if button(&self.keys, c, r, label, m, active) {
+                let r = Rect::new(x, 12., w, 29.);
+                let hot = r.contains(m);
+                c.rounded(
+                    r,
+                    8.,
+                    self.hud.menu_color(tab == Some(self.pause.tab) || hot),
+                );
+                let size = if c.width(label, 19) > w - 6. { 16 } else { 19 };
+                c.outlined(label, x + (w - c.width(label, size)) / 2., 33., size, WHITE);
+                x += w;
+                if hot && self.keys.clicked() {
                     if let Some(tab) = tab {
                         self.pause.tab = tab;
                         self.pause.message.clear();
@@ -1471,15 +1477,10 @@ impl App {
                     }
                 }
             }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(891., 19., 110., 44.),
-                tr("Close", "Закрыть"),
-                m,
-                false,
-            ) || self.keys.enter()
-            {
+            let close = Rect::new(512. + edge - 100., 12., 100., 29.);
+            c.rounded(close, 8., self.hud.menu_color(close.contains(m)));
+            center(c, tr("Close", "Закрыть"), close.x + 50., 33., 18, WHITE);
+            if close.contains(m) && self.keys.clicked() || self.keys.enter() {
                 action = Some(MenuAction::Resume);
             }
         } else {
