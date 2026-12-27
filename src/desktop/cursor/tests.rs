@@ -231,6 +231,37 @@ fn cursor_spectator_receives_real_aim() -> Result<()> {
             s.spectator_view().is_some_and(|v| v.0 == id) && s.camera_info() == Some([1500, 0, 0])
         })
     })?;
+    a.toggle_auto_camera();
+    assert_eq!(a.keys.camera.cl_spec_auto_sync, 1);
+    assert!(
+        a.available_camera().is_none(),
+        "the main player is local to the dummy"
+    );
+    a.toggle_auto_camera();
+    assert_eq!(a.keys.camera.cl_spec_auto_sync, 0);
+    // Keep both sockets alive but let a separate viewer own the spectator.
+    let mut viewer = app();
+    viewer.client = Some(a.dummy.take().unwrap().client);
+    viewer.keys.camera.cl_smooth_spectating_time = 0;
+    viewer.keys.camera.cl_smooth_zoom_time = 0;
+    viewer.toggle_auto_camera();
+    assert_eq!(viewer.synced_camera(), Some([1500, 0, 0]));
+    viewer.advance_zoom();
+    assert_eq!(viewer.view_zoom(), 1.5);
+    viewer.toggle_auto_camera();
+    assert_eq!(viewer.keys.camera.cl_spec_auto_sync, 1);
+    assert!(viewer.synced_camera().is_none());
+    viewer.advance_zoom();
+    assert_eq!(viewer.view_zoom(), 1.);
+    viewer.toggle_auto_camera();
+    assert_eq!(viewer.keys.camera.cl_spec_auto_sync, 0);
+    viewer.toggle_auto_camera();
+    viewer.keys.dt = 0.125;
+    viewer.advance_zoom();
+    assert!(viewer.view_zoom() > 1. && viewer.view_zoom() < 1.5);
+    viewer.advance_zoom();
+    assert_eq!(viewer.view_zoom(), 1.5);
+    let mut a = viewer;
     let mut samples = Samples::default();
     let sample = |a: &App, samples: &mut Samples| {
         let c = a.active_client();
@@ -252,7 +283,7 @@ fn cursor_spectator_receives_real_aim() -> Result<()> {
     assert!(sample(&a, &mut samples).is_none());
     a.command("cl_spec_cursor 1")?;
     assert!(sample(&a, &mut samples).is_some());
-    a.dummy.as_mut().unwrap().client.follow(None)?;
+    a.client.as_mut().unwrap().follow(None)?;
     wait(&mut a, "free camera", |a| {
         a.active_client()
             .snapshot()

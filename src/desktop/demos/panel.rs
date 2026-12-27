@@ -384,12 +384,7 @@ impl Panel {
                 tr("Toggle auto camera", "Автоматическая камера"),
             ),
         ] {
-            if matches!(icon, Icon::Camera)
-                && app
-                    .controls
-                    .camera_info(app.active_client(), &app.keys.camera)
-                    .is_none()
-            {
+            if matches!(icon, Icon::Camera) && app.available_camera().is_none() {
                 continue;
             }
             button_icon(c, b, m, icon, on);

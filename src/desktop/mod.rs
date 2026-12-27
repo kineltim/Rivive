@@ -727,11 +727,7 @@ impl App {
                 }
             }
         }
-        self.controls.zoom.advance(
-            self.zoom_target(),
-            self.keys.dt,
-            self.keys.camera.cl_smooth_zoom_time,
-        );
+        self.advance_zoom();
         if self.client.as_ref().and_then(Client::playback).is_some() {
             self.update_demo()?;
         } else {
@@ -752,6 +748,7 @@ impl App {
         }
         self.process_server_text();
         self.round_report(Instant::now());
+        let partner = self.partner_id();
         let c = self.client.as_mut().unwrap();
         if let Some(error) = c.recording_error.take() {
             self.notice = Some((error, Instant::now()));
@@ -787,7 +784,7 @@ impl App {
         let now = Instant::now();
         c.poll_weapon_feedback(now);
         self.controls.multi.update(c, &self.keys, now)?;
-        let sync = self.controls.synced_camera(c, &self.keys.camera);
+        let sync = self.controls.synced_camera(c, &self.keys.camera, partner);
         self.controls
             .motion
             .advance(c, &self.keys, self.controls.icons, sync);

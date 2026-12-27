@@ -88,12 +88,7 @@ impl Renderer {
         };
         c.rounded(Rect::new(x, y, 185. * u, h * u), radius, bg);
         let mut end = w - 4. * u;
-        if app.keys.camera.cl_spec_auto_sync != 0
-            && s.camera_info().is_some()
-            && s.spectator_view().is_some_and(|(id, _)| id >= 0)
-            && app.controls.multi.count() == 0
-            && !app.controls.spec_lock
-        {
+        if app.available_camera().is_some() {
             let enabled = !app.controls.manual_zoom;
             let label = language(app.ru)("AUTO", "АВТО");
             let font = (6. * u).round() as u16;

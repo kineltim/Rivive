@@ -148,7 +148,12 @@ impl Settings {
 impl Controls {
     // Recorded settings describe the original perspective only, never a
     // player picked later in the demo, free view, or a multi-view group.
-    pub(super) fn camera_info(&self, c: &Client, options: &Settings) -> Option<[i32; 3]> {
+    fn camera_info(
+        &self,
+        c: &Client,
+        options: &Settings,
+        partner: Option<i32>,
+    ) -> Option<[i32; 3]> {
         let s = c.snapshot()?;
         if self.spec_lock || self.camera.is_some() || self.multi.count() != 0 {
             return None;
@@ -157,17 +162,29 @@ impl Controls {
             if self.current_id(c, s) != -2 {
                 return None;
             }
-        } else if options.cl_spec_auto_sync == 0 || s.spectator_view()?.0 < 0 {
-            return None;
+        } else {
+            let id = s.spectator_view()?.0;
+            if options.cl_spec_auto_sync == 0
+                || id < 0
+                || Some(id) == s.local_id()
+                || Some(id) == partner
+            {
+                return None;
+            }
         }
         s.camera_info()
     }
 
-    pub(super) fn synced_camera(&self, c: &Client, options: &Settings) -> Option<[i32; 3]> {
+    pub(super) fn synced_camera(
+        &self,
+        c: &Client,
+        options: &Settings,
+        partner: Option<i32>,
+    ) -> Option<[i32; 3]> {
         if self.manual_zoom {
             None
         } else {
-            self.camera_info(c, options)
+            self.camera_info(c, options, partner)
         }
     }
 }
@@ -275,23 +292,41 @@ pub(super) fn target(current: f32, settings: &Settings, name: &str, arg: &str) -
     })
 }
 impl App {
+    pub(super) fn partner_id(&self) -> Option<i32> {
+        self.partner_client()?.snapshot()?.local_id()
+    }
+    pub(super) fn available_camera(&self) -> Option<[i32; 3]> {
+        self.controls
+            .camera_info(self.active_client(), &self.keys.camera, self.partner_id())
+    }
+    pub(super) fn synced_camera(&self) -> Option<[i32; 3]> {
+        self.controls
+            .synced_camera(self.active_client(), &self.keys.camera, self.partner_id())
+    }
+    pub(super) fn advance_zoom(&mut self) {
+        let c = self.active_client();
+        let id = c.snapshot().and_then(|s| s.spectator_view().map(|v| v.0));
+        let ms = if self.synced_camera().is_none() {
+            self.keys.camera.cl_smooth_zoom_time
+        } else if id != self.controls.zoom.last_spec {
+            self.keys.camera.cl_smooth_spectating_time
+        } else {
+            250
+        };
+        self.controls.zoom.last_spec = id;
+        self.controls
+            .zoom
+            .advance(self.zoom_target(), self.keys.dt, ms);
+    }
     pub(super) fn toggle_auto_camera(&mut self) {
         if self.active_client().playback().is_some() {
-            if self
-                .controls
-                .camera_info(self.active_client(), &self.keys.camera)
-                .is_some()
-            {
+            if self.available_camera().is_some() {
                 self.controls.manual_zoom ^= true;
             }
         } else if self.keys.camera.cl_spec_auto_sync == 0 {
             self.keys.camera.cl_spec_auto_sync = 1;
             self.controls.manual_zoom = false;
-        } else if self
-            .controls
-            .synced_camera(self.active_client(), &self.keys.camera)
-            .is_some()
-        {
+        } else if self.synced_camera().is_some() {
             self.controls.manual_zoom = true;
         } else {
             self.keys.camera.cl_spec_auto_sync = 0;
@@ -313,9 +348,7 @@ impl App {
     }
     pub(super) fn zoom_target(&self) -> f32 {
         if self.client.is_some()
-            && let Some([zoom, _, _]) = self
-                .controls
-                .synced_camera(self.active_client(), &self.keys.camera)
+            && let Some([zoom, _, _]) = self.synced_camera()
         {
             return self.keys.camera.remote_zoom(zoom);
         }
@@ -377,6 +410,7 @@ fn easing(elapsed: f32, duration_ms: i32) -> f32 {
 }
 #[derive(Default)]
 pub(super) struct Zoom {
+    last_spec: Option<i32>,
     pub value: Option<f32>,
     from: f32,
     derivative: f32,

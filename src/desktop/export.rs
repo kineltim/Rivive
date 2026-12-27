@@ -479,13 +479,9 @@ pub fn render_demo(
             let now = Instant::now();
             app.keys.dt = 1. / fps as f32;
             let client = app.client.as_ref().unwrap();
-            let sync = app.controls.synced_camera(client, &app.keys.camera);
+            let sync = app.synced_camera();
             app.controls.motion.advance(client, &app.keys, false, sync);
-            app.controls.zoom.advance(
-                app.zoom_target(),
-                app.keys.dt,
-                app.keys.camera.cl_smooth_zoom_time,
-            );
+            app.advance_zoom();
             let center = app.controls.center(app.active_client(), now);
             renderer.canvas.begin(size);
             renderer.world(&app, center, now);

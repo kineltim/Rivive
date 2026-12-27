@@ -867,10 +867,7 @@ impl App {
             let b = Rect::new(left + if observer { 276. } else { 318. }, 53., 38., 30.);
             let hot = b.contains(m);
             let enabled = self.keys.camera.cl_spec_auto_sync != 0;
-            let active = self
-                .controls
-                .synced_camera(client, &self.keys.camera)
-                .is_some();
+            let active = self.synced_camera().is_some();
             c.rounded(
                 b,
                 6.,
@@ -890,11 +887,34 @@ impl App {
             );
             if hot {
                 let hint = if !enabled {
-                    tr("Enable auto camera", "Включить автоматическую камеру")
+                    tr(
+                        "Auto-sync player camera: Disabled",
+                        "Синхронизация камеры: выключена",
+                    )
+                } else if client
+                    .snapshot()
+                    .and_then(|s| s.spectator_view())
+                    .is_none_or(|v| v.0 < 0)
+                {
+                    tr(
+                        "Auto-sync player camera: Enabled",
+                        "Синхронизация камеры: включена",
+                    )
+                } else if self.available_camera().is_none() {
+                    tr(
+                        "Auto-sync player camera: Unavailable for this player",
+                        "Синхронизация камеры: недоступна для этого игрока",
+                    )
                 } else if active {
-                    tr("Use your own camera", "Использовать свою камеру")
+                    tr(
+                        "Auto-sync player camera: Active",
+                        "Синхронизация камеры: активна",
+                    )
                 } else {
-                    tr("Disable auto camera", "Отключить автоматическую камеру")
+                    tr(
+                        "Auto-sync player camera: Inactive",
+                        "Синхронизация камеры: неактивна",
+                    )
                 };
                 let w = c.width(hint, 16) + 20.;
                 c.rounded(Rect::new(b.x, 95., w, 30.), 6., BLACK.with_alpha(0.8));

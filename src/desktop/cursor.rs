@@ -174,7 +174,7 @@ impl Samples {
         let camera = s.camera_info();
         let [zoom, dead, follow] = camera.unwrap_or([1000, 0, 0]);
         let offset = camera::follow_offset(aim, dead, follow);
-        let zoom = if controls.synced_camera(c, &app.keys.camera).is_some() {
+        let zoom = if app.synced_camera().is_some() {
             app.view_zoom()
         } else {
             zoom as f32 / 1000.
