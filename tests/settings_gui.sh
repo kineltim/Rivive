@@ -83,7 +83,19 @@ cp "$fixtures/themes/winter_night.map" "$themes/zzSnow_night.map"
 cp "$fixtures/countryflags/DE.png" "$themes/zzSnow.png"
 xdotool key F5; snap themepair
 xdotool key Up; snap themenight
-xdotool key Home; sleep .4
+mv "$themes/zzLeaves_night.map" leaves.map
+xdotool key F5; snap missingtheme
+cp leaves.map "$themes/zzLeaves_night.map"
+xdotool key F5; snap restoredtheme
+rm "$themes/zzLeaves_night.map"
+xdotool key F5; sleep .4
+xdotool key Home; snap clearedtheme
+cp leaves.map "$themes/zzLeaves_night.map"
+xdotool key F5; sleep .4
+# Opening the settings file only writes a snapshot if the file is absent.
+mv cfg/rivive/settings.json initial-settings.json
+click 258 747
+python3 -c 'import json; assert json.load(open("cfg/rivive/settings.json"))["cl_menu_map"] == ""'
 click 156 488; snap notheme
 xdotool key Down; sleep .3
 xdotool key Down; sleep .3

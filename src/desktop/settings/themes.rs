@@ -291,6 +291,7 @@ pub(in crate::desktop) struct Theme {
     pub(in crate::desktop) name: String,
     choices: Vec<Choice>,
     dirty: bool,
+    failed: bool,
 }
 impl Default for Theme {
     fn default() -> Self {
@@ -298,6 +299,7 @@ impl Default for Theme {
             name: "auto".into(),
             choices: Vec::new(),
             dirty: true,
+            failed: false,
         }
     }
 }
@@ -353,7 +355,9 @@ impl Theme {
             }
             renderer.theme = None;
             renderer.menu_camera = MenuCamera::default();
-            renderer.theme = self.load(&renderer.canvas, &mut renderer.menu_camera)?;
+            let result = self.load(&renderer.canvas, &mut renderer.menu_camera);
+            self.failed = result.is_err();
+            renderer.theme = result?;
         }
         Ok(())
     }
@@ -366,13 +370,26 @@ impl App {
             theme.choices = list();
             theme.dirty = true;
         }
-        let title = tr("Theme", "Тема");
+        let title = if theme.failed {
+            fit(
+                c,
+                &format!(
+                    "{}: {}",
+                    tr("Cannot load theme", "Не удалось загрузить тему"),
+                    theme.name
+                ),
+                area.w,
+                16,
+            )
+        } else {
+            tr("Theme", "Тема").to_owned()
+        };
         c.outlined(
-            title,
-            area.x + (area.w - c.width(title, 16)) / 2.,
+            &title,
+            area.x + (area.w - c.width(&title, 16)) / 2.,
             area.y - 9.,
             16,
-            WHITE,
+            if theme.failed { PINK } else { WHITE },
         );
         let total = theme.choices.len() as f32 * 24.;
         let max = (total - area.h).max(0.);
@@ -380,28 +397,29 @@ impl App {
         let current = theme
             .choices
             .iter()
-            .position(|choice| choice.name == theme.name)
-            .unwrap_or(0);
+            .position(|choice| choice.name == theme.name);
         let mut next = current;
         if self.settings.number.is_none() {
             if self.keys.pressed(KeyCode::Home) {
-                next = 0;
+                next = Some(0);
             } else if self.keys.pressed(KeyCode::End) {
-                next = theme.choices.len() - 1;
+                next = Some(theme.choices.len() - 1);
             } else if self.keys.pressed(KeyCode::ArrowDown) {
-                next = (current + 1).min(theme.choices.len() - 1);
+                next = Some(current.map_or(0, |i| (i + 1).min(theme.choices.len() - 1)));
             } else if self.keys.pressed(KeyCode::ArrowUp) {
-                next = current.saturating_sub(1);
+                next = Some(current.unwrap_or_default().saturating_sub(1));
             }
         }
-        if next != current {
-            theme.name.clone_from(&theme.choices[next].name);
+        if next != current
+            && let Some(index) = next
+        {
+            theme.name.clone_from(&theme.choices[index].name);
             theme.dirty = true;
             self.settings.error.clear();
         }
         if self.settings.theme_shown.as_ref() != Some(&theme.name) || self.keys.pressed(KeyCode::F5)
         {
-            let top = next as f32 * 24.;
+            let top = next.unwrap_or_default() as f32 * 24.;
             *scroll = scroll.clamp(top + 24. - area.h, top);
             self.settings.theme_shown = Some(theme.name.clone());
         }
@@ -488,7 +506,14 @@ impl App {
             n => n,
         };
         text(c, tr("Menu theme", "Фон меню"), 55., 143., 18, WHITE);
-        center(c, &fit(c, label, 181., 17), 315., 143., 17, MINT);
+        center(
+            c,
+            &fit(c, label, 181., 17),
+            315.,
+            143.,
+            17,
+            if theme.failed { PINK } else { MINT },
+        );
         for (x, step, caption) in [(176., -1, "‹"), (411., 1, "›")] {
             if button(
                 &self.keys,

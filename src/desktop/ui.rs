@@ -763,7 +763,6 @@ impl Renderer {
     pub(super) fn menu(&mut self, app: &mut App) -> bool {
         if let Err(e) = app.menu_theme.update(self) {
             app.console.error(e.to_string());
-            app.settings.error = e.to_string();
         }
         self.menu_camera.advance(app);
         self.backdrop(&app.hud);
