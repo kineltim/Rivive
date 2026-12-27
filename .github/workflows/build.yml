@@ -52,6 +52,7 @@ jobs:
           output=$("./Rivive/$BINARY" --version)
           echo "$output"
           [[ "$output" == "Rivive $version ("*"Vulkan)"* ]]
+          "./Rivive/$BINARY" --demo-info tests/fixtures/ddnet7_81a2cb137.demo
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::Release tag must match v$version in Cargo.toml"
             exit 1
@@ -93,4 +94,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Rivive ${GITHUB_REF_NAME#v}" \
-            --notes 'Распакуйте архив для своей системы. Windows x64: запустите `Rivive/rivive.exe`. Linux x64: запустите `./Rivive/rivive`. Нужны драйвер с поддержкой Vulkan и загрузчик Vulkan. В Linux также нужны ALSA, libudev и D-Bus.'
+            --notes 'Распакуйте архив для своей системы. Для графики нужен драйвер с поддержкой Vulkan.
+
+          * **Windows x64:** запустите `Rivive/rivive.exe`. Если отсутствует `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+          * **Linux x64:** запустите `./Rivive/rivive`. Нужны glibc, ALSA, libudev, D-Bus и загрузчик Vulkan.
+
+          Контрольные суммы обоих архивов находятся в `SHA256SUMS.txt`.'

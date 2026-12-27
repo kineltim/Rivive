@@ -1,10 +1,19 @@
 # Rivive 0.10.51
 
+[Скачать для Windows x64 (.zip)](https://github.com/kineltim/Rivive/releases/latest/download/rivive-windows-x64.zip) | [Скачать для Linux x64 (.tar.gz)](https://github.com/kineltim/Rivive/releases/latest/download/rivive-linux-x64.tar.gz) | [Все выпуски и SHA-256](https://github.com/kineltim/Rivive/releases)
+
 Клиент Rivive написан на Rust для серверов DDNet с поддержкой Teeworlds 0.6 и частичной поддержкой 0.7. Номер выпуска Rivive не зависит от версии сетевого протокола. Порт основан на [DDNet 20.4, ревизия `81a2cb137`](https://github.com/ddnet/ddnet/tree/81a2cb137033e75048ef3427432bc381720f6766). Клиент собирается через Cargo без CMake и без привязок к коду DDNet на C++. Перенос продолжается, смотрите [реестр переноса](docs/PORT.md) и [оставшиеся задачи](docs/REMAINING.md).
 
 ![Игра на локальном DDNet-Server 20.4, карта Tutorial](docs/images/game-hud.png)
 
 ## Быстрый старт
+
+Распакуйте архив для своей системы. Для графики нужен драйвер с поддержкой Vulkan. Ресурсы уже встроены в клиент.
+
+- **Windows x64.** Откройте папку `Rivive` и запустите `rivive.exe`. Если отсутствует `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe). Сборка не подписана цифровой подписью.
+- **Linux x64.** В каталоге с архивом выполните `tar -xzf rivive-linux-x64.tar.gz`, затем `./Rivive/rivive`. Сборка рассчитана на glibc и использует ALSA, `libudev`, D-Bus и Vulkan.
+
+### Сборка из исходников
 
 Установите [зависимости сборки](docs/DEVELOPMENT.md#сборка-из-исходников) для Linux, включая Cargo, `pkg-config`, ALSA, `libudev` и `libdbus-1`, затем соберите клиент:
 
