@@ -275,9 +275,20 @@ impl Dummy {
             return;
         }
         if self.hammer {
-            // The hammer owns aim, weapon and fire edges on the partner socket.
-            if self.mode == Mode::Copy && frame {
-                self.other.copy_motion(keys, self.settings);
+            if self.mode == Mode::Copy {
+                if frame {
+                    self.other.copy_motion(keys, self.settings);
+                    if keys.hit(Action::Hook) {
+                        self.other.action_target = keys.sampled_target(None);
+                    }
+                }
+                self.other.input.target = self
+                    .other
+                    .action_target
+                    .unwrap_or_else(|| keys.target())
+                    .round()
+                    .as_ivec2()
+                    .to_array();
             }
         } else {
             match self.mode {
@@ -322,7 +333,6 @@ impl Dummy {
             self.other.input.set_fire(false);
             return;
         }
-        self.other.input.target = [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])];
         // DDNet keeps fire held between presses. A partner's hammer can
         // thaw us on any tick, allowing an immediate return hit.
         if self
@@ -332,6 +342,27 @@ impl Dummy {
             self.last_hit = Some(tick);
             self.other.input.set_fire(false);
             self.other.input.set_fire(true);
+        }
+        // A single packet has one aim for both actions. Keep a new hook
+        // queued through the strike packet, including a tap between frames.
+        let strike = self.last_hit == Some(tick);
+        if self.mode == Mode::Copy
+            && strike
+            && self.other.input.hook
+            && !self.other.hook_button.sent
+        {
+            self.other.hook_button.press = true;
+            self.other.input.hook = false;
+        }
+        // A held hammer can also hit on thaw without a new fire edge.
+        if self.mode != Mode::Copy
+            || strike
+            || (!self.other.input.hook
+                && other
+                    .predicted_freeze()
+                    .is_some_and(|(_, end, now)| end > now))
+        {
+            self.other.input.target = [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])];
         }
     }
 }
@@ -441,7 +472,6 @@ impl App {
                     d.hammer = on;
                     if d.mode == Mode::Copy {
                         d.other.input.set_fire(false);
-                        d.other.action_target = None;
                     } else {
                         d.mode = Mode::Idle;
                         d.other.latched = Holds::default();
@@ -461,6 +491,7 @@ impl App {
                     d.other.latched = Holds::default();
                     if d.hammer {
                         d.other.release_motion();
+                        d.other.action_target = None;
                     } else {
                         d.other.release();
                     }
@@ -1291,13 +1322,34 @@ mod tests {
             d.mode = Mode::Copy;
             keys.press(KeyCode::KeyD, false, None);
             keys.press(KeyCode::Space, false, None);
-            mouse(&mut keys, winit::event::MouseButton::Right, true);
         }
+        let mut launched = false;
+        let mut aimed = false;
         let mut moved = false;
         let mut hits = Vec::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(6) {
+            if copy && !launched && weapon_in_hand(&d.client) == Some(1) {
+                keys.aim = vec2(0., -100.);
+                mouse(&mut keys, winit::event::MouseButton::Right, true);
+                // No captured window in this test. Supply the sub-tick click sample.
+                keys.action_target = Some(keys.aim);
+                keys.aim = vec2(100., 0.);
+                launched = true;
+            }
             d.prepare(&main, &controls, &keys, true);
+            if launched && keys.hit(Action::Hook) {
+                ensure!(!d.other.input.hook && d.other.input.fire & 1 == 1);
+            }
+            if launched && d.other.input.hook && !d.other.hook_button.sent {
+                ensure!(
+                    d.other.input.target == [0, -100],
+                    "hook aimed at {:?}",
+                    d.other.input.target
+                );
+                aimed = true;
+            }
+            keys.finish();
             controls.send(&mut main)?;
             d.other.send(&mut d.client)?;
             sleep(Duration::from_millis(2));
@@ -1309,12 +1361,14 @@ mod tests {
                 continue;
             };
             if copy && d.hammer {
-                moved |= ch[6] == 1 && ch[7] & 1 != 0 && ch[9] > 0;
+                moved |= ch[6] == 1 && ch[7] & 1 != 0 && ch[9] > 0 && ch[14] < -250;
             }
             if !d.hammer {
                 if ch[19] == 1 {
                     if copy {
-                        ensure!(moved && d.other.input.direction == 1 && d.other.input.hook);
+                        ensure!(
+                            aimed && moved && d.other.input.direction == 1 && d.other.input.hook
+                        );
                         ensure!(d.other.input.fire & 1 == 0);
                     }
                     println!("Dummy hammer attacks at ticks {hits:?}, pistol restored");
