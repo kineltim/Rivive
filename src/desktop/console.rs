@@ -6,10 +6,12 @@ use super::{
 use anyhow::{bail, ensure};
 use std::collections::VecDeque;
 mod defaults;
+mod logging;
 mod remote;
 mod script;
 
 pub(super) const COMMANDS: &[&str] = &[
+    "logfile",
     "cl_menu_map",
     "cl_map_download_url",
     "gfx_gpu_name",
@@ -322,6 +324,7 @@ struct Benchmark {
 
 #[derive(Default)]
 pub(super) struct Console {
+    log: logging::Output,
     pub quit: bool,
     pub restart: bool,
     pub minimize: bool,
@@ -443,10 +446,10 @@ impl Console {
         self.scroll = 0;
     }
     pub fn error(&mut self, line: String) {
-        self.push(line, Color::from_hex(0xffaf9b));
+        self.message(logging::Level::Error, line);
     }
     pub(super) fn print(&mut self, line: impl Into<String>) {
-        self.push(line.into(), WHITE);
+        self.message(logging::Level::Info, line.into());
     }
     fn replace(&mut self, line: String) {
         self.input = line;
@@ -964,7 +967,17 @@ impl App {
             self.settings.values = serde_json::Value::Null;
         }
         let name = cmd.to_ascii_lowercase();
+        if self.console.tracing() && !remote::sensitive(line) && names().any(|key| key == name) {
+            self.console.trace(format!("command: {name}"));
+        }
         match name.as_str() {
+            "logfile" => {
+                if !arg.is_empty() {
+                    self.console.set_logfile(binds::unquote(arg))?;
+                }
+                self.console
+                    .print(format!("logfile  {}", self.console.logfile()));
+            }
             key if key.starts_with("player7_") || key.starts_with("dummy7_") => {
                 let value = self.skin7_command(key, arg)?;
                 self.console.print(format!("{key}  {value}"));
@@ -1206,7 +1219,9 @@ impl App {
                 ));
             }
             n if settings::NAMES.contains(&n) => {
-                self.console.print(self.options.command(n, arg)?);
+                let result = self.options.command(n, arg)?;
+                self.sync_log_levels();
+                self.console.print(result);
                 if !arg.is_empty() && n.starts_with("cl_map_download_") {
                     self.sync_map_download();
                 }

@@ -27,6 +27,7 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         v["gfx_gpu_name"] = json!("auto");
         v["ui_server_address"] = json!("127.0.0.1:8303");
         v["password"] = json!("");
+        v["logfile"] = json!("");
         // DDNet 20.4 config_variables.h. A per-part reset must leave the
         // other five textures and their custom colors intact.
         let colors: [u32; 6] = [0x1b6f74, 0xff0000ff, 0x1b6f74, 0x1b759e, 0x1c873e, 0xff];

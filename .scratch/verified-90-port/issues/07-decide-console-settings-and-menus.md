@@ -36,3 +36,5 @@ Using the classification from [04: Research missing console commands and 38 sett
 **Chat preview.** Compared English previews at 1280x800 for widths 200 and 120 and the friends filter. Both clients wrap the last word of the repeated message at 120 and reduce the font size to 48. The console minimum remains 140. Tee size and font metrics still differ.
 
 **Seasonal skins.** Compared both Tee tabs on local December 26 at 1280x800. `events` changes the equipped skin and eye previews while catalog entries keep their original sheets. Inventory covers 392 of 423 names. Numeric checks match 224 of 231 settings.
+
+**Logging.** `logging_gui.sh` checked filters and file lifetime across four starts. Only .log and .txt names inside rivive/logs are allowed. Early stderr diagnostics are separate. Coverage is 397/423 names and 228/235 numeric matches.

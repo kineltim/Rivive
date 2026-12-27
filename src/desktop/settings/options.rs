@@ -2,7 +2,12 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 fn minimum(key: &str) -> i32 {
-    if matches!(key, "cl_confirm_disconnect_time" | "cl_confirm_quit_time") {
+    if matches!(
+        key,
+        "loglevel" | "stdout_output_level" | "console_output_level"
+    ) {
+        -3
+    } else if matches!(key, "cl_confirm_disconnect_time" | "cl_confirm_quit_time") {
         -1
     } else if key == "snd_rate" {
         5512
@@ -63,6 +68,10 @@ macro_rules! options {
     };
 }
 options! {
+    logappend,1,1;
+    loglevel,0,2;
+    stdout_output_level,0,2;
+    console_output_level,0,2;
     ui_settings_page,0,10;
     ui_close_window_after_changing_setting,1,1;
     ui_unread_news,0,1;

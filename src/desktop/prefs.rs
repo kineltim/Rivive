@@ -60,6 +60,12 @@ impl Preferences {
         let v = &self.0;
         app.hud.load(v);
         app.options.load(v);
+        app.sync_log_levels();
+        if let Some(name) = v["logfile"].as_str()
+            && let Err(e) = app.console.set_logfile(name)
+        {
+            app.console.error(e.to_string());
+        }
         if v["rivive_news_revision"].as_u64() != Some(super::ui::news::revision()) {
             app.options.ui_unread_news = 1;
         }
@@ -287,6 +293,7 @@ impl Preferences {
     fn collect(app: &App, v: &mut Value) {
         app.hud.save(v);
         app.options.save(v);
+        v["logfile"] = app.console.logfile().into();
         v.as_object_mut().unwrap().remove("ddnet_news");
         v["rivive_news_revision"] = json!(super::ui::news::revision());
         v["cl_map_download_url"] = json!(app.config.map_download.base());

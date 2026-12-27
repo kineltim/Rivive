@@ -234,6 +234,7 @@ impl App {
                 let field = self.options.field(name).unwrap().0;
                 *field = select(*field);
                 let value = *field;
+                self.sync_log_levels();
                 if name.starts_with("cl_map_download_") {
                     self.sync_map_download();
                 }

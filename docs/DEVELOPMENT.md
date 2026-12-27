@@ -161,6 +161,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | `bash tests/live_demo_gui.sh ./rivive` | Прямой просмотр растущей записи с локальным сервером |
 | `DDNET_VIDEO_CHECK=1 bash tests/demo_controls_gui.sh ./rivive` | Управление проигрывателем и экспорт видео |
 | `bash tests/confirmation_gui.sh ./rivive` | Оба вида чата, подтверждение отключения и выхода, сохранность настроек |
+| `bash tests/logging_gui.sh ./rivive` | Четыре запуска с одним профилем, раздельные фильтры F1, stdout и файла, добавление строк и очистка при открытии |
 | `RIVIVE_FAST_CONSOLE=1 bash tests/zoom_gui.sh ./rivive` | Пределы масштаба, сброс, привязка и быстрая последовательность команд `F1` на сервере 0.7 |
 | `bash tests/network_gui.sh ./rivive` | Консоль `F1`, RCON `F2`, добавление, выполнение и удаление варианта голосования через `V`, отсутствие пароля в дампах |
 | `bash tests/config_gui.sh ./rivive` | Профили `.cfg`, перезапуск, масштаб и сброс управления Dummy на 0.7 |

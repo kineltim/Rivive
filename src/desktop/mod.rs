@@ -606,6 +606,7 @@ impl App {
         self.keys.bindings.label(action, self.ru)
     }
     fn connect(&mut self) {
+        self.console.debug("Starting connection");
         self.tutorial = None;
         self.connection_prompt = None;
         self.skin_picker = None;
@@ -630,6 +631,7 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        self.console.debug("Disconnecting");
         self.tutorial = None;
         self.connection_prompt = None;
         self.stop_active_video();

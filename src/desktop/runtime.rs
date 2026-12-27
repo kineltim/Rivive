@@ -84,6 +84,9 @@ impl Session {
         app.keys.focused = window.has_focus();
         renderer.load_custom(&mut app);
         prefs.apply(&mut app);
+        app.console.start_logging(app.options.logappend != 0);
+        app.console
+            .debug(format!("Vulkan: {}", renderer.canvas.gpu.adapter_name));
         app.display
             .adapters
             .clone_from(&renderer.canvas.gpu.adapters);
@@ -312,15 +315,17 @@ impl Session {
                     .record_ping(addr, browser::Ping::Measured(latency.as_millis()));
             }
             if let Some(reply) = c.take_ping_reply() {
-                app.console.print(match reply {
-                    Ok(t) => format!(
+                match reply {
+                    Ok(t) => app.console.print(format!(
                         "{}  {:.2} {}",
                         language(app.ru)("Latency", "Задержка"),
                         t.as_secs_f64() * 1000.,
                         language(app.ru)("ms", "мс")
-                    ),
-                    Err(_) => language(app.ru)("Ping timed out", "Нет ответа на ping").to_owned(),
-                });
+                    )),
+                    Err(_) => app
+                        .console
+                        .warn(language(app.ru)("Ping timed out", "Нет ответа на ping")),
+                }
             }
         }
         self.discord.update(app, now);
