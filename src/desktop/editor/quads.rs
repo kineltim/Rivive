@@ -387,7 +387,7 @@ impl Editor {
             .as_ref()
             .and_then(|(_, tex)| tex.as_ref());
         let screen = |p| v.screen(world(p));
-        let rect = Rect::new(LEFT, TOP, 1024. - LEFT, 720. - TOP - BOTTOM);
+        let rect = Rect::new(LEFT, TOP, self.width - LEFT, 720. - TOP - BOTTOM);
         c.menu_clip(Some(rect));
         let mut corners = Vec::new();
         for (i, &q) in layer.quads.iter().enumerate() {
@@ -405,7 +405,7 @@ impl Editor {
             let pivot = screen(q.pivot);
             if !rect.contains(pivot)
                 && (p.iter().all(|pt| pt.x < LEFT - 6.)
-                    || p.iter().all(|pt| pt.x > 1030.)
+                    || p.iter().all(|pt| pt.x > self.width + 6.)
                     || p.iter().all(|pt| pt.y < TOP - 6.)
                     || p.iter().all(|pt| pt.y > 726. - BOTTOM))
             {
@@ -453,7 +453,7 @@ impl Editor {
             }
             if let Some(y) = d.guides[1] {
                 let y = screen([0, y]).y;
-                c.draw_line(LEFT, y, 1024., y, 1., RED);
+                c.draw_line(LEFT, y, self.width, y, 1., RED);
             }
         }
         c.menu_clip(None);

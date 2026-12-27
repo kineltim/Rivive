@@ -13,6 +13,7 @@ mod layers;
 mod overview;
 mod quads;
 mod region;
+mod toolbar;
 use layers::Palette;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -70,6 +71,8 @@ pub(super) fn read(path: &PathBuf) -> Result<Vec<u8>> {
 }
 pub(super) struct Editor {
     pub doc: Document,
+    width: f32,
+    toolbar: toolbar::Toolbar,
     name: String,
     saved: Option<[u8; 32]>,
     dirty: bool,
@@ -160,6 +163,8 @@ impl Editor {
         zoom.advance(scale.recip(), 0., 0);
         Self {
             doc,
+            width: 1024.,
+            toolbar: Default::default(),
             zoom,
             zoom_goal: scale.recip(),
             zoom_anchor: None,
@@ -386,7 +391,7 @@ impl Editor {
     }
     fn view(&self) -> View {
         View {
-            half: vec2((1024. + LEFT) * 0.5, (720. + TOP - BOTTOM) * 0.5),
+            half: vec2((self.width + LEFT) * 0.5, (720. + TOP - BOTTOM) * 0.5),
             scale: self.scale,
             center: self.center,
         }
@@ -406,7 +411,7 @@ impl Editor {
                 }
             }
         }
-        let area = Rect::new(LEFT, TOP, 1024. - LEFT, 720. - TOP - BOTTOM);
+        let area = Rect::new(LEFT, TOP, self.width - LEFT, 720. - TOP - BOTTOM);
         if !keys.focused || keys.overlay_open() {
             self.quads.cancel();
             self.commit();
@@ -641,15 +646,22 @@ impl Renderer {
             return;
         }
         let k = &app.keys;
-        let mouse = c.menu_layout(k.cursor);
+        let (mouse, width) = c.editor_layout(k.cursor);
         let tr = language(app.ru);
         let e = app.editor.as_mut().unwrap();
+        e.width = width;
         e.style = layers::Style {
             labels: app.options.cl_text_entities_editor != 0,
             label_size: app.options.gfx_text_overlay as f32,
             items: app.options.ed_show_ingame_entities != 0,
         };
-        let enabled = !k.overlay_open() && app.local.is_none() && e.dialog.is_none();
+        let available = !k.overlay_open() && app.local.is_none() && e.dialog.is_none();
+        let menu_open = e.toolbar.menu.is_some();
+        let enabled = available
+            && !e
+                .toolbar
+                .captures_pointer(k.clicked(), k.left_down(), mouse.y);
+        let panel_mouse = if enabled { mouse } else { Vec2::splat(-100.) };
         if enabled {
             e.interact(k, mouse, &app.options);
             e.autosave(&app.options, app.ru);
@@ -665,8 +677,8 @@ impl Renderer {
         let step = 32. * v.scale;
         let a = v.screen(Vec2::ZERO);
         let size = vec2(map.width as f32, map.height as f32) * step;
-        c.draw_rectangle(0., 0., 1024., 720., Color::from_hex(0x0b1626));
-        c.draw_rectangle(a.x, a.y, size.x, size.y, Color::from_hex(0x1d3249));
+        e.toolbar.background(c, width);
+        c.draw_rectangle(a.x, a.y, size.x, size.y, Color::from_hex(0x344354));
         let (cols, rows) = v.tiles();
         let cols = (*cols.start()).max(0)..=(*cols.end()).min(map.width as i32);
         let rows = (*rows.start()).max(0)..=(*rows.end()).min(map.height as i32);
@@ -675,7 +687,7 @@ impl Renderer {
             e.overview.draw(self, &e.doc, e.layer, v);
         }
         for x in cols.clone() {
-            if step < 5. && x % 5 != 0 || step < 1. {
+            if !e.toolbar.grid || step < 5. && x % 5 != 0 || step < 1. {
                 continue;
             }
             let px = a.x + x as f32 * step;
@@ -690,7 +702,7 @@ impl Renderer {
         }
         for y in rows {
             let py = a.y + y as f32 * step;
-            if step >= 5. || step >= 1. && y % 5 == 0 {
+            if e.toolbar.grid && (step >= 5. || step >= 1. && y % 5 == 0) {
                 c.draw_line(
                     a.x,
                     py,
@@ -732,7 +744,7 @@ impl Renderer {
         } else if enabled
             && e.pan.is_none()
             && (e.drag.is_some()
-                || Rect::new(LEFT, TOP, 1024. - LEFT, 720. - TOP - BOTTOM).contains(mouse))
+                || Rect::new(LEFT, TOP, width - LEFT, 720. - TOP - BOTTOM).contains(mouse))
         {
             e.preview(self, cell);
             if e.drag.is_none()
@@ -757,26 +769,12 @@ impl Renderer {
                 text(c, &info, LEFT + 18., top + 20., 15, WHITE);
             }
         }
-        c.draw_rectangle(0., 0., 1024., TOP, INK);
-        c.draw_rectangle(0., TOP, LEFT, 720. - TOP, INK);
-        c.draw_rectangle(0., 720. - BOTTOM, 1024., BOTTOM, INK);
-        c.draw_rectangle(0., TOP - 2., 1024., 2., MINT.with_alpha(0.7));
-        let label = format!(
-            "{}{}   ·   {} × {}",
-            e.name,
-            if e.dirty { " *" } else { "" },
-            dimensions.0,
-            dimensions.1
-        );
-        text(c, &fit(c, &label, 190., 18), 14., 39., 18, WHITE);
-        let open = button(
-            k,
-            c,
-            Rect::new(207., 12., 110., 38.),
-            tr("Open", "Открыть"),
-            mouse,
-            false,
-        );
+        let panel = Color::from_hex(0x262626);
+        c.draw_rectangle(0., 0., width, TOP, panel);
+        c.draw_rectangle(0., TOP, LEFT, 720. - TOP, panel);
+        c.draw_rectangle(0., 720. - BOTTOM, width, BOTTOM, panel);
+        let cursor = mouse;
+        let mouse = panel_mouse;
         button(k, c, quads::TOGGLE, "Q", mouse, e.quads.active);
         if e.quads.active {
             e.quad_panel(c, k, mouse, app.ru, enabled, &mut app.options);
@@ -835,7 +833,7 @@ impl Renderer {
                         r.w,
                         r.h,
                         if active {
-                            MINT
+                            Color::from_hex(0x840000)
                         } else {
                             Color::from_hex(0x304e6c)
                         },
@@ -851,14 +849,7 @@ impl Renderer {
                     1.,
                     e.style,
                 );
-                text(
-                    c,
-                    tr(en, ru),
-                    53.,
-                    y + r.h * 0.5 + 5.,
-                    16,
-                    if active { INK } else { WHITE },
-                );
+                text(c, tr(en, ru), 53., y + r.h * 0.5 + 5., 16, WHITE);
                 if enabled && k.clicked() && r.contains(mouse) {
                     e.stamp = None;
                     if e.layer == PhysicsLayer::Switch
@@ -890,26 +881,29 @@ impl Renderer {
             let pressed = k.pressed_names();
             if !pressed.is_empty() {
                 let line = fit(c, &pressed.join(" + "), 780., 18);
-                let x = 995. - c.width(&line, 18);
-                c.draw_rectangle(x - 12., 632., 1008. - x + 12., 34., INK.with_alpha(0.9));
+                let x = width - 29. - c.width(&line, 18);
+                c.draw_rectangle(x - 12., 632., width - x - 4., 34., INK.with_alpha(0.9));
                 text(c, &line, x, 655., 18, MINT);
             }
         }
-        let mut action = None;
-        for (i, (x, w, label)) in [
-            (325., 105., tr("Undo", "Назад")),
-            (438., 110., tr("Redo", "Вперёд")),
-            (556., 128., tr("Save", "Сохранить")),
-            (692., 175., tr("Playtest   F5", "Проверить   F5")),
-            (875., 132., tr("Exit   Esc", "Выход   Esc")),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if button(k, c, Rect::new(x, 12., w, 38.), label, mouse, i == 3) {
-                action = Some(i);
-            }
-        }
+        let mouse = cursor;
+        let command = e.toolbar(
+            c,
+            k,
+            if available { mouse } else { Vec2::splat(-100.) },
+            app.ru,
+            dimensions,
+            &mut app.options,
+        );
+        let mut action = match command {
+            Some(toolbar::Command::Undo) => Some(0),
+            Some(toolbar::Command::Redo) => Some(1),
+            Some(toolbar::Command::Save) => Some(2),
+            Some(toolbar::Command::Test) => Some(3),
+            Some(toolbar::Command::Exit) => Some(4),
+            Some(toolbar::Command::Backup) => Some(5),
+            _ => None,
+        };
         let line = if app.local.is_some() {
             tr(
                 "Starting local server…    Esc   Cancel",
@@ -941,12 +935,13 @@ impl Renderer {
         center(
             c,
             &fit(c, line, 992., 16),
-            512.,
+            width * 0.5,
             705.,
             16,
             if e.confirm { PINK } else { MUTED },
         );
         if let Some(mut dialog) = e.dialog.take() {
+            let mouse = c.menu_layout(k.cursor);
             if k.overlay_open() || dialog.show(c, k, mouse, e, app.ru) {
                 e.dialog = Some(dialog);
             } else {
@@ -954,13 +949,19 @@ impl Renderer {
             }
             return;
         }
-        if !enabled {
+        if !available {
             if !k.overlay_open() && k.pressed(KeyCode::Escape) {
                 app.local = None;
             }
             return;
         }
-        if open || k.ctrl_pressed(KeyCode::KeyO) || k.ctrl_pressed(KeyCode::KeyL) {
+        if menu_open && command.is_none() {
+            return;
+        }
+        if command == Some(toolbar::Command::Open)
+            || k.ctrl_pressed(KeyCode::KeyO)
+            || k.ctrl_pressed(KeyCode::KeyL)
+        {
             e.commit();
             e.confirm = false;
             e.drag = None;
@@ -970,8 +971,9 @@ impl Renderer {
             app.keys.reset();
             return;
         }
-        let save_as = k.ctrl_pressed(KeyCode::KeyS) && k.shift_pressed(KeyCode::KeyS);
-        if save_as || k.ctrl_pressed(KeyCode::KeyN) {
+        let save_as = command == Some(toolbar::Command::SaveAs)
+            || k.ctrl_pressed(KeyCode::KeyS) && k.shift_pressed(KeyCode::KeyS);
+        if save_as || command == Some(toolbar::Command::New) || k.ctrl_pressed(KeyCode::KeyN) {
             e.commit();
             e.confirm = false;
             e.drag = None;
@@ -1033,6 +1035,16 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_menu_over_map_does_not_start_a_stroke() {
+        let mut toolbar = toolbar::Toolbar::default();
+        toolbar.menu = Some(0);
+        assert!(toolbar.captures_pointer(true, true, 180.));
+        toolbar.menu = None;
+        assert!(toolbar.captures_pointer(false, true, 200.));
+        assert!(!toolbar.captures_pointer(false, false, 200.));
+        assert!(!toolbar.captures_pointer(true, true, 200.));
+    }
     #[test]
     fn fast_strokes_undo_as_one_and_new_edits_clear_redo() -> Result<()> {
         let mut editor = Editor::new(Document::new(32, 16)?, "Test".into(), None);

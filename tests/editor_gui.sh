@@ -41,11 +41,20 @@ console dump_local_console
 grep -hE '^Online +.*Tutorial +Runner' data/rivive/dumps/local_*.txt
 console disconnect
 console 'editor_new Portal 36 16'
+click 38 12
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-file.png"; fi
+press Escape
+click 125 12
+click 180 100
+click 220 12
+click 275 43
+click 538 48
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-toolbar.png"; fi
 press 2
 # Channel 2, entrance (9,12), exit (24,12), then speedup (12,4).
-click 237 622
+click 166 622
 click 524 524
-click 171 192
+click 100 192
 click 899 524
 press 3
 click 599 324
@@ -53,11 +62,13 @@ press ctrl+z
 press ctrl+z
 press ctrl+y
 press ctrl+y
-press ctrl+s
+# Save via File, including the menu's overlap with the palette.
+click 38 12
+click 90 100
 test -s data/rivive/maps/Portal.map
 cp data/rivive/maps/Portal.map tiles.map
 press q
-click 152 321
+click 81 321
 xdotool mousemove --window "$win" 600 420
 press Insert
 xdotool mousemove --window "$win" 815 463
@@ -85,7 +96,7 @@ if cmp -s aligned.map data/rivive/maps/Portal.map; then exit 1; fi
 press F1
 console 'editor_add_image bg_cloud1 2048 1024'
 press F1
-click 160 490
+click 89 490
 press ctrl+s
 press Escape
 press F1

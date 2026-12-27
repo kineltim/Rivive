@@ -291,7 +291,7 @@ jobs:
           cargo test --locked --release --test demo -- --ignored --nocapture
 
   vulkan-benchmark:
-    name: Software Vulkan and OpenGL benchmark_demo_frames
+    name: Software Vulkan, OpenGL and OpenGL ES benchmark_demo_frames
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -328,5 +328,11 @@ jobs:
       - name: Run benchmark_demo_frames (llvmpipe)
         env:
           RIVIVE_BACKEND: OpenGL
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: cargo test --locked --release --bin rivive benchmark_demo_frames -- --ignored --nocapture
+
+      - name: Run benchmark_demo_frames (OpenGL ES on llvmpipe)
+        env:
+          RIVIVE_BACKEND: gles
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: cargo test --locked --release --bin rivive benchmark_demo_frames -- --ignored --nocapture

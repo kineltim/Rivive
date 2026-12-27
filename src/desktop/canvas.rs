@@ -254,6 +254,12 @@ impl Canvas {
         self.offset.set(offset);
         (mouse - offset) / scale
     }
+    pub fn editor_layout(&self, mouse: Vec2) -> (Vec2, f32) {
+        let p = self.menu_layout(mouse);
+        let margin = self.offset.get().x / self.scale.get();
+        self.offset.set(vec2(0., self.offset.get().y));
+        (p + vec2(margin, 0.), 1024. + margin * 2.)
+    }
     pub fn clear_background(&self, c: Color) {
         self.draw_rectangle(0., 0., self.size.x, self.size.y, c);
     }

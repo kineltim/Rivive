@@ -38,3 +38,5 @@ Using the classification from [04: Research missing console commands and 38 sett
 **Seasonal skins.** Compared both Tee tabs on local December 26 at 1280x800. `events` changes the equipped skin and eye previews while catalog entries keep their original sheets. Inventory covers 392 of 423 names. Numeric checks match 224 of 231 settings.
 
 **Logging.** `logging_gui.sh` checked filters and file lifetime across four starts. Only .log and .txt names inside rivive/logs are allowed. Early stderr diagnostics are separate. Coverage is 397/423 names and 228/235 numeric matches.
+
+**Presentation and menus.** Weston at 3440x1440 and 144 Hz reproduced the OpenGL cap. Both desktop GL and GLES exceeded 600 submitted frames per second with VSync off on the RX 580. Compared all 11 settings tabs and the editor on isolated 1280x800 displays. `editor_gui.sh` now saves through File and verifies the portal by replaying the edited map on a local server. The editor still uses a tile palette instead of the original group tree. Language coverage, envelope editing and browser filters remain partial.
