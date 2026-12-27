@@ -107,16 +107,32 @@ if test "${DDNET_EXPORT_GUI:-0}" = 1; then
     press F4
     press Left
     press Left
+    press Up
+    press Right
+    press Right
+    press Right
+    press space
     press F2
     xdotool type --delay 35 Replay
     if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-render.png"; fi
     press Return
+    sleep .7
+    test ! -e data/rivive/videos/Replay.mp4
+    if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-paused.png"; fi
+    press space
     for attempt in {1..200}; do
         test ! -s data/rivive/videos/Replay.mp4 || break
         sleep .2
     done
     if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-result.png"; fi
     ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 data/rivive/videos/Replay.mp4 | grep -Fx 640,360
+    python3 - "$1" <<'PY'
+import math,re,subprocess,sys
+info=subprocess.check_output([sys.argv[1],"--demo-info","data/rivive/demos/sixup.demo"],text=True)
+seconds=float(re.search(r"(\d+\.\d+) s ",info).group(1))
+frames=int(subprocess.check_output(["ffprobe","-v","error","-select_streams","v","-show_entries","stream=nb_frames","-of","csv=p=0","data/rivive/videos/Replay.mp4"]))
+assert frames == math.ceil((round(seconds*50)+1)/50), (info,frames)
+PY
     press Escape
     press Escape
     press F1

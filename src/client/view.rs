@@ -20,6 +20,22 @@ pub struct ViewInfo {
     pub spectator_count: bool,
 }
 impl Snapshot {
+    // Like DDNet's OnDemoRecSnap, replace only the first four fields of an
+    // existing spectator object in the recording. Keep spectator count intact.
+    pub(super) fn with_demo_camera(&self, camera: Option<[i32; 3]>) -> Option<Self> {
+        let camera = camera?;
+        if self.camera_info() == Some(camera) {
+            return None;
+        }
+        let kind = self.kind(SPEC_INFO)?;
+        let (id, _) = self.objects(kind).find(|(_, words)| words.len() >= 4)?;
+        let mut frame = self.clone();
+        let words = frame.items.get_mut(&((kind << 16) | id))?;
+        words[0] = 1;
+        words[1..4].copy_from_slice(&camera);
+        Some(frame)
+    }
+
     pub fn camera_info(&self) -> Option<[i32; 3]> {
         let (_, v) = self.extended(SPEC_INFO).next()?;
         let &[1, zoom, dead, follow, ..] = v else {
@@ -112,6 +128,13 @@ impl Client {
         if self.state != State::Online || self.playback.is_some() {
             return Ok(());
         }
+        // Local zoom can change while spectating or between network updates.
+        // The server must still receive the last playing camera in those cases.
+        let [zoom, dead, follow] = view.camera;
+        self.demo_camera = ((10..=2_000_000).contains(&zoom)
+            && (0..=3000).contains(&dead)
+            && (0..=200).contains(&follow))
+        .then_some(view.camera);
         let previous = self.last_view.map(|(v, _)| v);
         if self
             .snapshot()

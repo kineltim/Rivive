@@ -28,6 +28,7 @@ enum Tab {
 }
 #[derive(Clone, Copy)]
 enum MenuAction {
+    AutoCamera,
     Settings,
     Resume,
     Kill,
@@ -575,6 +576,7 @@ impl App {
     fn pause_action(&mut self, action: MenuAction, observer: bool, watching: bool) -> Result<()> {
         use MenuAction::*;
         match action {
+            AutoCamera => self.toggle_auto_camera(),
             Disconnect => {
                 if self.ask_to_leave(confirmation::Request::Disconnect) {
                     return Ok(());
@@ -861,6 +863,47 @@ impl App {
             Disconnect,
             None,
         );
+        if (observer || watching) && !client.classic7() && self.pause.tab != Tab::Shortcuts {
+            let b = Rect::new(left + if observer { 276. } else { 318. }, 53., 38., 30.);
+            let hot = b.contains(m);
+            let enabled = self.keys.camera.cl_spec_auto_sync != 0;
+            let active = self
+                .controls
+                .synced_camera(client, &self.keys.camera)
+                .is_some();
+            c.rounded(
+                b,
+                6.,
+                WHITE.with_alpha(if hot {
+                    0.7
+                } else if active {
+                    0.5
+                } else {
+                    0.2
+                }),
+            );
+            ui::Icon::Camera.draw(
+                c,
+                vec2(b.x + 19., 68.),
+                19,
+                WHITE.with_alpha(if enabled { 1. } else { 0.5 }),
+            );
+            if hot {
+                let hint = if !enabled {
+                    tr("Enable auto camera", "Включить автоматическую камеру")
+                } else if active {
+                    tr("Use your own camera", "Использовать свою камеру")
+                } else {
+                    tr("Disable auto camera", "Отключить автоматическую камеру")
+                };
+                let w = c.width(hint, 16) + 20.;
+                c.rounded(Rect::new(b.x, 95., w, 30.), 6., BLACK.with_alpha(0.8));
+                c.outlined(hint, b.x + 10., 116., 16, WHITE);
+                if self.keys.clicked() {
+                    action = Some(AutoCamera);
+                }
+            }
+        }
         action
     }
 

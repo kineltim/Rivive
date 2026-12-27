@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use anyhow::ensure;
-pub(super) use navigation::Navigation;
+pub(super) use navigation::{Navigation, SPEEDS, speed};
 pub(super) use panel::Panel;
 use std::{
     env, fs,

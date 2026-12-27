@@ -86,6 +86,7 @@ impl Settings {
 
 #[derive(Default)]
 pub struct Options {
+    speed: Option<f64>,
     size: Option<(u32, u32)>,
     overrides: Vec<(&'static str, String)>,
     hide_alerts: bool,
@@ -97,6 +98,7 @@ pub struct Options {
 impl Options {
     pub fn specified(&self) -> bool {
         self.size.is_some()
+            || self.speed.is_some()
             || !self.overrides.is_empty()
             || self.hide_alerts
             || self.hide_chat
@@ -105,6 +107,18 @@ impl Options {
     }
     pub fn parse(&mut self, flag: &str, args: &mut impl Iterator<Item = String>) -> Result<()> {
         match flag {
+            "--video-speed" => {
+                let speed = args
+                    .next()
+                    .context("--video-speed requires a multiplier")?
+                    .parse()?;
+                ensure!(
+                    demos::SPEEDS.contains(&speed),
+                    "expected a DDNet demo speed: {:?}",
+                    demos::SPEEDS
+                );
+                self.speed = Some(speed);
+            }
             "--video-size" => {
                 let size = args.next().context("--video-size WIDTHxHEIGHT")?;
                 let (w, h) = size
@@ -152,35 +166,64 @@ impl Options {
 struct Timeline {
     ticks: u64,
     fps: u64,
+    // DDNet speed steps are multiples of 1/20. Keep frame boundaries exact.
+    speed20: u64,
     frames: u64,
     stereo_frames: u64,
 }
 impl Timeline {
-    fn new(ticks: u64, fps: u32) -> Self {
+    fn new(ticks: u64, fps: u32, speed: f64) -> Self {
         let fps = u64::from(fps);
-        let frames = (ticks * fps).div_ceil(50);
+        let speed20 = (speed * 20.).round() as u64;
+        let frames = (ticks * fps * 20).div_ceil(50 * speed20);
         let stereo_frames = (frames * 48000 + fps / 2) / fps;
         Self {
             ticks,
             fps,
+            speed20,
             frames,
             stereo_frames,
         }
     }
     fn before_tick(&self, frame: u64, tick: u64) -> bool {
-        frame * 50 < tick * self.fps
+        frame * 50 * self.speed20 < tick * self.fps * 20
     }
     fn time(&self, frame: u64) -> f64 {
-        (frame * 50) as f64 / self.fps as f64
+        (frame * 50 * self.speed20) as f64 / (self.fps * 20) as f64
     }
     fn samples(&self, tick: u64) -> usize {
-        self.stereo_frames.saturating_sub(tick * 960).min(960) as usize
+        if self.speed20 == 20 {
+            self.stereo_frames.saturating_sub(tick * 960).min(960) as usize
+        } else {
+            960
+        }
+    }
+    fn audio_filter(&self) -> Option<String> {
+        if self.speed20 == 20 {
+            return None;
+        }
+        // Keep each atempo stage in the range that preserves all input samples.
+        let mut factor = self.speed20 as f64 / 20.;
+        let mut filter = String::new();
+        while factor > 2. {
+            filter.push_str("atempo=2,");
+            factor /= 2.;
+        }
+        while factor < 0.5 {
+            filter.push_str("atempo=0.5,");
+            factor *= 2.;
+        }
+        Some(format!(
+            "{filter}atempo={factor},apad,atrim=end_sample={}",
+            self.stereo_frames
+        ))
     }
 }
 
 // Keep incomplete files private. Publish only after the video and optional
 // audio streams are finalized and the caller has confirmed completion.
 struct Movie {
+    audio_filter: Option<String>,
     encoder: std::process::Child,
     stream: Option<std::process::ChildStdin>,
     sound: Option<BufWriter<fs::File>>,
@@ -255,6 +298,7 @@ impl Movie {
 
         let stream = encoder.stdin.take().context("FFmpeg input unavailable")?;
         Ok(Self {
+            audio_filter: None,
             encoder,
             stream: Some(stream),
             sound,
@@ -275,11 +319,15 @@ impl Movie {
         let done = self.temp.0.join("done.mp4");
         let pcm = self.temp.0.join("audio.s16le");
         let output = if with_audio {
-            let status = ffmpeg()
-                .arg("-i")
+            let mut mux = ffmpeg();
+            mux.arg("-i")
                 .arg(&video)
                 .args(["-f", "s16le", "-ar", "48000", "-ac", "2", "-i"])
-                .arg(pcm)
+                .arg(pcm);
+            if let Some(filter) = &self.audio_filter {
+                mux.args(["-af", filter]);
+            }
+            let status = mux
                 .args([
                     "-map",
                     "0:v:0",
@@ -367,7 +415,7 @@ pub fn render_demo(
     let client = app.client.as_mut().context("missing demo")?;
     client.pause_demo(true)?;
     let ticks = (client.playback().unwrap().duration * 50.).round() as u64 + 1;
-    let timeline = Timeline::new(ticks, fps);
+    let timeline = Timeline::new(ticks, fps, options.speed.unwrap_or(1.));
     let data = client.map_data.take().context("missing demo map")?;
     let mut scene = Scene::load(&renderer.canvas, &data)?;
     scene.configure(&app.options);
@@ -383,8 +431,14 @@ pub fn render_demo(
     let capture = vulkan::Capture::new(&renderer.canvas.gpu, width, height)?;
     let mut mixer = audio::OfflineMixer::new(app.levels, app.muted);
     let mut movie = Movie::new(dest, width, height, app.video, with_audio)?;
+    movie.audio_filter = timeline.audio_filter();
     let mut frames = 0u64;
-    for tick in 0..timeline.stereo_frames.div_ceil(960).max(timeline.ticks) {
+    let input_ticks = if timeline.speed20 == 20 {
+        timeline.stereo_frames.div_ceil(960).max(timeline.ticks)
+    } else {
+        timeline.ticks
+    };
+    for tick in 0..input_ticks {
         report(frames, timeline.frames)?;
         if tick < timeline.ticks {
             app.client
@@ -423,6 +477,15 @@ pub fn render_demo(
                 .unwrap()
                 .advance_demo_clock(timeline.time(frames))?;
             let now = Instant::now();
+            app.keys.dt = 1. / fps as f32;
+            let client = app.client.as_ref().unwrap();
+            let sync = app.controls.synced_camera(client, &app.keys.camera);
+            app.controls.motion.advance(client, &app.keys, false, sync);
+            app.controls.zoom.advance(
+                app.zoom_target(),
+                app.keys.dt,
+                app.keys.camera.cl_smooth_zoom_time,
+            );
             let center = app.controls.center(app.active_client(), now);
             renderer.canvas.begin(size);
             renderer.world(&app, center, now);
@@ -452,10 +515,27 @@ pub fn render_demo(
 mod tests {
     use super::*;
     #[test]
+    fn all_demo_speeds_preserve_frame_and_audio_boundaries() {
+        for speed in demos::SPEEDS {
+            for fps in [2, 24, 59, 144, 1000] {
+                let t = Timeline::new(349, fps, speed);
+                assert!(t.time(t.frames - 1) < 349. && t.time(t.frames) >= 349.);
+                assert!(!t.before_tick(t.frames, 349));
+                assert!(t.before_tick(t.frames - 1, 349));
+                assert!((t.time(1) - 50. * speed / fps as f64).abs() < 1e-10);
+                assert_eq!(t.audio_filter().is_some(), speed != 1.);
+                assert!(
+                    (t.stereo_frames as f64 - 48000. * t.frames as f64 / fps as f64).abs()
+                        <= 0.50001
+                );
+            }
+        }
+    }
+    #[test]
     fn sample_schedule_never_drifts_or_skips_a_game_tick() {
         for ticks in [1, 2, 7, 345, 3001] {
             for fps in [1, 24, 25, 30, 50, 59, 60, 120, 144, 1000] {
-                let t = Timeline::new(ticks, fps);
+                let t = Timeline::new(ticks, fps, 1.);
                 let mut frame = 0;
                 let mut samples = 0;
                 for tick in 0..t.stereo_frames.div_ceil(960) {
@@ -479,6 +559,9 @@ mod tests {
             ("--video-size", "1279x720"),
             ("--video-size", "32768x2048"),
             ("--video-fps", "0"),
+            ("--video-speed", "0"),
+            ("--video-speed", "NaN"),
+            ("--video-speed", "65"),
             ("--video-crf", "52"),
             ("--video-preset", "10"),
         ] {

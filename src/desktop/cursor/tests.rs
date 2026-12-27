@@ -158,6 +158,57 @@ fn cursor_practice_both_connections() -> Result<()> {
 
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
+fn recorded_camera_follows_only_the_original_demo_view() -> Result<()> {
+    let (_server, addr) = crate::test_server::start()?;
+    let mut a = app();
+    a.command(&format!("connect {addr}"))?;
+    wait(&mut a, "camera info", |a| {
+        a.active_client()
+            .snapshot()
+            .and_then(Snapshot::camera_info)
+            .is_some()
+    })?;
+    let live = a.active_client().snapshot().unwrap().camera_info();
+    a.zoom = 1.75;
+    a.keys.camera.cl_mouse_followfactor = 50;
+    a.sync_view(a.keys.size)?;
+    let path = std::env::temp_dir().join(format!("camera-{}.demo", uuid::Uuid::new_v4()));
+    let c = a.client.as_mut().unwrap();
+    c.start_recording(&path)?;
+    assert_eq!(c.snapshot().unwrap().camera_info(), live);
+    let n = c.snapshots;
+    wait(&mut a, "record camera", |a| {
+        a.active_client().snapshots >= n + 6
+    })?;
+    a.client.as_mut().unwrap().stop_recording()?;
+    a.zoom = 1.;
+    a.open_demo(&path)?;
+    a.client.as_mut().unwrap().pause_demo(true)?;
+    assert_eq!(
+        a.active_client().snapshot().unwrap().camera_info(),
+        Some([1750, 0, 50])
+    );
+    assert_eq!(a.zoom_target(), 1.75);
+    a.toggle_auto_camera();
+    assert_eq!(a.zoom_target(), 1.);
+    assert!(!a.controls.spec_lock);
+    a.toggle_auto_camera();
+    assert_eq!(a.zoom_target(), 1.75);
+    a.command("spectate -1")?;
+    assert_eq!(a.zoom_target(), 1.);
+    a.command("spectate -2")?;
+    assert_eq!(a.zoom_target(), 1.75);
+    a.change_zoom("zoom+", "")?;
+    assert_eq!(a.zoom_target(), a.zoom);
+    a.change_zoom("zoom", "")?;
+    assert_eq!(a.zoom_target(), 1.75);
+    a.disconnect();
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn cursor_spectator_receives_real_aim() -> Result<()> {
     let (_server, addr) = crate::test_server::start()?;
     let mut a = app();

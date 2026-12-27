@@ -370,6 +370,7 @@ pub struct Client {
     race_start_tick: Option<i32>,
     net: demos::Link,
     last_view: Option<(ViewInfo, Instant)>,
+    demo_camera: Option<[i32; 3]>,
     pub server_info: Option<crate::server_info::ServerInfo>,
     playback: Option<demos::Playback>,
     automatic: auto_demo::Automatic,
@@ -445,6 +446,7 @@ impl Client {
         Ok(Self {
             sixup: (config.sixup && online).then(Box::default),
             last_view: None,
+            demo_camera: None,
             server_info: None,
             net: demos::Link(
                 online
@@ -1249,6 +1251,7 @@ impl Client {
     }
     fn change_map(&mut self, id: MapId) -> Result<()> {
         self.last_view = None;
+        self.demo_camera = None;
         self.server_info = None;
         self.map_name = id.name.clone();
         let sha = self

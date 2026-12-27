@@ -2,7 +2,7 @@
 //! never changes the aim vector sent to the server.
 use super::*;
 use anyhow::ensure;
-use rivive::{ViewInfo, snapshot::DDNET_CHARACTER};
+use rivive::ViewInfo;
 use serde_json::{Value, json};
 
 macro_rules! options {
@@ -131,13 +131,6 @@ impl Settings {
             aim
         }
     }
-    fn synced(&self, c: &Client) -> Option<[i32; 3]> {
-        let s = c.snapshot()?;
-        if self.cl_spec_auto_sync == 0 || s.spectator_view()?.0 < 0 {
-            return None;
-        }
-        s.camera_info()
-    }
     fn view(&self, zoom: f32, view: View, count: bool) -> ViewInfo {
         let (dead, follow) = self.params();
         ViewInfo {
@@ -148,6 +141,33 @@ impl Settings {
             camera: [(zoom * 1000.).round() as i32, dead, follow],
             show_others: self.cl_show_others as u8,
             spectator_count: count,
+        }
+    }
+}
+
+impl Controls {
+    // Recorded settings describe the original perspective only, never a
+    // player picked later in the demo, free view, or a multi-view group.
+    pub(super) fn camera_info(&self, c: &Client, options: &Settings) -> Option<[i32; 3]> {
+        let s = c.snapshot()?;
+        if self.spec_lock || self.camera.is_some() || self.multi.count() != 0 {
+            return None;
+        }
+        if c.playback().is_some() {
+            if self.current_id(c, s) != -2 {
+                return None;
+            }
+        } else if options.cl_spec_auto_sync == 0 || s.spectator_view()?.0 < 0 {
+            return None;
+        }
+        s.camera_info()
+    }
+
+    pub(super) fn synced_camera(&self, c: &Client, options: &Settings) -> Option<[i32; 3]> {
+        if self.manual_zoom {
+            None
+        } else {
+            self.camera_info(c, options)
         }
     }
 }
@@ -164,26 +184,24 @@ pub(super) fn follow_offset(aim: Vec2, dead: i32, factor: i32) -> Vec2 {
     aim.normalize_or_zero() * (aim.length() - dead as f32).max(0.) * (factor as f32 / 100.)
 }
 impl Motion {
-    pub fn advance(&mut self, c: &Client, k: &Keys, icons: bool) {
+    pub fn advance(&mut self, c: &Client, k: &Keys, icons: bool, sync: Option<[i32; 3]>) {
         let Some(s) = c.snapshot() else {
             *self = Self::default();
             return;
         };
-        if c.playback().is_some() || k.pointer_fallback() {
+        if sync.is_none() && (c.playback().is_some() || k.pointer_fallback()) {
             *self = Self::default();
             return;
         }
         let options = &k.camera;
-        let sync = options.synced(c);
         let (aim, goal, smooth, stabilize) = if let Some([zoom, dead, follow]) = sync {
-            let Some((id, _)) = s.spectator_view() else {
-                return;
-            };
             let aim = s
-                .extended(DDNET_CHARACTER)
-                .find(|(cid, _)| *cid == id)
-                .and_then(|(_, v)| v.get(8..10))
-                .map(|v| vec2(v[0] as f32, v[1] as f32))
+                .spectator_view()
+                .map(|(id, _)| id)
+                .or_else(|| s.local_id())
+                .filter(|&id| id >= 0)
+                .and_then(|id| c.cursor_target(id))
+                .map(Vec2::from)
                 .unwrap_or_default();
             (
                 aim,
@@ -257,6 +275,28 @@ pub(super) fn target(current: f32, settings: &Settings, name: &str, arg: &str) -
     })
 }
 impl App {
+    pub(super) fn toggle_auto_camera(&mut self) {
+        if self.active_client().playback().is_some() {
+            if self
+                .controls
+                .camera_info(self.active_client(), &self.keys.camera)
+                .is_some()
+            {
+                self.controls.manual_zoom ^= true;
+            }
+        } else if self.keys.camera.cl_spec_auto_sync == 0 {
+            self.keys.camera.cl_spec_auto_sync = 1;
+            self.controls.manual_zoom = false;
+        } else if self
+            .controls
+            .synced_camera(self.active_client(), &self.keys.camera)
+            .is_some()
+        {
+            self.controls.manual_zoom = true;
+        } else {
+            self.keys.camera.cl_spec_auto_sync = 0;
+        }
+    }
     pub(super) fn change_zoom(&mut self, name: &str, arg: &str) -> Result<()> {
         self.zoom = target(self.zoom, &self.keys.camera, name, arg)?;
         self.controls.manual_zoom = !(name == "zoom" && arg.is_empty());
@@ -273,9 +313,9 @@ impl App {
     }
     pub(super) fn zoom_target(&self) -> f32 {
         if self.client.is_some()
-            && !self.controls.manual_zoom
-            && self.active_client().playback().is_none()
-            && let Some([zoom, _, _]) = self.keys.camera.synced(self.active_client())
+            && let Some([zoom, _, _]) = self
+                .controls
+                .synced_camera(self.active_client(), &self.keys.camera)
         {
             return self.keys.camera.remote_zoom(zoom);
         }

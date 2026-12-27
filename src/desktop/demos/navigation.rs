@@ -5,12 +5,12 @@ use rivive::PlaybackInfo;
 use winit::event::MouseButton;
 
 const STEPS: [f64; 9] = [0.1, 0.5, 1., 5., 10., 30., 60., 300., 600.];
-const SPEEDS: [f64; 22] = [
+pub(in crate::desktop) const SPEEDS: [f64; 22] = [
     0.1, 0.25, 0.5, 0.75, 1., 1.25, 1.5, 2., 3., 4., 6., 8., 12., 16., 20., 24., 28., 32., 40.,
     48., 56., 64.,
 ];
 
-fn speed(current: f64, faster: bool) -> f64 {
+pub(in crate::desktop) fn speed(current: f64, faster: bool) -> f64 {
     let i = if faster {
         SPEEDS
             .partition_point(|&v| v <= current)

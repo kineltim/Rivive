@@ -163,7 +163,7 @@ fn main() -> Result<()> {
             }
             "-h" | "--help" => {
                 println!(
-                    "Rivive — Rust DDNet client\nUsage: rivive [HOST[:PORT]] [--bindaddr LOCAL_ADDRESS] [--port SOURCE_PORT] [--name NAME] [--skin SKIN] [--skin7 PRESET] [--dummy-skin7 PRESET] [--dummy-name NAME] [--dummy-skin SKIN] [--clan CLAN] [--country N] [--maps DIR | --download] [--no-http] [--no-cache] [--mute] [--info | --headless | --frames N] [--play FILE | --demo-info FILE | --convert-demo6 INPUT.demo OUTPUT.demo [--no-demo-chat] | --render-demo INPUT.demo OUTPUT.mp4]\nVideo options: --video-size WxH --video-fps N --video-crf 0..51 --video-preset 0..9 --no-video-chat --no-video-hud --no-video-alerts --no-video-sound\nDefault port 8303. Use tw-0.7+udp://HOST:PORT for 0.7. Set RIVIVE_PASSWORD for private servers. --frames exits after N snapshots."
+                    "Rivive — Rust DDNet client\nUsage: rivive [HOST[:PORT]] [--bindaddr LOCAL_ADDRESS] [--port SOURCE_PORT] [--name NAME] [--skin SKIN] [--skin7 PRESET] [--dummy-skin7 PRESET] [--dummy-name NAME] [--dummy-skin SKIN] [--clan CLAN] [--country N] [--maps DIR | --download] [--no-http] [--no-cache] [--mute] [--info | --headless | --frames N] [--play FILE | --demo-info FILE | --convert-demo6 INPUT.demo OUTPUT.demo [--no-demo-chat] | --render-demo INPUT.demo OUTPUT.mp4]\nVideo options: --video-size WxH --video-fps N --video-speed MULTIPLIER --video-crf 0..51 --video-preset 0..9 --no-video-chat --no-video-hud --no-video-alerts --no-video-sound\nDefault port 8303. Use tw-0.7+udp://HOST:PORT for 0.7. Set RIVIVE_PASSWORD for private servers. --frames exits after N snapshots."
                 );
                 return Ok(());
             }

@@ -16,11 +16,15 @@ const SIZES: [(u32, u32); 5] = [
 const RATES: [u32; 9] = [24, 25, 30, 50, 60, 90, 120, 144, 240];
 #[derive(Default)]
 pub(super) struct Progress {
+    paused: AtomicBool,
     cancelled: AtomicBool,
     percent: AtomicU32,
 }
 impl Progress {
     pub(super) fn update(&self, frames: u64, total: u64) -> Result<()> {
+        while self.paused.load(Relaxed) && !self.cancelled.load(Relaxed) {
+            std::thread::park();
+        }
         ensure!(!self.cancelled.load(Relaxed), "cancelled");
         self.percent.store((frames * 100 / total) as u32, Relaxed);
         Ok(())
@@ -59,6 +63,7 @@ pub(in crate::desktop) struct Dialog {
     size: usize,
     options: Settings,
     selected: usize,
+    speed: f64,
     hud: bool,
     chat: bool,
     alerts: bool,
@@ -88,6 +93,7 @@ impl Drop for Dialog {
     fn drop(&mut self) {
         if let Some(job) = self.job.take() {
             self.progress.cancelled.store(true, Relaxed);
+            job.thread().unpark();
             let _ = job.join();
         }
     }
@@ -106,6 +112,7 @@ impl Dialog {
             size: 2,
             options: app.video,
             selected: 0,
+            speed: 1.,
             hud: app.hud.cl_video_showhud != 0,
             chat: app.hud.cl_video_showchat != 0,
             alerts: app.hud.cl_video_show_important_alerts != 0,
@@ -140,6 +147,7 @@ impl Dialog {
         hud.cl_video_show_important_alerts = self.alerts.into();
         hud.cl_video_sound_enable = self.sound.into();
         let options = Options {
+            speed: Some(self.speed),
             size: Some(SIZES[self.size]),
             live: Some(Live {
                 progress: self.progress.clone(),
@@ -188,6 +196,7 @@ impl Dialog {
             4 => self.chat = !self.chat,
             5 => self.sound = !self.sound,
             6 => self.alerts = !self.alerts,
+            7 => self.speed = demos::speed(self.speed, up),
             _ => unreachable!(),
         }
     }
@@ -256,13 +265,37 @@ impl Dialog {
             }
             return !cancel && !k.enter();
         }
-        if self.job.is_some() {
+        if let Some(job) = &self.job {
             if cancel {
                 self.progress.cancelled.store(true, Relaxed);
+                job.thread().unpark();
             }
             let n = self.progress.percent.load(Relaxed);
+            let paused = self.progress.paused.load(Relaxed);
+            if n < 100 && !cancel && !self.progress.cancelled.load(Relaxed) {
+                let caption = if paused {
+                    tr("Resume", "Продолжить")
+                } else {
+                    tr("Pause", "Пауза")
+                };
+                if button(
+                    k,
+                    c,
+                    Rect::new(415., 387., 194., 32.),
+                    caption,
+                    mouse,
+                    false,
+                ) || k.pressed(KeyCode::Space)
+                    || k.enter()
+                {
+                    self.progress.paused.store(!paused, Relaxed);
+                    job.thread().unpark();
+                }
+            }
             let label = if self.progress.cancelled.load(Relaxed) {
                 tr("Cancelling…", "Останавливаем…")
+            } else if paused {
+                tr("Paused", "Пауза")
             } else if n == 100 {
                 tr("Finalizing…", "Сохранение…")
             } else {
@@ -307,8 +340,10 @@ impl Dialog {
             let dy = isize::from(
                 k.pressed(KeyCode::ArrowDown) || k.pressed(KeyCode::Tab) || k.wheel < 0.,
             ) - isize::from(k.pressed(KeyCode::ArrowUp) || k.wheel > 0.);
-            self.selected = (self.selected as isize + dy).rem_euclid(7) as usize;
-            if k.pressed(KeyCode::ArrowLeft)
+            self.selected = (self.selected as isize + dy).rem_euclid(8) as usize;
+            if k.pressed(KeyCode::Space) && self.selected == 7 {
+                self.progress.paused.fetch_xor(true, Relaxed);
+            } else if k.pressed(KeyCode::ArrowLeft)
                 || k.pressed(KeyCode::ArrowRight)
                 || k.pressed(KeyCode::Space)
             {
@@ -397,9 +432,43 @@ impl Dialog {
                 }
             }
         }
-        if self.error.is_empty() {
-            c.outlined(tr("FFmpeg required", "Нужен FFmpeg"), 203., 437., 15, WHITE);
-        } else {
+        let paused = self.progress.paused.load(Relaxed);
+        if self.selected == 7 && !self.editing {
+            c.rounded(Rect::new(200., 418., 300., 26.), 4., WHITE.with_alpha(0.18));
+        }
+        for (i, icon) in [ui::Icon::Back, ui::Icon::Pause, ui::Icon::Forward]
+            .into_iter()
+            .enumerate()
+        {
+            let rect = Rect::new(200. + 30. * i as f32, 419., 24., 24.);
+            let hot = rect.contains(mouse);
+            c.rounded(
+                rect,
+                4.,
+                WHITE.with_alpha(if hot || i == 1 && paused { 0.72 } else { 0.36 }),
+            );
+            icon.draw(c, vec2(rect.x + 12., rect.y + 12.), 15, WHITE);
+            if hot && k.clicked() {
+                self.selected = 7;
+                if i == 1 {
+                    self.progress.paused.fetch_xor(true, Relaxed);
+                } else {
+                    self.adjust(7, i == 2);
+                }
+            }
+        }
+        let label = format!(
+            "{}: ×{}{}",
+            tr("Speed", "Скорость"),
+            self.speed,
+            if paused {
+                tr(" (paused)", " (пауза)")
+            } else {
+                ""
+            }
+        );
+        c.outlined(&label, 292., 437., 15, WHITE);
+        if !self.error.is_empty() {
             dialog::line(c, &self.error, 464., 15, PINK);
         }
         if (dialog::action(c, dialog::RIGHT, mouse, tr("Render MP4", "Создать MP4")) && k.clicked()

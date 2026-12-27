@@ -783,9 +783,10 @@ impl App {
         let now = Instant::now();
         c.poll_weapon_feedback(now);
         self.controls.multi.update(c, &self.keys, now)?;
+        let sync = self.controls.synced_camera(c, &self.keys.camera);
         self.controls
             .motion
-            .advance(c, &self.keys, self.controls.icons);
+            .advance(c, &self.keys, self.controls.icons, sync);
         // Vanilla initially sends the previous aim as a free-view position.
         // Apply the server's view change even with the console or Esc menu open.
         if !self.controls.spec_lock

@@ -217,7 +217,7 @@ impl Snapshot {
     }
     /// UUID registration numbers belong to a single snapshot. Cache the
     /// frequent per-tee lookups and address their objects directly by id.
-    fn kind(&self, uuid: Uuid) -> Option<i32> {
+    pub(crate) fn kind(&self, uuid: Uuid) -> Option<i32> {
         let find = || {
             self.objects(0).find_map(|(kind, v)| {
                 ((0x4000..=0x7fff).contains(&kind)

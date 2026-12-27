@@ -68,6 +68,8 @@ impl Client {
         } else {
             self.snapshot().context("no snapshot")?
         };
+        let camera_frame = s.with_demo_camera(self.demo_camera);
+        let s = camera_frame.as_ref().unwrap_or(s);
         let data = self.raw_map.as_deref().context("map data unavailable")?;
         let mut writer = if seven {
             Recorder::create_as(path, &self.map_name, data, s, false, true)?
@@ -533,11 +535,26 @@ impl Client {
         } else {
             None
         };
-        let result = self.race_snapshot(native.as_ref());
+        let legacy = if (!seven && (replay || self.automatic.recording() || self.race_recording()))
+            || self.recorder.as_ref().is_some_and(|rec| !rec.seven)
+        {
+            self.history
+                .latest()
+                .and_then(|s| s.with_demo_camera(self.demo_camera))
+        } else {
+            None
+        };
+        let native = native.map(|s| s.with_demo_camera(self.demo_camera).unwrap_or(s));
+        let recorded = if seven {
+            native.as_ref()
+        } else {
+            legacy.as_ref()
+        };
+        let result = self.race_snapshot(recorded);
         self.race_result(result);
-        let result = self.auto_snapshot(native.as_ref());
+        let result = self.auto_snapshot(recorded);
         self.auto_result(result);
-        if replay && let Some(s) = native.as_ref().or_else(|| self.history.latest()) {
+        if replay && let Some(s) = recorded.or_else(|| self.history.latest()) {
             self.replay
                 .push(s, self.demo_state(seven), self.config.replay_length);
         }
@@ -545,7 +562,7 @@ impl Client {
             let result = rec.snapshot(if rec.seven {
                 native.as_ref().expect("native recorder")
             } else {
-                s
+                legacy.as_ref().unwrap_or(s)
             });
             self.record_result(result);
         }

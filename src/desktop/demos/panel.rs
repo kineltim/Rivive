@@ -174,8 +174,7 @@ impl App {
         } else if click(shortcuts) {
             self.options.cl_demo_keyboard_shortcuts ^= 1;
         } else if click(control(area, 525.)) {
-            self.controls
-                .lock_view(self.client.as_mut().unwrap(), !self.controls.spec_lock)?;
+            self.toggle_auto_camera();
         } else if click(video_button(area)) {
             let cmd = if self.recorder.active() {
                 "stop_video"
@@ -381,10 +380,18 @@ impl Panel {
             (
                 control(area, 525.),
                 Icon::Camera,
-                !app.controls.spec_lock,
-                tr("Toggle camera lock", "Закрепить камеру"),
+                !app.controls.manual_zoom,
+                tr("Toggle auto camera", "Автоматическая камера"),
             ),
         ] {
+            if matches!(icon, Icon::Camera)
+                && app
+                    .controls
+                    .camera_info(app.active_client(), &app.keys.camera)
+                    .is_none()
+            {
+                continue;
+            }
             button_icon(c, b, m, icon, on);
             if !app.keys.overlay_open() && self.cut.is_none() && b.contains(m) {
                 let width = c.width(hint, 15) + 20.;
