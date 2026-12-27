@@ -150,6 +150,8 @@ impl MenuCamera {
             3 + app.options.ui_settings_page as usize
         } else if app.library.is_some() {
             1
+        } else if app.news_scroll.is_some() {
+            2
         } else if app.practice.is_some() {
             16
         } else if !app.browsing {

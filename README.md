@@ -1,4 +1,6 @@
-# Rivive 0.10.51
+# Rivive 0.10.51 (альфа-тест)
+
+**Клиент проходит альфа-тестирование.** Возможны ошибки в игре, интерфейсе и совместимости с серверами. Новости Rivive доступны в главном меню по клавише `N`.
 
 [Скачать для Windows x64 (.zip)](https://github.com/kineltim/Rivive/releases/latest/download/rivive-windows-x64.zip) | [Скачать для Linux x64 (.tar.gz)](https://github.com/kineltim/Rivive/releases/latest/download/rivive-linux-x64.tar.gz) | [Все выпуски и SHA-256](https://github.com/kineltim/Rivive/releases)
 

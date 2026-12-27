@@ -10,7 +10,14 @@ pub(super) struct List {
 }
 
 impl App {
-    pub(super) fn bindings_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
+    pub(super) fn bindings_page(
+        &mut self,
+        r: &Renderer,
+        m: Vec2,
+        left: f32,
+        right: f32,
+        editing_number: bool,
+    ) {
         if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 {
             self.settings.sub = 1;
             self.keys.reset();
@@ -33,7 +40,7 @@ impl App {
             self.selected = true;
         }
         let before = list.query.clone();
-        if self.settings.number.is_none() {
+        if !editing_number {
             self.keys.edit(&mut list.query, 48, &mut self.selected);
         }
         let clear = Rect::new(search.x + search.w - 24., 660., 24., 24.);

@@ -1,0 +1,16 @@
+|Rivive news|
+Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
+
+|Tutorial|
+The Tutorial button picks a server by latency and available player slots. Hold Shift while clicking to play locally. Local play requires DDNet-Server and Tutorial.map.
+
+|Demos and video|
+Press F3 to open the library. F2 now renames both recordings and folders. Only empty folders can be deleted.
+Select a demo and press F4 to create an MP4. Choose a filename, resolution and frame rate. Export requires FFmpeg.
+
+|Ghosts and voting|
+Press G to find a run by player name. Enter toggles playback for that ghost. Tab filters the list to active ghosts.
+After signing in to RCON, press V to add, remove or force vote options.
+
+|Windows and Linux builds|
+Both archives and their SHA-256 checksums are available under Releases on GitHub. You need a Vulkan driver to play.

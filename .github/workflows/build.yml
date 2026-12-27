@@ -93,8 +93,10 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Rivive ${GITHUB_REF_NAME#v}" \
-            --notes 'Распакуйте архив для своей системы. Для графики нужен драйвер с поддержкой Vulkan.
+            --title "Rivive ${GITHUB_REF_NAME#v} (альфа-тест)" \
+            --notes '**Альфа-тест.** Клиент в разработке. Возможны ошибки и неполная совместимость с DDNet.
+
+          Распакуйте архив для своей системы. Для графики нужен драйвер с поддержкой Vulkan.
 
           * **Windows x64:** запустите `Rivive/rivive.exe`. Если отсутствует `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
           * **Linux x64:** запустите `./Rivive/rivive`. Нужны glibc, ALSA, libudev, D-Bus и загрузчик Vulkan.

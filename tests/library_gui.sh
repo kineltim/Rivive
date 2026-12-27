@@ -48,6 +48,14 @@ press() { xdotool key "$1"; sleep .22; }
 click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
 press F8
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-alpha.png"; fi
+press n
+sleep .6
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-news.png"; fi
+press Escape
+press Escape
+kill -0 "$game"
+press Escape
 press F3
 sleep .5
 press Return
@@ -127,6 +135,7 @@ wait "$game"
 python3 - <<'PY'
 import json
 prefs=json.load(open("cfg/rivive/settings.json"))
+assert prefs['ui_unread_news']==0 and prefs['rivive_news_revision'] and 'ddnet_news' not in prefs
 assert [prefs[k] for k in ("br_demo_sort","br_demo_sort_order","br_demo_fetch_info")]==[1,1,1]
 PY
 GUI

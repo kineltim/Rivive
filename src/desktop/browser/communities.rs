@@ -36,7 +36,6 @@ impl Default for Tag {
 }
 #[derive(Default)]
 struct Directory {
-    news: String,
     icons: Vec<icons::Spec>,
     location: Location,
     servers: BTreeMap<SocketAddr, Arc<Tag>>,
@@ -47,11 +46,6 @@ impl Directory {
         ensure!(bytes.len() as u64 <= LIMIT, "community directory too large");
         let root: Value = serde_json::from_slice(bytes)?;
         let mut dir = Self {
-            news: root["news"]
-                .as_str()
-                .filter(|s| s.len() <= 32768)
-                .unwrap_or_default()
-                .to_owned(),
             location: Location::parse(root["location"].as_str().unwrap_or("")),
             ..Default::default()
         };
@@ -167,8 +161,6 @@ impl Directory {
 type Exclusions = BTreeMap<String, BTreeSet<String>>;
 #[derive(Default)]
 pub struct Groups {
-    pub news: String,
-    pub news_changed: bool,
     pub icons: icons::Icons,
     directory: Directory,
     pending: Option<Receiver<Result<Directory>>>,
@@ -238,10 +230,6 @@ impl Groups {
         }
         self.pending = None;
         if let Ok(Ok(dir)) = result {
-            if !dir.news.is_empty() && dir.news != self.news {
-                self.news_changed = true;
-                self.news.clone_from(&dir.news);
-            }
             self.icons.start(
                 &dir.icons,
                 self.cache
@@ -399,11 +387,6 @@ impl Groups {
         Ok(())
     }
     pub fn load(&mut self, v: &Value) {
-        self.news = v["ddnet_news"]
-            .as_str()
-            .filter(|s| s.len() <= 32768)
-            .unwrap_or_default()
-            .to_owned();
         self.reset();
         self.favorites.clear();
         let data = &v["browser_groups"];
@@ -442,7 +425,6 @@ impl Groups {
         }
     }
     pub fn save(&self, v: &mut Value) {
-        v["ddnet_news"] = json!(self.news);
         v["browser_groups"] = json!({"favorites":self.favorites,"hidden":self.hidden,"countries":self.regions,"types":self.types});
     }
     // Counts and selectable values are recalculated on changes, never in the draw loop.
@@ -648,22 +630,6 @@ mod tests {
         assert_eq!(b.filtered, [3]);
         b.reset_filters();
         assert_eq!(b.filtered.len(), 6);
-    }
-    #[test]
-    fn news_only_marks_changes_after_reload() {
-        let mut groups = Groups::default();
-        for expected in [true, false] {
-            let (tx, rx) = mpsc::channel();
-            groups.pending = Some(rx);
-            tx.send(Directory::parse(&directory())).unwrap();
-            groups.poll();
-            assert_eq!(groups.news_changed, expected);
-            assert_eq!(groups.news, "New maps");
-            let mut profile = json!({});
-            groups.save(&mut profile);
-            groups = Groups::default();
-            groups.load(&profile);
-        }
     }
     #[test]
     fn delayed_directory_keeps_selection_and_roster() {

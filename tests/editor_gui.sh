@@ -96,5 +96,6 @@ press ctrl+d
 sleep .3
 press Escape
 press Escape
+press Return
 wait "$game"
 GUI

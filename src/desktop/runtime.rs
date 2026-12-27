@@ -56,7 +56,7 @@ impl Session {
         let window = Arc::new(
             event_loop.create_window(
                 Window::default_attributes()
-                    .with_title("Rivive - DDNet Rust (Vulkan)")
+                    .with_title("Rivive - DDNet Rust (Vulkan) - Alpha")
                     .with_inner_size(LogicalSize::new(1280, 800))
                     .with_min_inner_size(LogicalSize::new(480, 320)),
             )?,

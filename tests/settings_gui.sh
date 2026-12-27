@@ -226,7 +226,8 @@ xdotool key ctrl+d; sleep .8
 test ! -d "$dir"
 snap post
 xdotool key Escape; sleep .45
-if kill -0 "$game" 2>/dev/null; then xdotool key Escape; fi
+if kill -0 "$game" 2>/dev/null; then xdotool key q; sleep .4; fi
+if kill -0 "$game" 2>/dev/null; then xdotool key Return; fi
 wait "$game"
 trap - EXIT
 settings="$HOME/cfg/rivive/settings.json"

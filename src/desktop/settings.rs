@@ -220,7 +220,9 @@ impl App {
             self.selected = false;
             return;
         }
-        if self.settings.number.is_some() {
+        // Enter may share a frame with the last digit. Only the original field owns it.
+        let editing_number = self.settings.number.is_some();
+        if editing_number {
             self.keys
                 .edit(&mut self.settings.draft, 11, &mut self.selected);
             if (self.keys.enter()
@@ -339,7 +341,7 @@ impl App {
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
             3 => self.tee_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
-            5 => self.bindings_page(r, m, left + 24., sidebar - 24.),
+            5 => self.bindings_page(r, m, left + 24., sidebar - 24., editing_number),
             6 => self.graphics_page(r, m, left + 24., sidebar - 24.),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             8 => self.ddnet_page(r, m, left + 24., sidebar - 24.),

@@ -132,8 +132,14 @@ impl App {
             Request::Editor => tr("Editor", "Редактор"),
         };
         let question = match action {
-            Request::Quit => tr("Quit Rivive?", "Выйти из Rivive?"),
-            Request::Restart => tr("Restart Rivive?", "Перезапустить Rivive?"),
+            Request::Quit => tr(
+                "Are you sure that you want to quit?",
+                "Вы уверены, что хотите выйти?",
+            ),
+            Request::Restart => tr(
+                "Are you sure that you want to restart?",
+                "Вы уверены, что хотите перезапустить клиент?",
+            ),
             Request::Disconnect => tr("Disconnect from the server?", "Отключиться от сервера?"),
             Request::Dummy => tr("Disconnect Dummy?", "Отключить Dummy?"),
             Request::SwitchServer { .. } => tr("Change server?", "Сменить сервер?"),

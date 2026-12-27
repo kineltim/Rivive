@@ -60,6 +60,9 @@ impl Preferences {
         let v = &self.0;
         app.hud.load(v);
         app.options.load(v);
+        if v["rivive_news_revision"].as_u64() != Some(super::ui::news::revision()) {
+            app.options.ui_unread_news = 1;
+        }
         if let Some(seed) = v["cl_timeout_seed"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() < 64 && !s.chars().any(char::is_control))
@@ -284,6 +287,8 @@ impl Preferences {
     fn collect(app: &App, v: &mut Value) {
         app.hud.save(v);
         app.options.save(v);
+        v.as_object_mut().unwrap().remove("ddnet_news");
+        v["rivive_news_revision"] = json!(super::ui::news::revision());
         v["cl_map_download_url"] = json!(app.config.map_download.base());
         app.packs.save(v);
         v["cl_menu_map"] = json!(app.menu_theme.name);
@@ -471,6 +476,21 @@ impl Preferences {
 mod tests {
     use super::*;
     use crate::desktop::*;
+    #[test]
+    fn rivive_news_tracks_the_bundled_edition_instead_of_community_updates() {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        let mut profile = json!({"ddnet_news":"Old feed","ui_unread_news":0});
+        Preferences(profile.clone()).apply(&mut a);
+        assert_eq!(a.options.ui_unread_news, 1);
+        a.options.ui_unread_news = 0;
+        Preferences::collect(&a, &mut profile);
+        assert!(profile.get("ddnet_news").is_none());
+        Preferences(profile.clone()).apply(&mut a);
+        assert_eq!(a.options.ui_unread_news, 0);
+        profile["rivive_news_revision"] = json!(0);
+        Preferences(profile).apply(&mut a);
+        assert_eq!(a.options.ui_unread_news, 1);
+    }
     #[test]
     fn wide_zoom_survives_restart_with_its_limit() -> Result<()> {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);

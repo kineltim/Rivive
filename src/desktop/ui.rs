@@ -2,6 +2,7 @@ mod communities;
 pub(super) mod dialog;
 mod friends;
 mod navigation;
+pub(super) mod news;
 mod server_list;
 use super::*;
 pub(super) use navigation::{Icon, icon};
@@ -110,7 +111,15 @@ impl Renderer {
         let left = 512. - edge;
         let right = 512. + edge;
         for (i, (x, width, glyph)) in [
-            (left, 40., Icon::Home),
+            (
+                left,
+                40.,
+                if app.options.ui_unread_news != 0 {
+                    Icon::News
+                } else {
+                    Icon::Home
+                },
+            ),
             (left + 52., 90., Icon::Internet),
             (left + 142., 90., Icon::Lan),
             (left + 232., 90., Icon::Star),
@@ -124,7 +133,9 @@ impl Renderer {
         {
             let r = Rect::new(x, 12., width, 28.);
             let hot = r.contains(mouse);
-            let active = if app.library.is_some() {
+            let active = if app.news_scroll.is_some() {
+                false
+            } else if app.library.is_some() {
                 i == 4
             } else if app.start_settings {
                 i == 6
@@ -134,13 +145,17 @@ impl Renderer {
             self.canvas.rounded(
                 r,
                 8.,
-                BLACK.with_alpha(if active {
-                    0.5
-                } else if hot {
-                    0.38
+                if i == 0 && app.options.ui_unread_news != 0 {
+                    Color::from_hex(0x00ff00).with_alpha(if hot { 0.5 } else { 0.25 })
                 } else {
-                    0.25
-                }),
+                    BLACK.with_alpha(if active {
+                        0.5
+                    } else if hot {
+                        0.38
+                    } else {
+                        0.25
+                    })
+                },
             );
             icon(&self.canvas, glyph, vec2(x + width * 0.5, 26.));
             if hot && app.keys.clicked() {
@@ -148,6 +163,7 @@ impl Renderer {
                     return true;
                 }
                 app.start_settings = false;
+                app.news_scroll = None;
                 app.library = None;
                 app.browsing = false;
                 app.field = None;
@@ -188,44 +204,8 @@ impl Renderer {
             )
         };
         if app.news_scroll.is_some() {
-            app.browser.poll();
-            app.browser.groups.news_changed = false;
-            app.options.ui_unread_news = 0;
-            c.rounded(
-                Rect::new(12., 42., 1000., 666.),
-                12.,
-                BLACK.with_alpha(0.55),
-            );
-            if button(
-                &app.keys,
-                c,
-                Rect::new(15., 10., 112., 30.),
-                tr("Back", "Назад"),
-                m,
-                false,
-            ) || app.keys.pressed(KeyCode::Escape)
-            {
-                app.news_scroll = None;
-                return true;
-            }
-            let groups = &app.browser.groups;
-            let content = if !groups.news.is_empty() {
-                groups.news.as_str()
-            } else if groups.loading() {
-                tr("Loading news…", "Загрузка новостей…")
-            } else {
-                tr("News unavailable", "Новости недоступны")
-            };
-            let lines = content
-                .lines()
-                .flat_map(|line| chat::wrap(line, 920., |s| c.width(s, 18)))
-                .collect::<Vec<_>>();
-            let offset = app.news_scroll.as_mut().unwrap();
-            *offset = offset
-                .saturating_add_signed(-(app.keys.wheel * 3.) as isize)
-                .min(lines.len().saturating_sub(24));
-            for (i, line) in lines.iter().skip(*offset).take(24).enumerate() {
-                c.outlined(line, 46., 84. + i as f32 * 26., 18, WHITE);
+            if !self.menu_bar(app, m) {
+                news::show(c, app);
             }
             return true;
         }
@@ -235,7 +215,10 @@ impl Renderer {
                 || app.keys.pressed(KeyCode::F7));
         art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
         let edge = (360. * c.size.x / c.size.y).max(512.);
-        let version = concat!("Rivive ", env!("CARGO_PKG_VERSION"));
+        let version = tr(
+            concat!("Rivive ", env!("CARGO_PKG_VERSION"), " (Alpha)"),
+            concat!("Rivive ", env!("CARGO_PKG_VERSION"), " (альфа-тест)"),
+        );
         if !quick {
             c.outlined(
                 version,
@@ -257,7 +240,7 @@ impl Renderer {
             }
             for (i, (label, url)) in [
                 (tr("News", "Новости"), ""),
-                (tr("Website", "Сайт"), "https://ddnet.org/"),
+                (tr("Website", "Сайт"), "https://github.com/kineltim/Rivive"),
                 (tr("Tutorial", "Обучение"), ""),
                 (tr("Learn", "Вики"), "https://wiki.ddnet.org/"),
                 ("Discord", "https://ddnet.org/discord"),
@@ -284,7 +267,6 @@ impl Renderer {
                     && (hot && app.keys.clicked() || i == 0 && app.keys.pressed(KeyCode::KeyN))
                 {
                     if i == 0 {
-                        app.browser.groups.refresh();
                         app.news_scroll = Some(0);
                     } else if i == 2 {
                         app.start_tutorial();
@@ -348,10 +330,11 @@ impl Renderer {
             app.field = None;
         }
         let shortcuts = app.field.is_none();
-        if clicked == Some(5)
-            || app.keys.pressed(KeyCode::Escape)
-            || shortcuts && app.keys.pressed(KeyCode::KeyQ)
-        {
+        if app.keys.pressed(KeyCode::Escape) {
+            app.confirm_switch(confirmation::Request::Quit);
+            return true;
+        }
+        if clicked == Some(5) || shortcuts && app.keys.pressed(KeyCode::KeyQ) {
             return false;
         }
         if clicked == Some(4) || shortcuts && app.keys.pressed(KeyCode::KeyS) {
@@ -834,9 +817,6 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     let tr = language(app.ru);
     let b = &mut app.browser;
     b.poll();
-    if std::mem::take(&mut b.groups.news_changed) {
-        app.options.ui_unread_news = 1;
-    }
     b.update_ranks(&app.config.name);
     b.groups.icons.upload(canvas);
     if b.groups.open {

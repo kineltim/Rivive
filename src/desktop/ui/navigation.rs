@@ -4,6 +4,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(in crate::desktop) enum Icon {
     Home,
+    News,
     Internet,
     Lan,
     Star,
@@ -41,6 +42,7 @@ impl Icon {
         use Icon::*;
         let glyph = match self {
             Home => "\u{f015}",
+            News => "\u{f1ea}",
             Internet => "\u{f57d}",
             Lan => "\u{f6ff}",
             Star => "\u{f005}",

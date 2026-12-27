@@ -151,7 +151,7 @@ fn main() -> Result<()> {
             }
             "-V" | "--version" => {
                 println!(
-                    "Rivive {} (DDNet 20.4, protocols 0.6 and 0.7, {})",
+                    "Rivive {} (Alpha, DDNet 20.4, protocols 0.6 and 0.7, {})",
                     env!("CARGO_PKG_VERSION"),
                     if cfg!(feature = "desktop") {
                         "Vulkan"
