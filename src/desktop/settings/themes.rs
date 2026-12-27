@@ -1,13 +1,14 @@
 use super::*;
-use anyhow::{bail, ensure};
+use anyhow::ensure;
 use chrono::{Datelike, Timelike};
 use std::io::BufReader;
 use std::path::PathBuf;
 
 fn custom_icon(c: &Canvas, name: &str) -> Option<Texture> {
-    if matches!(name, "" | "auto" | "rand") || !valid(name) {
+    if !valid(name) {
         return None;
     }
+    let name = if name.is_empty() { "none" } else { name };
     let path = directory().ok()?.join(format!("{name}.png"));
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
@@ -28,12 +29,11 @@ fn custom_icon(c: &Canvas, name: &str) -> Option<Texture> {
 
 fn theme_icon(c: &Canvas, name: &str, icon: Option<&Texture>, x: f32, y: f32) {
     if let Some(texture) = icon {
-        let scale = (24. / texture.size.x).min(16. / texture.size.y);
         c.sprite(
             texture,
             Rect::new(0., 0., texture.size.x, texture.size.y),
             vec2(x + 12., y + 8.),
-            texture.size * scale,
+            vec2(33.6, 16.8),
             0.,
             false,
             WHITE,
@@ -220,38 +220,76 @@ fn variants(base: &str, hour: u32) -> [String; 3] {
     };
     [format!("{base}_{a}"), base.into(), format!("{base}_{b}")]
 }
-fn list() -> Vec<String> {
-    let mut keys = vec!["auto".into(), "rand".into(), String::new()];
-    let mut add = |name: &str| {
-        let key = name
-            .strip_suffix("_day")
-            .or_else(|| name.strip_suffix("_night"))
-            .unwrap_or(name);
-        if valid(key) && !keys.iter().any(|s| s == key) {
-            keys.push(key.into());
+#[derive(Default)]
+struct Choice {
+    name: String,
+    day: bool,
+    night: bool,
+}
+impl Choice {
+    fn label(&self, ru: bool) -> std::borrow::Cow<'_, str> {
+        let tr = language(ru);
+        match self.name.as_str() {
+            "" => tr("(none)", "(нет)").into(),
+            "auto" => tr("(seasons)", "(по сезону)").into(),
+            "rand" => tr("(random)", "(случайная)").into(),
+            name if self.day != self.night => {
+                let part = if self.day {
+                    tr("day", "день")
+                } else {
+                    tr("night", "ночь")
+                };
+                format!("{name} ({part})").into()
+            }
+            name => name.into(),
         }
-    };
+    }
+}
+fn add_map(keys: &mut std::collections::BTreeMap<String, Choice>, name: &str) {
+    let key = name
+        .strip_suffix("_day")
+        .or_else(|| name.strip_suffix("_night"))
+        .unwrap_or(name);
+    if !valid(key) || matches!(key, "" | "none" | "auto" | "rand") {
+        return;
+    }
+    let choice = keys.entry(key.to_owned()).or_insert_with(|| Choice {
+        name: key.into(),
+        ..Default::default()
+    });
+    choice.day |= name.ends_with("_day");
+    choice.night |= name.ends_with("_night");
+}
+fn list() -> Vec<Choice> {
+    let mut keys = std::collections::BTreeMap::new();
     for (name, _) in assets::THEMES {
-        add(name);
+        add_map(&mut keys, name);
     }
     if let Ok(dir) = directory()
         && let Ok(entries) = std::fs::read_dir(dir)
     {
         for entry in entries.flatten().take(512) {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "map")
+            if entry.file_type().is_ok_and(|kind| kind.is_file())
+                && path.extension().is_some_and(|ext| ext == "map")
                 && let Some(s) = path.file_stem().and_then(|s| s.to_str())
             {
-                add(s);
+                add_map(&mut keys, s);
             }
         }
     }
-    keys[3..].sort();
-    keys
+    ["", "auto", "rand"]
+        .into_iter()
+        .map(|name| Choice {
+            name: name.into(),
+            ..Default::default()
+        })
+        .chain(keys.into_values())
+        .collect()
 }
 pub(in crate::desktop) struct Theme {
     pub(in crate::desktop) name: String,
-    choices: Vec<String>,
+    choices: Vec<Choice>,
     dirty: bool,
 }
 impl Default for Theme {
@@ -279,18 +317,24 @@ impl Theme {
             "rand" => {
                 &self.choices
                     [3 + (uuid::Uuid::new_v4().as_u128() as usize % (self.choices.len() - 3))]
+                    .name
             }
             n => n,
         };
+        let mut failure = None;
         for key in variants(base, now.hour()) {
             if let Ok(dir) = directory() {
                 let path = dir.join(format!("{key}.map"));
                 if path.exists() {
-                    let bytes = editor::read(&path)?;
-                    let scene = Scene::load(c, &bytes)?;
-                    ensure!(scene.has_art(), "No visible map layers");
-                    camera.load(&bytes);
-                    return Ok(Some(scene));
+                    match editor::read(&path).and_then(|bytes| {
+                        let scene = Scene::load(c, &bytes)?;
+                        ensure!(scene.has_art(), "No visible map layers");
+                        camera.load(&bytes);
+                        Ok(scene)
+                    }) {
+                        Ok(scene) => return Ok(Some(scene)),
+                        Err(e) => failure = Some(e.context(format!("{key}.map"))),
+                    }
                 }
             }
             if let Some((_, data)) = assets::THEMES.iter().find(|(name, _)| *name == key) {
@@ -299,7 +343,7 @@ impl Theme {
                 return Ok(Some(scene));
             }
         }
-        bail!("Unknown menu theme '{base}'")
+        Err(failure.unwrap_or_else(|| anyhow::anyhow!("Unknown menu theme '{base}'")))
     }
     pub(in crate::desktop) fn update(&mut self, renderer: &mut Renderer) -> Result<()> {
         if self.dirty {
@@ -307,6 +351,8 @@ impl Theme {
             if self.choices.is_empty() {
                 self.choices = list();
             }
+            renderer.theme = None;
+            renderer.menu_camera = MenuCamera::default();
             renderer.theme = self.load(&renderer.canvas, &mut renderer.menu_camera)?;
         }
         Ok(())
@@ -328,12 +374,13 @@ impl App {
             16,
             WHITE,
         );
-        let order = || [2, 0, 1].into_iter().chain(3..theme.choices.len());
         let total = theme.choices.len() as f32 * 24.;
         let max = (total - area.h).max(0.);
         let scroll = &mut self.settings.theme_scroll;
-        let current = order()
-            .position(|i| theme.choices[i] == theme.name)
+        let current = theme
+            .choices
+            .iter()
+            .position(|choice| choice.name == theme.name)
             .unwrap_or(0);
         let mut next = current;
         if self.settings.number.is_none() {
@@ -348,9 +395,7 @@ impl App {
             }
         }
         if next != current {
-            theme
-                .name
-                .clone_from(&theme.choices[order().nth(next).unwrap()]);
+            theme.name.clone_from(&theme.choices[next].name);
             theme.dirty = true;
             self.settings.error.clear();
         }
@@ -394,8 +439,8 @@ impl App {
         if self.keys.pressed(KeyCode::F5) {
             self.settings.theme_icons.clear();
         }
-        for (i, index) in order().enumerate() {
-            let name = &theme.choices[index];
+        for (i, choice) in theme.choices.iter().enumerate() {
+            let name = &choice.name;
             let b = Rect::new(area.x, area.y + i as f32 * 24. - *scroll, area.w - 24., 24.);
             if b.y + b.h <= area.y || b.y >= area.y + area.h {
                 continue;
@@ -418,14 +463,9 @@ impl App {
                 icons.insert(name.clone(), custom_icon(c, name));
             }
             theme_icon(c, name, icons[name].as_ref(), b.x + 12., b.y + 4.);
-            let label = match name.as_str() {
-                "" => tr("(none)", "(нет)"),
-                "auto" => tr("(seasons)", "(по сезону)"),
-                "rand" => tr("(random)", "(случайная)"),
-                _ => name,
-            };
+            let label = choice.label(self.ru);
             c.outlined(
-                &fit(c, label, b.w - 54., 16),
+                &fit(c, &label, b.w - 54., 16),
                 b.x + 48.,
                 b.y + 18.,
                 16,
@@ -461,11 +501,11 @@ impl App {
                 let current = theme
                     .choices
                     .iter()
-                    .position(|k| k == &theme.name)
+                    .position(|k| k.name == theme.name)
                     .unwrap_or_default();
                 let next =
                     (current as isize + step).rem_euclid(theme.choices.len() as isize) as usize;
-                theme.name.clone_from(&theme.choices[next]);
+                theme.name.clone_from(&theme.choices[next].name);
                 theme.dirty = true;
                 self.settings.error.clear();
             }
@@ -494,6 +534,7 @@ impl App {
         ) || self.keys.pressed(KeyCode::F5)
         {
             theme.choices = list();
+            self.settings.theme_icons.clear();
             theme.dirty = true;
             self.settings.error.clear();
         }
@@ -502,6 +543,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn variants_share_one_row_and_reserved_names_are_ignored() {
+        let mut keys = std::collections::BTreeMap::new();
+        for file in [
+            "none",
+            "rand_day",
+            "auto_night",
+            "_day",
+            "plain",
+            "dawn_day",
+            "dark_night",
+            "both_night",
+            "both",
+            "both_day",
+        ] {
+            add_map(&mut keys, file);
+        }
+        assert_eq!(keys.len(), 4);
+        assert_eq!(keys["plain"].label(false), "plain");
+        assert_eq!(keys["dawn"].label(false), "dawn (day)");
+        assert_eq!(keys["dark"].label(true), "dark (ночь)");
+        assert_eq!(keys["both"].label(false), "both");
+    }
     #[test]
     fn theme_variants_and_paths() -> Result<()> {
         assert_eq!(season(1, 1), "newyear");

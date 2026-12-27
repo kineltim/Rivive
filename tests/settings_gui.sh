@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export fixtures="$PWD/assets"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 mkdir -p "${2:-target/settings-gui}"
@@ -69,7 +70,17 @@ xdotool key Page_Down; snap generalextra
 xdotool key Page_Up; sleep .3
 click 258 647
 grep -q '/rivive/themes$' opened
+themes=data/rivive/themes
+cp "$fixtures/themes/winter_day.map" "$themes/zzSnow_day.map"
+cp "$fixtures/countryflags/JP.png" "$themes/zzSnow.png"
+cp "$fixtures/themes/autumn_night.map" "$themes/zzLeaves_night.map"
+cp "$fixtures/themes/newyear.map" "$themes/none.map"
+xdotool key F5; sleep .4
 xdotool key End; snap lasttheme
+cp "$fixtures/themes/winter_night.map" "$themes/zzSnow_night.map"
+cp "$fixtures/countryflags/DE.png" "$themes/zzSnow.png"
+xdotool key F5; snap themepair
+xdotool key Up; snap themenight
 xdotool key Home; sleep .4
 click 156 488; snap notheme
 xdotool key Down; sleep .3
