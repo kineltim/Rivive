@@ -1,0 +1,96 @@
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-22.04
+            binary: rivive
+            archive: rivive-linux-x64.tar.gz
+          - platform: windows
+            runner: windows-2025
+            binary: rivive.exe
+            archive: rivive-windows-x64.zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libdbus-1-dev
+      - name: Build Vulkan client
+        run: cargo build --locked --release --bin rivive
+      - name: Verify version and package
+        shell: bash
+        env:
+          BINARY: ${{ matrix.binary }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          mkdir Rivive
+          cp "target/release/$BINARY" LICENSE.txt assets/credits.txt assets/*-license.txt Rivive/
+          version=$(cargo pkgid --locked -p rivive | sed 's/.*[#@]//')
+          output=$("./Rivive/$BINARY" --version)
+          echo "$output"
+          [[ "$output" == "Rivive $version ("*"Vulkan)"* ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag must match v$version in Cargo.toml"
+            exit 1
+          fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a -tzip "$ARCHIVE" Rivive
+            7z t "$ARCHIVE"
+          else
+            tar -czf "$ARCHIVE" Rivive
+            tar -tzf "$ARCHIVE"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ matrix.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rivive-*
+          merge-multiple: true
+          skip-decompress: true
+      - name: Publish archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(rivive-linux-x64.tar.gz rivive-windows-x64.zip)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Rivive ${GITHUB_REF_NAME#v}" \
+            --notes 'Распакуйте архив для своей системы. Windows x64: запустите `Rivive/rivive.exe`. Linux x64: запустите `./Rivive/rivive`. Нужны драйвер с поддержкой Vulkan и загрузчик Vulkan. В Linux также нужны ALSA, libudev и D-Bus.'
