@@ -10,6 +10,7 @@ pub(super) struct Pending {
 }
 impl App {
     pub(super) fn connection_failed(&mut self, e: anyhow::Error) {
+        let live = self.client.as_ref().is_some_and(|c| c.playback().is_none());
         self.error = format!("{e:#}");
         self.console.error(self.error.clone());
         if self.local.is_some() {
@@ -39,6 +40,28 @@ impl App {
         });
         self.disconnect();
         self.pending = next;
+        if live && self.pending.is_none() {
+            let reason = self.error.to_ascii_lowercase();
+            self.connection_prompt = Some(
+                if [
+                    "wrong password",
+                    "password incorrect",
+                    "incorrect password",
+                    "invalid password",
+                    "password required",
+                ]
+                .iter()
+                .any(|s| reason.contains(s))
+                {
+                    ui::dialog::Prompt::Incorrect
+                } else {
+                    ui::dialog::Prompt::Disconnected
+                },
+            );
+            self.field = None;
+            self.selected = false;
+            self.keys.reset();
+        }
     }
     pub(super) fn retry_now(&mut self) -> Result<()> {
         let pending = self.pending.take().context("no pending connection")?;
@@ -164,6 +187,8 @@ mod tests {
         app.client = Some(Client::connect(peer, app.config.clone())?);
         app.connection_failed(anyhow::anyhow!("wrong password"));
         assert!(app.pending.is_none());
+        assert_eq!(app.connection_prompt, Some(ui::dialog::Prompt::Incorrect));
+        assert!(app.config.password.is_empty());
         Ok(())
     }
 }

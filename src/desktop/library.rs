@@ -608,7 +608,6 @@ impl Library {
         }
         if let Some(&index) = self.indices.get(self.row)
             && self.job.is_none()
-            && !self.entries[index].folder
         {
             let rename = action(Rect::new(right - 164., 672., 70., 24.), "\u{f303}")
                 || k.pressed(KeyCode::F2);

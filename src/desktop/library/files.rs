@@ -1,8 +1,10 @@
-//! File actions always apply to the recording displayed in the confirmation.
+//! File actions apply to the recording or directory shown in the confirmation.
 use super::*;
+use crate::desktop::ui::dialog;
 use anyhow::ensure;
 
 pub(super) struct Dialog {
+    folder: bool,
     path: PathBuf,
     modified: std::time::SystemTime,
     size: u64,
@@ -14,6 +16,7 @@ pub(super) struct Dialog {
 impl Dialog {
     pub fn new(entry: &Entry, rename: bool) -> Self {
         Self {
+            folder: entry.folder,
             path: entry.path.clone(),
             modified: entry.modified,
             size: entry.size,
@@ -26,15 +29,24 @@ impl Dialog {
     fn apply(&self) -> Result<Option<PathBuf>> {
         let meta = self.path.symlink_metadata()?;
         ensure!(
-            meta.is_file() && meta.modified()? == self.modified && meta.len() == self.size,
-            "Recording changed, refresh with F5"
+            (if self.folder {
+                meta.is_dir()
+            } else {
+                meta.is_file()
+            }) && meta.modified()? == self.modified
+                && meta.len() == self.size,
+            "Entry changed, refresh with F5"
         );
         if !self.rename {
-            fs::remove_file(&self.path)?;
+            if self.folder {
+                fs::remove_dir(&self.path)?;
+            } else {
+                fs::remove_file(&self.path)?;
+            }
             return Ok(None);
         }
         let name = self.name.trim();
-        let name = if name.to_ascii_lowercase().ends_with(".demo") {
+        let name = if !self.folder && name.to_ascii_lowercase().ends_with(".demo") {
             name[..name.len() - 5].trim()
         } else {
             name
@@ -43,12 +55,32 @@ impl Dialog {
             !name.is_empty()
                 && name.len() <= 180
                 && !matches!(name, "." | "..")
-                && !name.contains(['/', '\\'])
+                && !name.contains(['/', '\\', ':'])
                 && !name.chars().any(char::is_control),
-            "Invalid recording name"
+            "Invalid name"
         );
-        let destination = self.path.with_file_name(format!("{name}.demo"));
-        if destination != self.path {
+        let destination = self.path.with_file_name(if self.folder {
+            name.to_owned()
+        } else {
+            format!("{name}.demo")
+        });
+        if destination != self.path && self.folder {
+            #[cfg(target_os = "linux")]
+            {
+                use rustix::fs::{CWD, RenameFlags, renameat_with};
+                renameat_with(CWD, &self.path, CWD, &destination, RenameFlags::NOREPLACE)?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                ensure!(
+                    destination
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                    "Destination already exists"
+                );
+                fs::rename(&self.path, &destination)?;
+            }
+        } else if destination != self.path {
             // Creating a link fails if the destination already exists, including symlinks.
             fs::hard_link(&self.path, &destination)?;
             fs::remove_file(&self.path)?;
@@ -58,17 +90,13 @@ impl Dialog {
     pub fn show(&mut self, c: &Canvas, app: &App, mouse: Vec2) -> Option<Option<PathBuf>> {
         let k = &app.keys;
         let tr = language(app.ru);
-        c.rounded(
-            Rect::new(128., 192., 768., 336.),
-            19.,
-            BLACK.with_alpha(0.5),
-        );
-        let label = if self.rename {
-            tr("Rename demo", "Переименовать демо")
-        } else {
-            tr("Delete demo", "Удалить демо")
+        let label = match (self.folder, self.rename) {
+            (true, true) => tr("Rename folder", "Переименовать папку"),
+            (true, false) => tr("Delete folder", "Удалить папку"),
+            (false, true) => tr("Rename demo", "Переименовать демо"),
+            (false, false) => tr("Delete demo", "Удалить демо"),
         };
-        c.outlined(label, 512. - c.width(label, 29) / 2., 241., 29, WHITE);
+        dialog::frame(c, label, BLACK.with_alpha(0.5));
         if self.rename {
             k.edit(&mut self.name, 185, &mut self.selected);
             c.outlined(tr("New name:", "Новое имя:"), 200., 397., 22, WHITE);
@@ -82,7 +110,11 @@ impl Dialog {
             c.outlined(line, 372., 395., 15, WHITE);
         } else {
             let file = self.path.file_name().unwrap_or_default().to_string_lossy();
-            let msg = if app.ru {
+            let msg = if self.folder && app.ru {
+                format!("Вы уверены, что хотите удалить папку '{file}'?")
+            } else if self.folder {
+                format!("Are you sure that you want to delete the folder '{file}'?")
+            } else if app.ru {
                 format!("Вы уверены, что хотите удалить демо '{file}'?")
             } else {
                 format!("Are you sure that you want to delete the demo '{file}'?")
@@ -104,16 +136,10 @@ impl Dialog {
             16,
             Color::from_hex(0xffad97),
         );
-        let choice = |x, label: &str| {
-            let area = Rect::new(x, 475., 240., 29.);
-            let hot = area.contains(mouse);
-            c.rounded(area, 5., WHITE.with_alpha(if hot { 0.75 } else { 0.5 }));
-            c.outlined(label, x + 120. - c.width(label, 19) / 2., 497., 19, WHITE);
-            hot && k.clicked()
-        };
+        let choice = |area, label: &str| dialog::action(c, area, mouse, label) && k.clicked();
         if k.pressed(KeyCode::Escape)
             || choice(
-                248.,
+                dialog::LEFT,
                 if self.rename {
                     tr("Abort", "Отмена")
                 } else {
@@ -128,7 +154,7 @@ impl Dialog {
         } else {
             tr("Yes", "Да")
         };
-        if k.enter() || choice(536., confirm) {
+        if k.enter() || choice(dialog::RIGHT, confirm) {
             match self.apply() {
                 Ok(result) => return Some(result),
                 Err(e) => self.error = e.to_string(),
@@ -141,6 +167,27 @@ impl Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_actions_preserve_contents_and_reject_collisions() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("rivive-folder-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("a"))?;
+        fs::create_dir(dir.join("b"))?;
+        fs::write(dir.join("a/game.demo"), b"saved")?;
+        let mut dialog = Dialog::new(&list(&dir)?[0], false);
+        assert!(dialog.apply().is_err());
+        dialog.rename = true;
+        for invalid in ["b", "../outside", "..", "a/b", "a\\b", "D:dest"] {
+            dialog.name = invalid.into();
+            assert!(dialog.apply().is_err());
+        }
+        dialog.name = "runs.demo".into();
+        assert_eq!(dialog.apply()?, Some(dir.join("runs.demo")));
+        assert_eq!(fs::read(dir.join("runs.demo/game.demo"))?, b"saved");
+        assert!(Dialog::new(&list(&dir)?[0], false).apply()?.is_none());
+        assert!(!dir.join("b").exists());
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]
     fn reject_replacements_escape_and_changed_recording() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("rivive-rename-{}", uuid::Uuid::new_v4()));

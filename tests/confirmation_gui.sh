@@ -35,6 +35,15 @@ start_game() {
     done
     test -n "$win" || { cat game.log; exit 1; }
     xdotool windowfocus "$win"
+    if test -n "${3:-}"; then
+        sleep 1
+        xdotool type --delay 35 discard
+        xdotool mousemove --window "$win" 970 470 click 1
+        sleep .3
+        xdotool type --delay 35 "$3"
+        snap password
+        press Return
+    fi
     for attempt in {1..90}; do
         if [ "$(grep -Fc "'Runner' entered" server.log)" -ge "$2" ]; then break; fi
         sleep .1
@@ -83,7 +92,8 @@ assert p['cl_confirm_quit_time']==p['cl_confirm_disconnect_time']==0
 assert 'cl_save_settings' not in p
 CHECK
 cp cfg/rivive/settings.json initial.json
-start_game "$1" 2
+printf 'password testonly\n' >test.fifo
+start_game "$1" 2 testonly
 press F1
 console 'cl_save_settings 0; cl_chat_old 0; cl_confirm_quit_time -1; snd_volume 13'
 console exit

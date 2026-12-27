@@ -1,5 +1,6 @@
 //! Modal confirmations keep polling the game while the player decides.
 use super::*;
+use ui::dialog::{self, LEFT as CANCEL, RIGHT as ACCEPT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Request {
@@ -15,9 +16,6 @@ pub(super) enum Request {
 fn due(minutes: i32, seconds: u32) -> bool {
     minutes >= 0 && seconds / 60 >= minutes as u32
 }
-
-const ACCEPT: Rect = Rect::new(283., 380., 215., 46.);
-const CANCEL: Rect = Rect::new(526., 380., 215., 46.);
 
 impl App {
     pub(super) fn join_from_browser(&mut self, address: String, locked: bool) {
@@ -36,7 +34,8 @@ impl App {
         self.browsing = false;
         self.selected = false;
         self.error.clear();
-        self.field = locked.then_some(2);
+        self.field = None;
+        self.connection_prompt = locked.then_some(dialog::Prompt::Password);
         if !locked {
             self.connect();
         }
@@ -125,6 +124,14 @@ impl App {
         };
         let tr = language(self.ru);
         let title = match action {
+            Request::Quit => tr("Quit", "Выход"),
+            Request::Restart => tr("Restart", "Перезапуск"),
+            Request::Disconnect | Request::Dummy => tr("Disconnect", "Отключение"),
+            Request::SwitchServer { .. } => tr("Change server", "Смена сервера"),
+            Request::Demos => tr("Demos", "Демо"),
+            Request::Editor => tr("Editor", "Редактор"),
+        };
+        let question = match action {
             Request::Quit => tr("Quit Rivive?", "Выйти из Rivive?"),
             Request::Restart => tr("Restart Rivive?", "Перезапустить Rivive?"),
             Request::Disconnect => tr("Disconnect from the server?", "Отключиться от сервера?"),
@@ -137,47 +144,35 @@ impl App {
             ),
         };
         let m = c.menu_layout(self.keys.cursor);
-        c.draw_rectangle(-1024., -720., 3072., 2160., BLACK.with_alpha(0.36));
-        c.rounded(
-            Rect::new(258., 270., 508., 180.),
-            16.,
-            ui::INK.with_alpha(0.97),
+        dialog::frame(
+            c,
+            title,
+            if self.client.is_some() {
+                self.hud.menu_color(true)
+            } else {
+                BLACK.with_alpha(0.5)
+            },
         );
-        ui::center(c, title, 512., 314., 24, WHITE);
+        dialog::line(c, question, 293., 24, WHITE);
         let time = self
             .client
             .as_ref()
             .map_or(0, |_| self.active_client().current_race_seconds());
         if time > 0 {
-            ui::center(
+            dialog::line(
                 c,
                 &format!(
                     "{}    {}",
                     tr("Race time", "Время заезда"),
                     draw::race_time(i64::from(time) * 1000, false)
                 ),
-                512.,
-                348.,
-                17,
-                ui::MUTED,
+                362.,
+                19,
+                WHITE,
             );
         }
-        ui::button(
-            &self.keys,
-            c,
-            ACCEPT,
-            tr("Yes   Enter", "Да   Enter"),
-            m,
-            false,
-        );
-        ui::button(
-            &self.keys,
-            c,
-            CANCEL,
-            tr("Cancel   Esc", "Отмена   Esc"),
-            m,
-            true,
-        );
+        dialog::action(c, CANCEL, m, tr("No", "Нет"));
+        dialog::action(c, ACCEPT, m, tr("Yes", "Да"));
         c.screen_layout();
     }
 }
@@ -202,7 +197,7 @@ mod tests {
         }
         assert_eq!(a.address, "127.0.0.1:8304");
         assert!(a.config.password.is_empty());
-        assert_eq!(a.field, Some(2));
+        assert_eq!(a.connection_prompt, Some(dialog::Prompt::Password));
         assert!(a.client.is_none());
     }
     #[test]

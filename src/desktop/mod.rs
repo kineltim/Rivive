@@ -471,6 +471,7 @@ struct App {
     address: String,
     config: Config,
     field: Option<usize>,
+    connection_prompt: Option<ui::dialog::Prompt>,
     edit_dummy: bool,
     start_settings: bool,
     news_scroll: Option<usize>,
@@ -560,6 +561,7 @@ impl App {
             config,
             address: server.unwrap_or("127.0.0.1:8303").into(),
             field: None,
+            connection_prompt: None,
             edit_dummy: false,
             start_settings: false,
             news_scroll: None,
@@ -602,6 +604,7 @@ impl App {
         self.keys.bindings.label(action, self.ru)
     }
     fn connect(&mut self) {
+        self.connection_prompt = None;
         self.skin_picker = None;
         self.practice = None;
         self.local = None;
@@ -624,6 +627,7 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        self.connection_prompt = None;
         self.stop_active_video();
         self.keys.confirmation = None;
         self.navigation = Default::default();
@@ -674,7 +678,9 @@ impl App {
         if !keys.overlay_open()
             && self.active_client().playback().is_none()
             && self.active_client().state() != State::Online
-            && keys.pressed(KeyCode::Escape)
+            && (keys.pressed(KeyCode::Escape)
+                || keys.clicked()
+                    && ui::dialog::SINGLE.contains(renderer.canvas.menu_layout(keys.cursor)))
             && self.controls.chat.is_none()
             && self.controls.picker.is_none()
         {
@@ -900,7 +906,12 @@ impl App {
                 }
             }
         } else {
-            renderer.loading(c, self.ru);
+            renderer.loading(
+                c,
+                self.ru,
+                &self.keys,
+                (self.options.cl_streamer_mode == 0).then_some(self.address.as_str()),
+            );
         }
         Ok(())
     }

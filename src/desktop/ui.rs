@@ -1,4 +1,5 @@
 mod communities;
+pub(super) mod dialog;
 mod friends;
 mod navigation;
 mod server_list;
@@ -663,6 +664,10 @@ impl Renderer {
         let mouse = self.canvas.menu_layout(app.keys.cursor);
         let canvas = &self.canvas;
         let tr = language(app.ru);
+        if let Some(prompt) = app.connection_prompt {
+            app.connection_dialog(canvas, mouse, prompt);
+            return true;
+        }
         if let Some(p) = &app.pending {
             let seconds =
                 p.at.saturating_duration_since(Instant::now())
@@ -674,21 +679,11 @@ impl Renderer {
                     tr("Connection timed out", "Связь с сервером потеряна")
                 }
             };
-            canvas.rounded(
-                Rect::new(236., 219., 552., 267.),
-                14.,
-                BLACK.with_alpha(0.73),
-            );
-            center(canvas, reason, 512., 275., 29, WHITE);
-            center(
-                canvas,
-                &fit(canvas, &app.address, 480., 18),
-                512.,
-                312.,
-                18,
-                MUTED,
-            );
-            center(
+            dialog::frame(canvas, reason, BLACK.with_alpha(0.5));
+            if app.options.cl_streamer_mode == 0 {
+                dialog::line(canvas, &app.address, 355., 19, WHITE);
+            }
+            dialog::line(
                 canvas,
                 &format!(
                     "{}  {} {}",
@@ -696,27 +691,18 @@ impl Renderer {
                     seconds,
                     tr("s", "с")
                 ),
-                512.,
-                364.,
-                21,
-                MINT,
+                293.,
+                24,
+                WHITE,
             );
-            let retry = button(
-                &app.keys,
+            let retry = dialog::action(
                 canvas,
-                Rect::new(267., 401., 252., 50.),
-                tr("Retry now   ↵", "Войти сейчас   ↵"),
+                dialog::RIGHT,
                 mouse,
-                true,
-            );
-            let cancel = button(
-                &app.keys,
-                canvas,
-                Rect::new(535., 401., 221., 50.),
-                tr("Cancel   Esc", "Отмена   Esc"),
-                mouse,
-                false,
-            );
+                tr("Retry now", "Войти сейчас"),
+            ) && app.keys.clicked();
+            let cancel = dialog::action(canvas, dialog::LEFT, mouse, tr("Abort", "Отмена"))
+                && app.keys.clicked();
             if cancel || app.keys.pressed(KeyCode::Escape) {
                 app.disconnect();
                 app.error.clear();
@@ -762,17 +748,12 @@ impl Renderer {
 
         open
     }
-    pub(super) fn loading(&self, c: &Client, ru: bool) {
+    pub(super) fn loading(&self, c: &Client, ru: bool, keys: &Keys, address: Option<&str>) {
         let tr = language(ru);
         self.backdrop();
-        self.canvas.menu_layout(Vec2::ZERO);
+        let mouse = self.canvas.menu_layout(keys.cursor);
         let canvas = &self.canvas;
-        canvas.rounded(
-            Rect::new(262., 254., 500., 212.),
-            14.,
-            BLACK.with_alpha(0.73),
-        );
-        center(
+        dialog::frame(
             canvas,
             match c.state() {
                 State::Connecting => tr("Connecting", "Подключение"),
@@ -784,23 +765,25 @@ impl Renderer {
                     tr("Entering game", "Вход в игру")
                 }
             },
-            512.,
-            310.,
-            31,
-            WHITE,
+            BLACK.with_alpha(0.5),
         );
-        center(
-            canvas,
-            &fit(canvas, &c.map_name, 430., 22),
-            512.,
-            349.,
-            22,
-            MINT,
-        );
+        let detail = if c.map_name.is_empty() {
+            address.unwrap_or_default()
+        } else {
+            &c.map_name
+        };
+        dialog::line(canvas, detail, 293., 24, WHITE);
         if let Some((n, len)) = c.progress() {
-            canvas.draw_rectangle(302., 374., 420., 6., FIELD);
-            canvas.draw_rectangle(302., 374., 420. * n as f32 / len as f32, 6., MINT);
-            center(
+            let width = 576. * n.min(len) as f32 / len.max(1) as f32;
+            canvas.rounded(Rect::new(224., 374., 576., 24.), 6., BLACK.with_alpha(0.25));
+            if width > 0. {
+                canvas.rounded(
+                    Rect::new(224., 374., width, 24.),
+                    6f32.min(width / 2.),
+                    WHITE.with_alpha(0.75),
+                );
+            }
+            dialog::line(
                 canvas,
                 &format!(
                     "{}    {} / {} KiB",
@@ -812,20 +795,12 @@ impl Renderer {
                     n / 1024,
                     len.div_ceil(1024)
                 ),
-                512.,
-                406.,
-                16,
-                MUTED,
+                354.,
+                19,
+                WHITE,
             );
         }
-        center(
-            canvas,
-            tr("Esc   Disconnect", "Esc   Отключиться"),
-            512.,
-            439.,
-            16,
-            MUTED,
-        );
+        dialog::action(canvas, dialog::SINGLE, mouse, tr("Abort", "Отмена"));
     }
 }
 
