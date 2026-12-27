@@ -712,14 +712,52 @@ impl Renderer {
         }
     }
 }
+pub(super) fn menu_fade(canvas: &Canvas) -> Texture {
+    const SIZE: u32 = 128;
+    let pixels = image::RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+        let p = (vec2(x as f32, y as f32) + Vec2::splat(0.5)) / SIZE as f32 * 2. - Vec2::ONE;
+        let alpha = p.length() * 0.51;
+        image::Rgba([0, 0, 0, (255. * alpha).round() as u8])
+    });
+    canvas.gpu.texture(SIZE, SIZE, Some(&pixels), false)
+}
 impl Renderer {
-    fn backdrop(&self) {
+    fn backdrop(&self, hud: &hud::Settings) {
         let t = self.canvas.start.elapsed().as_secs_f64();
         let zoom = 0.7;
         let v = View::new(self.menu_camera.center, zoom, self.canvas.size);
         if let Some(theme) = &self.theme {
             theme.draw(&self.canvas, v, zoom, (t * 1000.) as i64, false);
             theme.draw(&self.canvas, v, zoom, (t * 1000.) as i64, true);
+        } else {
+            let c = &self.canvas;
+            c.screen_layout();
+            c.clear_background(hud.backdrop_color());
+            // DDNet's mapless menu uses a 300-unit screen and a two-tile cycle.
+            let tile = c.size.y / 20.;
+            let offset = (t * 0.15 % 2.) as f32;
+            let columns = (c.size.x / tile).ceil() as i32;
+            for y in -2..20 {
+                for x in (0..columns + 4).step_by(2) {
+                    c.draw_rectangle(
+                        ((x + (y & 1)) as f32 - 2. * offset) * tile,
+                        (y as f32 + offset) * tile,
+                        tile,
+                        tile,
+                        BLACK.with_alpha(0.045),
+                    );
+                }
+            }
+            let fade = &self.menu_fade;
+            c.sprite(
+                fade,
+                Rect::new(0., 0., fade.size.x, fade.size.y),
+                c.size * 0.5,
+                c.size + Vec2::splat(c.size.y * 2. / 3.),
+                0.,
+                false,
+                WHITE,
+            );
         }
     }
     pub(super) fn menu(&mut self, app: &mut App) -> bool {
@@ -728,7 +766,7 @@ impl Renderer {
             app.settings.error = e.to_string();
         }
         self.menu_camera.advance(app);
-        self.backdrop();
+        self.backdrop(&app.hud);
         if app.keys.overlay_open() {
             if app.keys.console_open
                 && !app.browsing
@@ -855,9 +893,16 @@ impl Renderer {
 
         open
     }
-    pub(super) fn loading(&self, c: &Client, ru: bool, keys: &Keys, address: Option<&str>) {
+    pub(super) fn loading(
+        &self,
+        c: &Client,
+        ru: bool,
+        keys: &Keys,
+        address: Option<&str>,
+        hud: &hud::Settings,
+    ) {
         let tr = language(ru);
-        self.backdrop();
+        self.backdrop(hud);
         let mouse = self.canvas.menu_layout(keys.cursor);
         let canvas = &self.canvas;
         dialog::frame(

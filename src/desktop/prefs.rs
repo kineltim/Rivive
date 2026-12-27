@@ -546,6 +546,8 @@ mod tests {
         Preferences(v).apply(&mut a);
         assert_eq!(a.options.ui_close_window_after_changing_setting, 0);
         assert_eq!(a.hud.packed_colors[5], 0x8000ff80);
+        assert_eq!(a.hud.backdrop_color().0, settings::color(0xff80).0);
+        assert_eq!(a.hud.backdrop_color().0[3], 1.);
         assert_eq!(a.hud.menu_color(true).0[3], 128. / 255.);
         assert_eq!(a.hud.menu_color(false).0[3], 128. / 255. * 0.8);
         Ok(())

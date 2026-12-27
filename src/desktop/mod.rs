@@ -915,6 +915,7 @@ impl App {
                 self.ru,
                 &self.keys,
                 (self.options.cl_streamer_mode == 0).then_some(self.address.as_str()),
+                &self.hud,
             );
         }
         Ok(())

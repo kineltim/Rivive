@@ -166,6 +166,9 @@ pub(super) fn ping_color(ms: i32) -> Color {
     skin::hsl((300 - ms.clamp(0, 300)) as f32 / 1000., 1., 0.5)
 }
 impl Settings {
+    pub(super) fn backdrop_color(&self) -> Color {
+        settings::color(self.packed_colors[5] as i32)
+    }
     pub(super) fn menu_color(&self, active: bool) -> Color {
         let packed = self.packed_colors[5];
         let [r, g, b, _] = settings::color(packed as i32).0;

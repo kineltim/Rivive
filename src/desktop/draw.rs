@@ -59,6 +59,7 @@ pub(super) struct Renderer {
     fx: particles::System,
     pub(super) canvas: Canvas,
     pub(super) theme: Option<Scene>,
+    pub(super) menu_fade: Texture,
     pub(super) menu_camera: settings::MenuCamera,
     pub(super) start_art: ui::StartArt,
     pub(super) flags: country::Flags,
@@ -149,6 +150,7 @@ impl Renderer {
     pub fn new(canvas: Canvas) -> Result<Self> {
         Ok(Self {
             theme: None,
+            menu_fade: ui::menu_fade(&canvas),
             menu_camera: Default::default(),
             fx: Default::default(),
             start_art: ui::StartArt::load(&canvas)?,
