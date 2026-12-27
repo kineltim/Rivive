@@ -16,6 +16,7 @@ pub(in crate::desktop) struct Display {
     applied: Option<[i32; 7]>,
     modes: Vec<[u32; 3]>,
     desktop: Option<(MonitorHandle, PhysicalSize<u32>, u32)>,
+    exclusive_hz: Option<u32>,
     pending_mode: usize,
     last_fullscreen: i32,
     pub(in crate::desktop) wayland: bool,
@@ -204,12 +205,15 @@ impl App {
             );
             ui::Icon::Dropdown.draw(c, vec2(left + width - 13., y + 12.), 12, WHITE);
             if click && b.contains(pointer) {
-                self.settings.video_menu = Some(i);
+                self.settings.video_menu = Some((i, if i == 0 { current } else { 0 }));
             }
         }
         let x = left + width + 12.;
         let w = right - x;
-        let hz = self.display.desktop.as_ref().map_or(60, |d| d.2);
+        let hz = self
+            .display
+            .exclusive_hz
+            .unwrap_or_else(|| self.display.desktop.as_ref().map_or(60, |d| d.2));
         let size = self.keys.size;
         let title = format!(
             "{}: {}",
@@ -217,7 +221,8 @@ impl App {
             resolution([size.x as u32, size.y as u32, hz])
         );
         c.outlined(&title, x + (w - c.width(&title, 15)) / 2., 84., 15, WHITE);
-        c.rounded(Rect::new(x, 94., w, 590.), 6., BLACK.with_alpha(0.15));
+        let grid = Rect::new(x, 94., w, 590.);
+        c.rounded(grid, 6., BLACK.with_alpha(0.15));
         let d = &mut self.display;
         let modes = if d.modes.is_empty() {
             d.desktop
@@ -227,37 +232,72 @@ impl App {
         } else {
             d.modes.clone()
         };
+        const VISIBLE: usize = 22;
         let columns = (w / 150.).floor().max(1.) as usize;
-        let max = modes.len().div_ceil(columns).saturating_sub(22);
-        self.settings.mode_scroll = self
-            .settings
-            .mode_scroll
-            .saturating_add_signed((-self.keys.wheel * 3.) as isize)
-            .min(max);
-        let cell = w / columns as f32;
+        let rows = modes.len().div_ceil(columns);
+        let max = rows.saturating_sub(VISIBLE);
+        let scroll = &mut self.settings.mode_scroll;
+        if grid.contains(pointer) {
+            *scroll = scroll.saturating_add_signed((-self.keys.wheel * 3.) as isize);
+        }
+        *scroll = (*scroll).min(max);
+        if !self.keys.left_down() || max == 0 || menu.is_some() {
+            self.settings.mode_grab = None;
+        }
+        if max > 0 {
+            let rail = Rect::new(x + w - 18., grid.y + 6., 12., grid.h - 12.);
+            let height = (rail.h * VISIBLE as f32 / rows as f32).max(24.);
+            let travel = rail.h - height;
+            let y = rail.y + travel * *scroll as f32 / max as f32;
+            if rail.contains(pointer) && click {
+                self.settings.mode_grab = Some(if (y..=y + height).contains(&m.y) {
+                    m.y - y
+                } else {
+                    height / 2.
+                });
+            }
+            if let Some(grab) = self.settings.mode_grab {
+                *scroll =
+                    (((m.y - rail.y - grab) / travel).clamp(0., 1.) * max as f32).round() as usize;
+            }
+            c.rounded(rail, 6., WHITE.with_alpha(0.25));
+            let y = rail.y + travel * *scroll as f32 / max as f32;
+            c.rounded(
+                Rect::new(rail.x, y, rail.w, height),
+                6.,
+                WHITE.with_alpha(0.7),
+            );
+        }
+        let cell = (w - if max > 0 { 24. } else { 0. }) / columns as f32;
         for (j, &mode) in modes
             .iter()
             .rev()
-            .skip(self.settings.mode_scroll * columns)
-            .take(22 * columns)
+            .skip(*scroll * columns)
+            .take(VISIBLE * columns)
             .enumerate()
         {
-            let [mw, mh, hz] = mode;
+            let [mw, mh, rate] = mode;
             let b = Rect::new(
                 x + cell * (j % columns) as f32,
                 95. + 26. * (j / columns) as f32,
                 cell,
                 26.,
             );
-            let active = [mw, mh] == [size.x as u32, size.y as u32];
+            let active = mode == [size.x as u32, size.y as u32, hz];
             if active || b.contains(pointer) {
                 c.rounded(b, 5., WHITE.with_alpha(if active { 0.5 } else { 0.2 }));
             }
-            c.outlined(&resolution(mode), b.x + 6., b.y + 17., 12, WHITE);
+            c.outlined(
+                &fit(c, &resolution(mode), cell - 10., 12),
+                b.x + 6.,
+                b.y + 17.,
+                12,
+                WHITE,
+            );
             if click && b.contains(pointer) {
                 self.options.gfx_screen_width = mw as i32;
                 self.options.gfx_screen_height = mh as i32;
-                self.options.gfx_screen_refresh_rate = hz as i32;
+                self.options.gfx_screen_refresh_rate = rate as i32;
                 if self.options.gfx_fullscreen == 0 {
                     d.preferred = Some((mw, mh));
                     d.resize = true;
@@ -269,32 +309,47 @@ impl App {
                 }
             }
         }
-        if let Some(i) = menu {
-            if click {
-                self.settings.video_menu = None;
-            }
+        if let Some((i, selected)) = menu {
             let choices = if i == 0 {
                 labels.as_slice()
             } else {
                 std::slice::from_ref(&renderer)
             };
+            let last = choices.len() - 1;
+            let selected = if self.keys.pressed(KeyCode::Home) {
+                0
+            } else if self.keys.pressed(KeyCode::End) {
+                last
+            } else if self.keys.pressed(KeyCode::ArrowDown) {
+                (selected + 1).min(last)
+            } else if self.keys.pressed(KeyCode::ArrowUp) {
+                selected.saturating_sub(1)
+            } else {
+                selected
+            };
+            self.settings.video_menu = (!(click || self.keys.enter())).then_some((i, selected));
+            let top = if i == 0 { 88. } else { 308. };
+            c.rounded(
+                Rect::new(
+                    left - 4.,
+                    top - 2.,
+                    width + 8.,
+                    choices.len() as f32 * 24. + 6.,
+                ),
+                6.,
+                Color::from_hex(0x262626),
+            );
             for (j, &label) in choices.iter().enumerate() {
-                let b = Rect::new(
-                    left,
-                    if i == 0 { 88. } else { 308. } + 24. * j as f32,
-                    width,
-                    24.,
-                );
+                let b = Rect::new(left, top + 24. * j as f32, width, 24.);
                 let hot = b.contains(m);
-                c.draw_rectangle(
-                    b.x,
-                    b.y,
-                    b.w,
-                    b.h,
-                    Color::from_hex(if hot { 0x666666 } else { 0x262626 }),
-                );
-                c.outlined(label, b.x + 6., b.y + 18., 16, WHITE);
-                if click && hot && i == 0 {
+                if hot || selected == j {
+                    c.rounded(b, 4., WHITE.with_alpha(if hot { 0.35 } else { 0.2 }));
+                }
+                if i == 1 || j == current {
+                    c.outlined("\u{f00c}", b.x + 6., b.y + 17., 13, WHITE);
+                }
+                c.outlined(label, b.x + 28., b.y + 18., 16, WHITE);
+                if i == 0 && (click && hot || !click && self.keys.enter() && selected == j) {
                     self.set_row("gfx_borderless", i32::from(j == 1));
                     self.set_row("gfx_fullscreen", [0, 0, 3, 2, 1][j]);
                 }
@@ -474,6 +529,10 @@ impl App {
                 }
             }
             d.monitors = monitors;
+            d.exclusive_hz = match win.fullscreen() {
+                Some(Fullscreen::Exclusive(m)) => Some(mode_key(&m)[2]),
+                _ => None,
+            };
             d.applied = Some(state);
         }
         if mode == 0 && d.resize {
