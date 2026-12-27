@@ -68,6 +68,29 @@ sleep .35
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-masked.png"; fi
 press Return
 sleep 1.5
+printf 'clear_votes\n' >test.fifo
+press F1
+press v
+press Tab
+press Tab
+xdotool type --delay 35 'GUI option'
+press Tab
+console 'sv_vote_kick 0'
+sleep .6
+printf 'votes\n' >test.fifo
+sleep .3
+grep -F 'votes: add_vote "GUI option" "sv_vote_kick 0"' server.log
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-admin.png"; fi
+xdotool mousemove --window "$win" 112 686 click 1
+sleep .5
+grep -F 'force_vote option "GUI option"' server.log
+xdotool mousemove --window "$win" 1163 686 click 1
+sleep .5
+printf 'votes\n' >test.fifo
+sleep .3
+grep -F 'votes: 0 votes' server.log
+press Escape
+press F1
 console 'cl_dummy 1; rcon status'
 sleep .9
 console dump_remote_console

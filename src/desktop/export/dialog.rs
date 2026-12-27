@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::ui::{INK, MINT, MUTED, button, center, fit, text};
+use crate::desktop::ui::{self, MINT, button, center, dialog};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -52,6 +52,10 @@ impl Live {
 }
 pub(in crate::desktop) struct Dialog {
     source: PathBuf,
+    name: String,
+    editing: bool,
+    select: bool,
+    error: String,
     size: usize,
     options: Settings,
     selected: usize,
@@ -62,6 +66,23 @@ pub(in crate::desktop) struct Dialog {
     job: Option<JoinHandle<Result<PathBuf>>>,
     progress: Arc<Progress>,
     result: Option<Result<PathBuf>>,
+}
+fn video_filename(input: &str) -> Result<String> {
+    let input = input.trim();
+    let name = if input.to_ascii_lowercase().ends_with(".mp4") {
+        input[..input.len() - 4].trim()
+    } else {
+        input
+    };
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 180
+            && !name.ends_with('.')
+            && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            && !name.chars().any(char::is_control),
+        "Invalid video name"
+    );
+    Ok(format!("{name}.mp4"))
 }
 impl Drop for Dialog {
     fn drop(&mut self) {
@@ -74,6 +95,13 @@ impl Drop for Dialog {
 impl Dialog {
     pub fn new(app: &App, source: PathBuf) -> Self {
         Self {
+            name: format!(
+                "rivive_{}",
+                chrono::Utc::now().format("%Y-%m-%d_%H-%M-%S_%3f")
+            ),
+            editing: false,
+            select: false,
+            error: String::new(),
             source,
             size: 2,
             options: app.video,
@@ -90,11 +118,19 @@ impl Dialog {
     fn start(&mut self, app: &App) -> Result<()> {
         let dir = demos::directory()?.with_file_name("videos");
         fs::create_dir_all(&dir)?;
-        let time = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
-        let target = dir.join(format!(
-            "rivive_{}.mp4",
-            time.format("%Y-%m-%d_%H-%M-%S_%3f")
-        ));
+        let tr = language(app.ru);
+        let target = dir
+            .join(video_filename(&self.name).map_err(|_| {
+                anyhow::anyhow!(tr("Invalid video name", "Недопустимое имя видео"))
+            })?);
+        ensure!(
+            !target.try_exists()?,
+            "{}",
+            tr(
+                "Video already exists",
+                "Видео с таким именем уже существует"
+            )
+        );
         let mut config = app.config.clone();
         config.password.clear();
         let muted = app.muted;
@@ -158,15 +194,17 @@ impl Dialog {
     pub fn show(&mut self, c: &Canvas, app: &App, mouse: Vec2) -> bool {
         let k = &app.keys;
         let tr = language(app.ru);
-        c.draw_rectangle(146., 50., 732., 620., INK.with_alpha(0.985));
-        c.draw_rectangle(146., 50., 732., 4., MINT);
-        text(c, tr("Export MP4", "Экспорт MP4"), 178., 105., 31, WHITE);
+        dialog::frame(
+            c,
+            tr("Render demo", "Создание видео"),
+            BLACK.with_alpha(0.5),
+        );
         let file = self
             .source
             .file_name()
             .unwrap_or_default()
             .to_string_lossy();
-        text(c, &fit(c, &file, 650., 18), 178., 142., 18, MUTED);
+        dialog::line(c, &file, 269., 16, WHITE);
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             self.result = Some(
                 self.job
@@ -176,18 +214,21 @@ impl Dialog {
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("video worker stopped"))),
             );
         }
-        let cancel = button(
-            k,
+        let cancel = dialog::action(
             c,
-            Rect::new(176., 584., 235., 50.),
-            if self.job.is_some() {
-                tr("Cancel   Esc", "Отменить   Esc")
+            if self.job.is_some() || self.result.is_some() {
+                dialog::SINGLE
             } else {
-                tr("Back   Esc", "Назад   Esc")
+                dialog::LEFT
             },
             mouse,
-            false,
-        ) || k.pressed(KeyCode::Escape);
+            if self.result.is_none() {
+                tr("Abort", "Отмена")
+            } else {
+                tr("Ok", "Ок")
+            },
+        ) && k.clicked()
+            || k.pressed(KeyCode::Escape);
         if let Some(result) = &self.result {
             let cancelled = self.progress.cancelled.load(Relaxed);
             let (title, path) = match result {
@@ -202,8 +243,8 @@ impl Dialog {
                 c,
                 title,
                 512.,
-                304.,
-                26,
+                311.,
+                22,
                 if result.is_ok() { MINT } else { PINK },
             );
             for (i, line) in chat::wrap(&path, 634., |s| c.width(s, 17))
@@ -211,7 +252,7 @@ impl Dialog {
                 .take(6)
                 .enumerate()
             {
-                center(c, line, 512., 357. + i as f32 * 24., 17, WHITE);
+                center(c, line, 512., 339. + i as f32 * 23., 17, WHITE);
             }
             return !cancel && !k.enter();
         }
@@ -227,7 +268,7 @@ impl Dialog {
             } else {
                 tr("Rendering", "Отрисовка")
             };
-            center(c, &format!("{label}    {n}%"), 512., 300., 26, WHITE);
+            dialog::line(c, &format!("{label}    {n}%"), 326., 22, WHITE);
             c.draw_rectangle(202., 345., 620., 10., WHITE.with_alpha(0.1));
             c.draw_rectangle(202., 345., 6.2 * n as f32, 10., MINT);
             return true;
@@ -235,15 +276,44 @@ impl Dialog {
         if cancel {
             return false;
         }
-        let dy =
-            isize::from(k.pressed(KeyCode::ArrowDown) || k.pressed(KeyCode::Tab) || k.wheel < 0.)
-                - isize::from(k.pressed(KeyCode::ArrowUp) || k.wheel > 0.);
-        self.selected = (self.selected as isize + dy).rem_euclid(7) as usize;
-        if k.pressed(KeyCode::ArrowLeft)
-            || k.pressed(KeyCode::ArrowRight)
-            || k.pressed(KeyCode::Space)
-        {
-            self.adjust(self.selected, !k.pressed(KeyCode::ArrowLeft));
+        let field = Rect::new(344., 282., 480., 26.);
+        if k.clicked() || k.pressed(KeyCode::F2) {
+            self.editing = field.contains(mouse) || k.pressed(KeyCode::F2);
+            self.select = self.editing;
+        }
+        if self.editing && k.pressed(KeyCode::Tab) {
+            self.editing = false;
+            self.select = false;
+        }
+        c.outlined(tr("Video name", "Имя видео"), 200., 301., 17, WHITE);
+        c.rounded(field, 4., WHITE.with_alpha(0.45));
+        if self.editing {
+            k.edit(&mut self.name, 184, &mut self.select);
+            self.error.clear();
+        }
+        let (shown, x) = c.visible_input(&self.name, self.name.len(), 16, 424.);
+        if self.editing {
+            if self.select {
+                c.draw_rectangle(349., 285., x, 20., BLUE);
+            } else if c.start.elapsed().as_millis() % 1000 < 600 {
+                c.draw_rectangle(349. + x, 285., 1., 20., WHITE);
+            }
+        }
+        c.outlined(shown, 349., 301., 16, WHITE);
+        if !self.name.to_ascii_lowercase().ends_with(".mp4") {
+            c.outlined(".mp4", 779., 301., 16, WHITE);
+        }
+        if !self.editing {
+            let dy = isize::from(
+                k.pressed(KeyCode::ArrowDown) || k.pressed(KeyCode::Tab) || k.wheel < 0.,
+            ) - isize::from(k.pressed(KeyCode::ArrowUp) || k.wheel > 0.);
+            self.selected = (self.selected as isize + dy).rem_euclid(7) as usize;
+            if k.pressed(KeyCode::ArrowLeft)
+                || k.pressed(KeyCode::ArrowRight)
+                || k.pressed(KeyCode::Space)
+            {
+                self.adjust(self.selected, !k.pressed(KeyCode::ArrowLeft));
+            }
         }
         let (w, h) = SIZES[self.size];
         let yes = |v: bool| {
@@ -259,10 +329,7 @@ impl Dialog {
                 tr("Frame rate", "Частота кадров"),
                 format!("{} fps", self.options.fps),
             ),
-            (
-                tr("CRF · lower is better", "CRF · ниже — лучше качество"),
-                self.options.crf.to_string(),
-            ),
+            ("CRF", self.options.crf.to_string()),
             (tr("Show HUD", "Показывать HUD"), yes(self.hud).into()),
             (
                 tr("Show chat", "Показывать чат"),
@@ -283,56 +350,83 @@ impl Dialog {
             ),
         ];
         for (i, (label, value)) in items.iter().enumerate() {
-            let y = 166. + i as f32 * 50.;
-            let r = Rect::new(176., y, 670., 48.);
-            c.draw_rectangle(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                if self.selected == i {
-                    MINT.with_alpha(0.16)
-                } else {
-                    WHITE.with_alpha(0.05)
-                },
+            let x = if i < 3 { 200. } else { 524. };
+            let y = 322. + if i < 3 { i } else { i - 3 } as f32 * 32.;
+            let r = Rect::new(x, y, 300., 26.);
+            if self.selected == i && !self.editing || r.contains(mouse) {
+                c.rounded(r, 4., WHITE.with_alpha(0.18));
+            }
+            if k.clicked() && r.contains(mouse) {
+                self.selected = i;
+            }
+            if i >= 3 {
+                ui::checkbox(
+                    c,
+                    vec2(x + 12., y + 13.),
+                    10.,
+                    match i {
+                        3 => self.hud,
+                        4 => self.chat && app.hud.cl_showchat != 0,
+                        5 => self.sound,
+                        _ => self.alerts,
+                    },
+                );
+                c.outlined(label, x + 30., y + 19., 16, WHITE);
+                if i == 5 && self.sound && (app.muted || app.levels.master == 0) {
+                    c.outlined(value, x + 204., y + 19., 14, WHITE);
+                }
+                if r.contains(mouse) && k.clicked() {
+                    self.adjust(i, true);
+                }
+                continue;
+            }
+            c.outlined(label, x + 3., y + 19., 15, WHITE);
+            c.outlined(
+                value,
+                x + 219. - c.width(value, 15) * 0.5,
+                y + 19.,
+                15,
+                WHITE,
             );
-            text(c, label, 192., y + 31., 18, WHITE);
-            center(c, value, 702., y + 31., 18, MINT);
-            let minus = Rect::new(566., y + 4., 46., 40.);
-            let plus = Rect::new(792., y + 4., 46., 40.);
+            let minus = Rect::new(x + 142., y, 24., 26.);
+            let plus = Rect::new(x + 274., y, 24., 26.);
             for (rect, name) in [(minus, "−"), (plus, "+")] {
                 if button(k, c, rect, name, mouse, false) {
                     self.selected = i;
                     self.adjust(i, name == "+");
                 }
             }
-            if k.clicked() && r.contains(mouse) {
-                self.selected = i;
-            }
         }
-        text(
-            c,
-            tr(
-                "↑ ↓  Select     ← →  Change     ·     FFmpeg required",
-                "↑ ↓  Выбор     ← →  Изменить     ·     Нужен FFmpeg",
-            ),
-            178.,
-            542.,
-            17,
-            MUTED,
-        );
-        if (button(
-            k,
-            c,
-            Rect::new(517., 584., 329., 50.),
-            tr("Start export   Enter", "Начать экспорт   Enter"),
-            mouse,
-            true,
-        ) || k.enter())
+        if self.error.is_empty() {
+            c.outlined(tr("FFmpeg required", "Нужен FFmpeg"), 203., 437., 15, WHITE);
+        } else {
+            dialog::line(c, &self.error, 464., 15, PINK);
+        }
+        if (dialog::action(c, dialog::RIGHT, mouse, tr("Render MP4", "Создать MP4")) && k.clicked()
+            || k.enter())
             && let Err(e) = self.start(app)
         {
-            self.result = Some(Err(e));
+            self.error = e.to_string();
+            self.editing = false;
         }
         true
     }
+}
+
+#[test]
+fn video_names_stay_in_the_videos_directory() {
+    for bad in [
+        "",
+        "..",
+        ".mp4",
+        "../x",
+        "a/b",
+        "a\\b",
+        "D:outside",
+        "bad\nname",
+    ] {
+        assert!(video_filename(bad).is_err());
+    }
+    assert_eq!(video_filename(" Заезд.MP4 ").unwrap(), "Заезд.mp4");
+    assert_eq!(video_filename("Run 1").unwrap(), "Run 1.mp4");
 }

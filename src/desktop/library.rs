@@ -2,7 +2,7 @@ mod details;
 mod files;
 mod order;
 use super::{
-    ui::{MINT, MUTED, button, center, fit, text},
+    ui::{MUTED, center, fit, text},
     *,
 };
 pub(super) use order::Options;

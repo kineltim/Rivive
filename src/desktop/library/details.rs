@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::ui::dialog;
 
 fn size(bytes: u64) -> String {
     if bytes >= 1048576 {
@@ -75,40 +76,29 @@ pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
 pub(super) fn show(c: &Canvas, app: &App, mouse: Vec2, e: &Entry) -> bool {
     let tr = language(app.ru);
     let k = &app.keys;
-    c.rounded(Rect::new(93., 68., 838., 573.), 14., BLACK.with_alpha(0.85));
-    text(
+    dialog::frame(
         c,
         tr("Demo details", "Сведения о записи"),
-        127.,
-        125.,
-        30,
-        WHITE,
+        BLACK.with_alpha(0.5),
     );
-    if button(
-        k,
-        c,
-        Rect::new(705., 89., 192., 44.),
-        tr("Back   Esc", "Назад   Esc"),
-        mouse,
-        false,
-    ) || k.pressed(KeyCode::Escape)
+    if dialog::action(c, dialog::SINGLE, mouse, tr("Ok", "Ок")) && k.clicked()
+        || k.pressed(KeyCode::Escape)
         || k.pressed(KeyCode::F6)
         || k.enter()
     {
         return false;
     }
     let Some(info) = &e.info else {
-        text(
+        dialog::line(
             c,
             if e.loaded {
                 tr("Unsupported recording", "Запись не поддерживается")
             } else {
                 tr("Loading…", "Загрузка…")
             },
-            127.,
-            184.,
+            350.,
             20,
-            MINT,
+            WHITE,
         );
         return true;
     };
@@ -126,8 +116,8 @@ pub(super) fn show(c: &Canvas, app: &App, mouse: Vec2, e: &Entry) -> bool {
     } else {
         ("CRC32", format!("{:08x}", h.crc))
     };
+    dialog::line(c, &e.filename, 270., 18, WHITE);
     for (i, (label, value)) in [
-        (tr("File", "Файл"), e.filename.clone()),
         (tr("Recorded", "Дата записи"), h.timestamp.replace('_', " ")),
         (tr("File size", "Размер файла"), size(e.size)),
         (
@@ -146,18 +136,17 @@ pub(super) fn show(c: &Canvas, app: &App, mouse: Vec2, e: &Entry) -> bool {
     .iter()
     .enumerate()
     {
-        let y = 179. + i as f32 * 41.;
-        if i % 2 == 0 {
-            c.rounded(
-                Rect::new(120., y - 26., 784., 38.),
-                5.,
-                WHITE.with_alpha(0.065),
-            );
-        }
-        text(c, label, 135., y, 18, MUTED);
-        text(c, &fit(c, value, 525., 18), 354., y, 18, WHITE);
+        let x = 156. + (i / 4) as f32 * 364.;
+        let y = 302. + (i % 4) as f32 * 30.;
+        c.rounded(
+            Rect::new(x - 4., y - 19., 350., 26.),
+            4.,
+            BLACK.with_alpha(0.17),
+        );
+        c.outlined(label, x + 3., y, 16, WHITE);
+        c.outlined(&fit(c, value, 205., 15), x + 135., y, 15, WHITE);
     }
-    text(c, digest, 135., 553., 17, MINT);
-    text(c, &value, 135., 589., 16, WHITE);
+    dialog::line(c, digest, 429., 16, WHITE);
+    dialog::line(c, &value, 452., 15, WHITE);
     true
 }

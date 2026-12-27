@@ -35,7 +35,7 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true;wait "$server" || true;rm -rf -- "$work"' EXIT
 for attempt in {1..75}; do test ! -p test.fifo || break; sleep .1; done
 test -p test.fifo
-timeout -k 3s 60s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 100s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 endpoint="tw-0.7+udp://127.0.0.1:$port"
 "$1" --info "$endpoint" | grep -F Tutorial
 "$1" "$endpoint" --name Runner --skin brownbear --skin7 LocalFox --dummy-skin7 bluekitty --no-http --no-cache >game.log 2>&1 &
@@ -96,6 +96,31 @@ grep -F 'Votes    kick false    minimum 3    spectate false' output.txt
 grep -E '^Online +tw-0.7.*Tutorial +Runner \(2\) +· +[1-9][0-9]* snapshots +· +0 resyncs' output.txt
 grep -E '^Online +tw-0.7.*Tutorial +Runner +· +[1-9][0-9]* snapshots +· +0 resyncs' output.txt
 grep -F 'Runner' server.log
+if test "${DDNET_EXPORT_GUI:-0}" = 1; then
+    console 'cl_video_recorder_fps 2'
+    console disconnect
+    press F1
+    press F3
+    sleep .6
+    xdotool type --delay 35 sixup
+    sleep .4
+    press F4
+    press Left
+    press Left
+    press F2
+    xdotool type --delay 35 Replay
+    if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-render.png"; fi
+    press Return
+    for attempt in {1..200}; do
+        test ! -s data/rivive/videos/Replay.mp4 || break
+        sleep .2
+    done
+    if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-result.png"; fi
+    ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 data/rivive/videos/Replay.mp4 | grep -Fx 640,360
+    press Escape
+    press Escape
+    press F1
+fi
 console exit
 wait "$game"
 test -s data/rivive/demos/sixup.demo

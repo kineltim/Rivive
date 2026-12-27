@@ -68,7 +68,15 @@ press Escape
 press F4
 press Up
 press Right
+press F2
+xdotool type --delay 35 Clip
+sleep .3
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-export.png"; fi
+mkdir -p data/rivive/videos
+printf 'original' >data/rivive/videos/Clip.mp4
+press Return
+test "$(cat data/rivive/videos/Clip.mp4)" = original
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-exists.png"; fi
 press Escape
 press Tab
 press Tab

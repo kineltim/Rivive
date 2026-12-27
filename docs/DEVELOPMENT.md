@@ -157,7 +157,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | `DDNET_VIDEO_CHECK=1 bash tests/demo_controls_gui.sh ./rivive` | Управление проигрывателем и экспорт видео |
 | `bash tests/confirmation_gui.sh ./rivive` | Оба вида чата, подтверждение отключения и выхода, сохранность настроек |
 | `RIVIVE_FAST_CONSOLE=1 bash tests/zoom_gui.sh ./rivive` | Пределы масштаба, сброс, привязка и быстрая последовательность команд `F1` на сервере 0.7 |
-| `bash tests/network_gui.sh ./rivive` | Консоль `F1`, RCON `F2` и отсутствие пароля в дампах |
+| `bash tests/network_gui.sh ./rivive` | Консоль `F1`, RCON `F2`, добавление, выполнение и удаление варианта голосования через `V`, отсутствие пароля в дампах |
 | `bash tests/config_gui.sh ./rivive` | Профили `.cfg`, перезапуск, масштаб и сброс управления Dummy на 0.7 |
 | `bash tests/config_reference.sh ./rivive` | Сверка границ и начальных значений 228 числовых настроек с DDNet в [BINDINGS.md](BINDINGS.md) |
 | `bash tests/prediction_gui.sh ./rivive /tmp/rivive-prediction` | RTT, задержка UDP 88 мс в каждую сторону и кадры прыжка. Для аппаратного прогона задайте `RIVIVE_TEST_GAMESCOPE=1` |
@@ -165,4 +165,4 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | `bash tests/notifications_gui.sh` | Уведомления D-Bus по интерфейсу `org.freedesktop.Notifications` с локальным сервером |
 | `bash tests/editor_gui.sh ./rivive` | Редактор, включая телепорт, ускоритель, отмену и возврат, открытие с диска и тест по `F5` |
 | `bash tests/skins7_gui.sh ./rivive` | Сохранение наборов скинов 0.7, перезапуск и оба профиля |
-| `DDNET_SERVER=/tmp/rivive-server/DDNet-Server bash tests/sixup_gui.sh ./rivive` | Протокол 0.7, скины 0.7 и запись демо. При `DDNET_VIDEO_CHECK=1` также проверяет экспорт с внешней текстурой |
+| `DDNET_SERVER=/tmp/rivive-server/DDNet-Server bash tests/sixup_gui.sh ./rivive` | Протокол 0.7, скины 0.7 и запись демо. `DDNET_VIDEO_CHECK=1` проверяет экспорт с внешней текстурой. `DDNET_EXPORT_GUI=1` запускает экспорт из библиотеки и проверяет размер кадра через `ffprobe` |

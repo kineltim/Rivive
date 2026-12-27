@@ -1,14 +1,18 @@
+mod admin;
 use super::{
-    ui::{MINT, MUTED, button, center, fit, text},
+    ui::{MINT, MUTED, button, center, dialog, fit, text},
     *,
 };
+use admin::{Field, quote};
 use rivive::PlayerVote;
 
 #[derive(Default)]
 pub(super) struct Panel {
     filter: String,
     reason: String,
-    reason_focus: bool,
+    focus: Field,
+    description: String,
+    command: String,
     select: bool,
     offset: usize,
     row: usize,
@@ -62,6 +66,8 @@ enum Choice {
     Vote(bool),
     Call(usize),
     Force,
+    Add,
+    Remove(String),
 }
 
 impl Proposal {
@@ -72,7 +78,6 @@ impl Proposal {
 
     // Both strings may contain console delimiters. Keep each a single RCON argument.
     fn force_command(&self, reason: &str) -> String {
-        let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
         match self {
             Self::Option(name) => format!("force_vote option {} {}", quote(name), quote(reason)),
             Self::Player(PlayerVote::Kick, id, _) => {
@@ -153,6 +158,16 @@ impl App {
         self.keys.reset();
     }
     pub fn voting_menu(&mut self, renderer: &Renderer) {
+        if !self.keys.game_menu {
+            let c = &renderer.canvas;
+            c.menu_layout(self.keys.cursor);
+            let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+            c.rounded(
+                Rect::new(512. - edge, 40., edge * 2., 668.),
+                12.,
+                self.hud.menu_color(true),
+            );
+        }
         let dummy = self.dummy.as_ref().is_some_and(|d| d.active);
         let mut panel = std::mem::take(&mut self.voting);
         let choice = if self.client.is_none()
@@ -165,7 +180,9 @@ impl App {
             panel.show(renderer, self.active_client(), &self.keys, self.ru)
         };
         if let Some(choice) = choice {
+            let editing = matches!(choice, Choice::Add | Choice::Remove(_));
             let keep_open = match choice {
+                Choice::Add | Choice::Remove(_) => true,
                 Choice::Call(_) => self.options.ui_close_window_after_changing_setting == 0,
                 Choice::Force => panel.mode.is_none(),
                 _ => false,
@@ -176,6 +193,8 @@ impl App {
             } {
                 match choice {
                     Choice::Close => Ok(()),
+                    Choice::Add => panel.add_option(client),
+                    Choice::Remove(name) => admin::remove_option(client, &name),
                     Choice::Force => panel
                         .pending
                         .as_ref()
@@ -193,7 +212,9 @@ impl App {
             match result {
                 Ok(()) if keep_open => {
                     panel.pending = None;
-                    panel.reason.clear();
+                    if !editing {
+                        panel.reason.clear();
+                    }
                     panel.error.clear();
                 }
                 Ok(()) => {
@@ -236,18 +257,16 @@ impl Panel {
     fn show(&mut self, renderer: &Renderer, client: &Client, k: &Keys, ru: bool) -> Option<Choice> {
         let c = &renderer.canvas;
         let tr = language(ru);
-        if !k.game_menu {
-            c.screen_layout();
-            c.clear_background(BLACK.with_alpha(0.40));
-        }
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let left = 512. - edge;
+        let right = 512. + edge;
         let mouse = c.menu_layout(k.cursor);
         if !k.game_menu {
-            c.rounded(Rect::new(94., 55., 836., 610.), 14., BLACK.with_alpha(0.70));
-            text(c, tr("Server", "Сервер"), 122., 111., 30, WHITE);
+            c.outlined(tr("Server", "Сервер"), left + 14., 73., 20, WHITE);
             if button(
                 k,
                 c,
-                Rect::new(758., 78., 144., 42.),
+                Rect::new(right - 166., 51., 154., 28.),
                 tr("Close  Esc", "Закрыть  Esc"),
                 mouse,
                 false,
@@ -261,7 +280,7 @@ impl Panel {
             if button(
                 k,
                 c,
-                Rect::new(336., 78., 194., 42.),
+                Rect::new(right - 581., 51., 194., 28.),
                 tr("Voting", "Голосования"),
                 mouse,
                 !self.motd,
@@ -274,7 +293,7 @@ impl Panel {
             if button(
                 k,
                 c,
-                Rect::new(543., 78., 201., 42.),
+                Rect::new(right - 381., 51., 209., 28.),
                 tr("Server message", "Сообщение"),
                 mouse,
                 self.motd,
@@ -292,7 +311,12 @@ impl Panel {
         let wheel = 3 * (isize::from(k.wheel < 0.) - isize::from(k.wheel > 0.));
         let page = step(KeyCode::PageDown, KeyCode::PageUp);
         if self.motd {
-            const N: usize = 16;
+            const N: usize = 22;
+            c.rounded(
+                Rect::new(left + 12., 91., edge * 2. - 24., 561.),
+                6.,
+                BLACK.with_alpha(0.15),
+            );
             let lines: Vec<_> = client
                 .map_description
                 .lines()
@@ -300,14 +324,14 @@ impl Panel {
                     (!client.map_description.is_empty() && !client.motd.is_empty()).then_some(""),
                 )
                 .chain(client.motd.lines())
-                .flat_map(|line| chat::wrap(line, 752., |s| c.width(s, 18)))
+                .flat_map(|line| chat::wrap(line, edge * 2. - 60., |s| c.width(s, 17)))
                 .collect();
             self.offset = self
                 .offset
                 .saturating_add_signed(delta + wheel + page * N as isize)
                 .min(lines.len().saturating_sub(N));
             for (i, s) in lines.iter().skip(self.offset).take(N).enumerate() {
-                text(c, s, 129., 176. + i as f32 * 27., 18, WHITE);
+                c.outlined(s, left + 24., 117. + i as f32 * 24.5, 17, WHITE);
             }
             if lines.is_empty() {
                 center(
@@ -319,7 +343,13 @@ impl Panel {
                     MUTED,
                 );
             }
-            text(c, &fit(c, &client.map_name, 750., 17), 129., 636., 17, MINT);
+            c.outlined(
+                &fit(c, &client.map_name, edge * 2. - 52., 17),
+                left + 24.,
+                684.,
+                17,
+                WHITE,
+            );
             return None;
         }
         if k.game_menu
@@ -407,16 +437,13 @@ impl Panel {
         if let Some(proposal) = &self.pending {
             if let Some(choice) = proposal.resolve(client) {
                 let name = proposal.label(ru);
-                center(
+                dialog::frame(
                     c,
                     tr("Call this vote?", "Начать голосование?"),
-                    512.,
-                    241.,
-                    25,
-                    WHITE,
+                    BLACK.with_alpha(0.5),
                 );
-                center(c, &fit(c, &name, 742., 21), 512., 308., 21, MINT);
-                center(c, &fit(c, &self.reason, 742., 18), 512., 348., 18, MUTED);
+                dialog::line(c, &name, 293., 22, WHITE);
+                dialog::line(c, &self.reason, 333., 18, WHITE);
                 if matches!(proposal, Proposal::Player(PlayerVote::Kick, _, _)) {
                     center(
                         c,
@@ -425,30 +452,19 @@ impl Panel {
                             "По правилам сервера возможна временная блокировка",
                         ),
                         512.,
-                        397.,
+                        375.,
                         17,
                         Color::from_hex(0xffbf89),
                     );
                 }
-                if button(
-                    k,
-                    c,
-                    Rect::new(268., 440., 234., 48.),
-                    tr("Confirm  Enter", "Подтвердить  Enter"),
-                    mouse,
-                    true,
-                ) || k.enter()
+                if dialog::action(c, dialog::RIGHT, mouse, tr("Confirm", "Подтвердить"))
+                    && k.clicked()
+                    || k.enter()
                 {
                     return Some(choice);
                 }
-                if button(
-                    k,
-                    c,
-                    Rect::new(522., 440., 234., 48.),
-                    tr("Cancel  Esc", "Отмена  Esc"),
-                    mouse,
-                    false,
-                ) {
+                if dialog::action(c, dialog::LEFT, mouse, tr("Cancel", "Отмена")) && k.clicked()
+                {
                     self.pending = None;
                 }
                 if client.rcon.authenticated
@@ -456,7 +472,7 @@ impl Panel {
                     && button(
                         k,
                         c,
-                        Rect::new(322., 509., 380., 44.),
+                        Rect::new(322., 406., 380., 29.),
                         tr("RCON: Force vote", "RCON: выполнить без голосования"),
                         mouse,
                         false,
@@ -482,15 +498,9 @@ impl Panel {
             .into();
             return None;
         }
-        let edge = if k.game_menu {
-            (360. * c.size.x / c.size.y).max(512.) - 12.
-        } else {
-            410.
-        };
-        let left = 512. - edge;
-        let right = 512. + edge;
-        let top = if k.game_menu { 65. } else { 136. };
-        let bottom = if k.game_menu { 666. } else { 622. };
+        let top = if k.game_menu { 65. } else { 91. };
+        let admin = client.rcon.authenticated;
+        let bottom = if admin { 558. } else { 666. };
         let tab_width = edge * 2. / 3.;
         for (i, (mode, label, key)) in [
             (
@@ -535,7 +545,7 @@ impl Panel {
                 self.selected_player = None;
                 self.filter.clear();
                 self.reason.clear();
-                self.reason_focus = false;
+                self.focus = Field::Search;
                 self.select = false;
                 self.error.clear();
                 self.row = 0;
@@ -558,25 +568,38 @@ impl Panel {
             16,
             WHITE,
         );
+        let manage = admin && self.mode.is_none();
+        if !manage && self.focus.admin() {
+            self.focus = Field::Search;
+            self.select = false;
+        }
         if k.pressed(KeyCode::Tab) {
-            self.reason_focus = !self.reason_focus;
+            self.focus = self.focus.next(manage, k.shift_pressed(KeyCode::Tab));
             self.select = false;
         }
         if k.ctrl_pressed(KeyCode::KeyR) {
-            self.reason_focus = true;
+            self.focus = Field::Reason;
             self.select = true;
         }
         if k.clicked() && (reason.contains(mouse) || search.contains(mouse)) {
-            self.reason_focus = reason.contains(mouse);
+            self.focus = if reason.contains(mouse) {
+                Field::Reason
+            } else {
+                Field::Search
+            };
             self.select = false;
         }
         let old = self.filter.clone();
         if clear.contains(mouse) && k.clicked() {
             self.filter.clear();
         }
-        if self.reason_focus {
+        let controls = admin::Controls::new(left, right, bottom);
+        if manage {
+            controls.edit(self, c, k, mouse, ru);
+        }
+        if self.focus == Field::Reason {
             k.edit(&mut self.reason, Client::VOTE_REASON_MAX, &mut self.select);
-        } else {
+        } else if self.focus == Field::Search {
             k.edit(&mut self.filter, 80, &mut self.select);
         }
         if old != self.filter {
@@ -588,10 +611,10 @@ impl Panel {
             (
                 search,
                 &self.filter,
-                !self.reason_focus,
+                self.focus == Field::Search,
                 tr("Search", "Поиск"),
             ),
-            (reason, &self.reason, self.reason_focus, ""),
+            (reason, &self.reason, self.focus == Field::Reason, ""),
         ] {
             c.rounded(
                 r,
@@ -742,11 +765,17 @@ impl Panel {
                 15,
                 WHITE,
             );
-            if (call.contains(mouse) && k.clicked() || k.enter()) && !name.trim().is_empty() {
+            let force = admin && controls.force(c, k, mouse, ru);
+            if manage && controls.remove(c, k, mouse, ru) {
+                return Some(Choice::Remove(name.clone()));
+            }
+            if (force || call.contains(mouse) && k.clicked() || k.enter() && !self.focus.admin())
+                && !name.trim().is_empty()
+            {
                 if self.mode.is_some() && self.selected_player.is_none() {
                     return None;
                 }
-                if client.vote.is_some() {
+                if client.vote.is_some() && !force {
                     self.error = tr("Vote in progress", "Голосование идёт").into();
                     return None;
                 }
@@ -757,6 +786,9 @@ impl Panel {
                     Proposal::Option(name.clone())
                 });
                 self.error.clear();
+                if force {
+                    return Some(Choice::Force);
+                }
             }
         } else {
             let empty = if self.mode.is_some() {
@@ -767,6 +799,9 @@ impl Panel {
                 tr("No options", "Нет вариантов")
             };
             center(c, empty, 512., 357., 22, MUTED);
+        }
+        if manage && controls.add(c, k, mouse, ru, self.focus) {
+            return Some(Choice::Add);
         }
         if !self.error.is_empty() {
             text(
@@ -978,6 +1013,21 @@ mod tests {
             !a.dummy.as_ref().unwrap().client.player_vote_enabled(Kick)
         })?;
         assert!(a.active_client().vote.is_none());
+        let panel = Panel {
+            description: "Added option".into(),
+            command: "sv_vote_kick 1".into(),
+            ..Default::default()
+        };
+        panel.add_option(a.client.as_mut().unwrap())?;
+        let added = Proposal::Option(panel.description.clone());
+        until(&mut a, "added option", &|a| {
+            added.resolve(a.client.as_ref().unwrap()).is_some()
+        })?;
+        admin::remove_option(a.client.as_mut().unwrap(), &panel.description)?;
+        until(&mut a, "removed option", &|a| {
+            added.resolve(a.client.as_ref().unwrap()).is_none()
+        })?;
+        assert!(admin::remove_option(a.client.as_mut().unwrap(), &panel.description).is_err());
         a.disconnect();
         Ok(())
     }

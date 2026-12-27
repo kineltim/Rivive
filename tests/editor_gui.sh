@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
+if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -65,6 +66,22 @@ shopt -s nullglob
 records=(data/rivive/ghosts/best_*_0000000???.gho)
 test "${#records[@]}" -eq 1
 echo "Portal finish: ${records[0]##*_}"
+press F1
+console ghost_unload
+press F1
+press g
+sleep .5
+xdotool type --delay 35 Runner
+press Return
+sleep .5
+press Tab
+if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
+press Escape
+press F1
+console ghost_active
+console dump_local_console
+grep -hE 'Runner +.*best_' data/rivive/dumps/local_*.txt
+press F1
 press Escape
 press ctrl+d
 sleep .3
