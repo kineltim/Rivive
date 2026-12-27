@@ -12,6 +12,7 @@ use std::collections::HashMap;
 mod entities;
 mod entity_grid;
 mod hook_preview;
+mod lower_hud;
 mod particles;
 mod pickup;
 mod plates;
@@ -79,6 +80,7 @@ pub(super) struct Renderer {
     priority: Texture,
     spec_cursor: cursor::Samples,
     watch_delay: std::cell::Cell<WatchDelay>,
+    speed_trend: std::cell::Cell<lower_hud::SpeedTrend>,
 }
 pub(super) fn game_rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect::new(
@@ -163,6 +165,7 @@ impl Renderer {
             direction: canvas.png(include_bytes!("../../assets/arrow.png"))?,
             spec_cursor: Default::default(),
             watch_delay: Default::default(),
+            speed_trend: Default::default(),
             priority: canvas.png(include_bytes!("../../assets/strong_weak.png"))?,
             hud_sheet: canvas.png(include_bytes!("../../assets/hud.png"))?,
             game: canvas.png(include_bytes!("../../assets/game.png"))?,
@@ -1019,161 +1022,7 @@ impl Renderer {
             }
         }
 
-        // Stack from the bottom edge in the same coordinate system as the
-        // equipment, reserving physical pixels only for the demo and chat UI.
-        let mut bottom = size.y
-            - app.touch_margin(true, true) / scale
-            - if app.controls.chat.is_some() {
-                60. / scale
-            } else {
-                10.
-            };
-        if opt.cl_showhud_spectator != 0
-            && c.playback().is_none()
-            && (s.spectating() || s.spectator_view().is_some())
-            && app.controls.chat.is_none()
-        {
-            let (title, action) = match s.spectator_view() {
-                _ if app.controls.spec_lock => (
-                    tr("Camera locked", "Камера закреплена").to_owned(),
-                    format!(
-                        "{} {}",
-                        app.key(Action::SpecLock),
-                        tr("unlock", "отпустить")
-                    ),
-                ),
-                _ if app.controls.multi.count() > 0 => (
-                    format!(
-                        "{}  {}/{}",
-                        tr("Multi-view", "В группе"),
-                        app.controls.multi.visible_count(),
-                        app.controls.multi.count()
-                    ),
-                    format!("{} {}", app.key(Action::Hook), tr("free view", "камера")),
-                ),
-                _ if let Some(flag) = s.spectator_flag() => {
-                    let label = spectator::flag_label(flag, app.ru);
-                    let title = match s.flag_carriers().map(|ids| ids[flag.team()]) {
-                        Some(id @ 0..=127) => format!("{label}  ·  {}", s.name(id)),
-                        _ => label.to_owned(),
-                    };
-                    (
-                        title,
-                        format!("{} {}", app.key(Action::Hook), tr("free view", "камера")),
-                    )
-                }
-                Some((id, _)) if id >= 0 => (
-                    format!("{}  {}", tr("Spectating", "Наблюдение"), s.name(id)),
-                    format!(
-                        "{} {}   {} {}",
-                        app.key(Action::Fire),
-                        tr("next", "далее"),
-                        app.key(Action::Hook),
-                        tr("free view", "камера")
-                    ),
-                ),
-                _ => (
-                    tr("Free view", "Свободная камера").to_owned(),
-                    format!(
-                        "{} {} {} {}   {} {}",
-                        app.key(Action::Jump),
-                        app.key(Action::Left),
-                        app.key(Action::Preview),
-                        app.key(Action::Right),
-                        app.key(Action::Fire),
-                        tr("follow", "следить")
-                    ),
-                ),
-            };
-            let hint = format!(
-                "{}   {} {}   {} {}",
-                action,
-                app.key(Action::SpecMenu),
-                tr("pick", "выбор"),
-                app.key(Action::Spectate),
-                tr("play", "играть")
-            );
-            let title = fit(canvas, &title, w * 0.52, 16);
-            let hint = fit(canvas, &hint, w * 0.52, 13);
-            let width = canvas.width(&title, 16).max(canvas.width(&hint, 13)) + 24.;
-            canvas.rounded(
-                Rect::new(w - width, bottom - 48., width + 10., 48.),
-                9.,
-                BLACK.with_alpha(0.52),
-            );
-            right(&title, bottom - 28., 16, WHITE);
-            right(&hint, bottom - 8., 13, WHITE);
-            bottom -= 54.;
-        }
-        if opt.cl_showhud_score != 0 {
-            bottom = self.match_scores(app, s, w, bottom);
-        }
-        if (opt.cl_showhud_player_position
-            | opt.cl_showhud_player_speed
-            | opt.cl_showhud_player_angle)
-            != 0
-        {
-            let pos = if opt.cl_showhud_player_position == 0 {
-                None
-            } else if let Some(id) = target {
-                c.server_position(id, now).or_else(|| s.paused_position(id))
-            } else if app.controls.multi.count() == 0
-                && (app.controls.camera.is_some() || s.spectating() || s.spectator_view().is_some())
-            {
-                Some(app.controls.center(c, now).to_array())
-            } else {
-                None
-            }
-            .map(|pair| pair.map(|p| p / 32.));
-            let speed = target
-                .filter(|_| opt.cl_showhud_player_speed != 0)
-                .and_then(|id| c.hud_speed_at(id, now));
-            let angle = target
-                .filter(|_| opt.cl_showhud_player_angle != 0)
-                .and_then(|id| c.render_pose(id, now));
-            let height = 8.
-                + 55. * (u8::from(pos.is_some()) + u8::from(speed.is_some())) as f32
-                + if angle.is_some() { 20. } else { 0. };
-            if height > 8. {
-                bottom -= height;
-                canvas.rounded(
-                    Rect::new(w - 150., bottom, 160., height),
-                    9.,
-                    BLACK.with_alpha(0.46),
-                );
-                let mut y = bottom + 17.;
-                for (title, pair) in [
-                    (tr("Position", "Координаты"), pos),
-                    (tr("Speed", "Скорость"), speed),
-                ] {
-                    if let Some([x, yv]) = pair {
-                        canvas.outlined(title, w - 141., y, 14, WHITE);
-                        for (axis, value) in [("X", x), ("Y", yv)] {
-                            y += 17.;
-                            canvas.outlined(axis, w - 141., y, 14, WHITE);
-                            right(&format!("{value:.2}"), y, 14, WHITE);
-                        }
-                        y += 21.;
-                    }
-                }
-                if let Some(pose) = angle {
-                    let [x, yv] = app.controls.input.target;
-                    let a = if target == local && c.playback().is_none() {
-                        (yv as f32).atan2(x as f32)
-                    } else {
-                        pose.angle
-                    };
-                    canvas.outlined(tr("Angle", "Угол"), w - 141., y, 14, WHITE);
-                    right(
-                        &format!("{:.2}°", a.to_degrees().rem_euclid(360.)),
-                        y,
-                        14,
-                        WHITE,
-                    );
-                }
-                bottom -= 6.;
-            }
-        }
+        let bottom = self.lower_hud(app, c, s, now, size);
         if opt.cl_showhud_dummy_actions != 0
             && let Some(d) = &app.dummy
         {

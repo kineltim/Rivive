@@ -487,9 +487,13 @@ impl Renderer {
             return bottom;
         }
         let canvas = &self.canvas;
-        if s.time_score() && game[0] & 1 == 0 {
-            let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
-            let font = |n: f32| (n * unit).round().max(1.) as u16;
+        let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
+        let font = |n: f32| (n * unit).round().max(1.) as u16;
+        let y = bottom - 56. * unit;
+        if game[0] & 1 == 0 {
+            if !s.time_score() && flags(s) & DDRACE != 0 {
+                return bottom;
+            }
             let local = s.local_id();
             let mut rows = scoreboard::rows(s);
             rows.retain(|(_, info, _)| info[2] >= 0);
@@ -499,8 +503,17 @@ impl Renderer {
                 .unwrap_or(1)
                 .max(1);
             let scores = [0, second].map(|rank| {
-                rows.get(rank)
-                    .map(|&(id, _, _)| (rank, id, s.race_hud_time(id)))
+                rows.get(rank).map(|&(id, info, _)| {
+                    (
+                        rank,
+                        id,
+                        if s.time_score() {
+                            s.race_hud_time(id)
+                        } else {
+                            info[3].to_string()
+                        },
+                    )
+                })
             });
             let width = scores
                 .iter()
@@ -508,8 +521,6 @@ impl Renderer {
                 .map(|(_, _, value)| canvas.width(value, font(14.)))
                 .fold(canvas.width("10", font(14.)), f32::max);
             let left = w - width - 38. * unit;
-            let y = (canvas.size.y / canvas.hud_scale(app.keys.camera.cl_hud_scale) - 71. * unit)
-                .min(bottom - 56. * unit);
             for (i, score) in scores.into_iter().enumerate() {
                 let top = y + i as f32 * 28. * unit;
                 let bg = if score.as_ref().is_some_and(|&(_, id, _)| Some(id) == local) {
@@ -557,84 +568,49 @@ impl Renderer {
                     WHITE,
                 );
             }
-            return y - 3. * unit;
-        }
-        if flags(s) & DDRACE != 0 {
-            return bottom;
-        }
-        let tr = language(app.ru);
-        let x = w - 224.;
-        let y = bottom - 66.;
-        let line = |row: usize, name: &str, score: i32, color: Color, player: Option<i32>| {
-            let y = y + row as f32 * 34.;
-            canvas.rounded(Rect::new(x, y, 234., 32.), 8., BLACK.with_alpha(0.55));
-            let pos = vec2(x + 20., y + 16.);
-            if game[0] & 1 != 0 {
-                canvas.rounded(Rect::new(x, y, 234., 32.), 8., color.with_alpha(0.15));
-            }
-            if let Some(id) = player {
-                self.player_tee((s, id, 1.), pos, 0.58, 0., Default::default(), 0);
-            } else if game[0] & 2 != 0 && app.active_client().flag_visible(row) {
-                self.flag_icon(row, pos, 30.);
-            }
-            let offset = if player.is_some() || game[0] & 2 != 0 {
-                39.
-            } else {
-                12.
-            };
-            text(
-                canvas,
-                &fit(canvas, name, 156. - offset, 16),
-                x + offset,
-                y + 22.,
-                16,
-                color,
-            );
-            center(canvas, &score.to_string(), x + 189., y + 22., 17, WHITE);
-        };
-        if game[0] & 1 != 0 {
+        } else {
             let Some(scores) = s.get(7, 0).and_then(|data| team_scores(game, data)) else {
                 return bottom;
             };
-            for (i, (score, team, color)) in [
-                (scores[0], tr("Red", "Красные"), PINK),
-                (scores[1], tr("Blue", "Синие"), SKYBLUE),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let name = score.carrier.map(|id| s.name(id));
-                line(
-                    i,
-                    name.as_deref().unwrap_or(team),
-                    score.points,
-                    color,
-                    score.carrier,
-                );
-            }
-        } else {
-            let mut rows: Vec<_> = s
-                .objects(PLAYER_INFO)
-                .filter(|(_, p)| p[2] >= 0)
-                .map(|(id, p)| (id, p[3]))
-                .collect();
-            rows.sort_by_key(|&(id, points)| (std::cmp::Reverse(points), id));
-            let local = s.local_id();
-            let show_second = rows
+            let values = scores.map(|score| score.points.to_string());
+            let width = values
                 .iter()
-                .position(|&(id, _)| Some(id) == local)
-                .unwrap_or(1)
-                .max(1);
-            for (i, n) in [0, show_second].into_iter().enumerate() {
-                if let Some(&(id, score)) = rows.get(n) {
-                    line(
-                        i,
-                        &format!("{}. {}", n + 1, s.name(id)),
-                        score,
-                        if Some(id) == local { MINT } else { MUTED },
-                        Some(id),
+                .map(|value| canvas.width(value, font(14.)))
+                .fold(canvas.width("100", font(14.)), f32::max);
+            let with_flags = game[0] & 2 != 0;
+            let left = w - width - if with_flags { 22. * unit } else { 9. * unit };
+            let mut top = y;
+            for (i, score) in scores.into_iter().enumerate() {
+                let bg = if i == 0 { 0xf92b2b } else { 0x2b75f9 };
+                canvas.rounded(
+                    Rect::new(left, top, w - left + 5. * unit, 18. * unit),
+                    5. * unit,
+                    Color::from_hex(bg).with_alpha(0.3),
+                );
+                let value = &values[i];
+                canvas.outlined(
+                    value,
+                    w - 3. * unit - (width + canvas.width(value, font(14.))) * 0.5,
+                    top + 14. * unit,
+                    font(14.),
+                    WHITE,
+                );
+                let pos = vec2(left + 10. * unit, top + 9. * unit);
+                if let Some(id) = score.carrier {
+                    self.player_tee((s, id, 1.), pos, 0.28 * unit, 0., Default::default(), 0);
+                    let name = s.name(id);
+                    canvas.outlined(
+                        &name,
+                        left.min(w - unit - canvas.width(&name, font(8.))),
+                        top + 25. * unit,
+                        font(8.),
+                        WHITE,
                     );
+                    top += 8. * unit;
+                } else if with_flags && app.active_client().flag_visible(i) {
+                    self.flag_icon(i, pos, 16. * unit);
                 }
+                top += 20. * unit;
             }
         }
         if let Some(game) = s
@@ -642,6 +618,8 @@ impl Renderer {
             .filter(|m| m.survival && m.phase == Phase7::Playing)
         {
             let [red, blue] = game.alive;
+            let tr = language(app.ru);
+            let x = w - 224.;
             let out = s.local_id().is_some_and(|id| game.eliminated(id));
             let label = if out {
                 tr("Out · Alive", "Выбыл · Живы")
@@ -665,7 +643,7 @@ impl Renderer {
             center(canvas, &counts, x + 165., y - 10., 16, MINT);
             return y - 35.;
         }
-        y - 6.
+        y
     }
 }
 
