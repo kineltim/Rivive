@@ -32,7 +32,7 @@ pub(super) struct Panel {
     page: usize,
     sub: usize,
     drag: Option<(&'static str, usize)>,
-    sound_grab_offset: f32,
+    slider_grab_offset: f32,
     field: Option<usize>,
     flags: player::FlagList,
     skins: tee::SkinList,
@@ -210,8 +210,18 @@ impl App {
         } else {
             BLACK.with_alpha(0.25)
         };
-        c.rounded(Rect::new(left, 40., sidebar - left, 668.), 12., active);
-        c.rounded(Rect::new(sidebar - 12., 40., 156., 60.), 10., active);
+        c.rounded_corners(
+            Rect::new(left, 40., sidebar - left, 668.),
+            12.,
+            active,
+            [false, false, true, true],
+        );
+        c.rounded_corners(
+            Rect::new(sidebar, 40., 144., 60.),
+            12.,
+            active,
+            [false, false, false, true],
+        );
         if self.keys.pressed(KeyCode::Escape) && self.settings.video_menu.take().is_some() {
             self.keys.reset();
             return;
@@ -262,11 +272,17 @@ impl App {
             return;
         }
         for (i, &(en, ru)) in TABS.iter().enumerate() {
-            let rect = Rect::new(sidebar, 110. + i as f32 * 43., 144., 32.);
+            let rect = Rect::new(sidebar, 112. + i as f32 * 43.2, 144., 31.2);
             let hot = rect.contains(m);
-            c.rounded(
-                rect,
-                9.,
+            let selected = i == tab;
+            c.rounded_corners(
+                Rect::new(
+                    rect.x,
+                    rect.y,
+                    rect.w + if selected || hot { 6. } else { 0. },
+                    rect.h,
+                ),
+                12.,
                 if i == tab {
                     active
                 } else if hot {
@@ -274,8 +290,13 @@ impl App {
                 } else {
                     inactive
                 },
+                [false, true, false, true],
             );
-            let label = tr(en, ru);
+            let label = if i == 3 && self.config.sixup {
+                tr("Tee 0.7", "Персонаж 0.7")
+            } else {
+                tr(en, ru)
+            };
             let size = if c.width(label, 21) > 138. { 17 } else { 21 };
             c.outlined(
                 label,
@@ -296,6 +317,11 @@ impl App {
         }
         match tab {
             0 => {
+                if self.keys.pressed(KeyCode::Home) || self.keys.pressed(KeyCode::ArrowUp) {
+                    self.ru = false;
+                } else if self.keys.pressed(KeyCode::End) || self.keys.pressed(KeyCode::ArrowDown) {
+                    self.ru = true;
+                }
                 c.rounded(
                     Rect::new(left + 24., 64., sidebar - left - 48., 523.),
                     7.,
@@ -304,8 +330,12 @@ impl App {
                 for (i, (label, code)) in
                     [("English", 826), ("Русский", 643)].into_iter().enumerate()
                 {
-                    let rect =
-                        Rect::new(left + 24., 66. + i as f32 * 29., sidebar - left - 68., 28.);
+                    let rect = Rect::new(
+                        left + 24.,
+                        64. + i as f32 * 28.8,
+                        sidebar - left - 48.,
+                        28.8,
+                    );
                     let hot = rect.contains(m);
                     if hot && self.keys.clicked() {
                         self.ru = i == 1;
@@ -322,7 +352,8 @@ impl App {
                             0.
                         }),
                     );
-                    r.flags.draw(c, code, vec2(rect.x + 28., rect.y + 14.), 32.);
+                    r.flags
+                        .draw(c, code, vec2(rect.x + 28.8, rect.y + 14.4), 43.2);
                     c.outlined(label, rect.x + 60., rect.y + 20., 19, WHITE);
                 }
                 c.rounded(

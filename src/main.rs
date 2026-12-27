@@ -158,6 +158,8 @@ fn main() -> Result<()> {
                             "OpenGL, DirectX 12, Vulkan"
                         } else if cfg!(target_os = "macos") {
                             "Metal"
+                        } else if cfg!(target_os = "linux") {
+                            "OpenGL, OpenGL ES, Vulkan"
                         } else {
                             "OpenGL, Vulkan"
                         }

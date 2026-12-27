@@ -33,12 +33,18 @@ impl Backend {
             name: "OpenGL",
             api: gpu::Backends::GL,
         },
+        #[cfg(target_os = "linux")]
+        Self {
+            name: "OpenGL ES",
+            api: gpu::Backends::GL,
+        },
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
         let name = match name.trim().to_ascii_lowercase().as_str() {
             "auto" | "default" => return Some(Self::default()),
-            "gl" | "gles" | "opengles" => "OpenGL",
+            "gl" => "OpenGL",
+            "gles" | "opengles" => "OpenGL ES",
             "dx12" | "d3d12" | "directx12" => "DirectX 12",
             "vk" => "Vulkan",
             _ => name.trim(),
@@ -203,14 +209,18 @@ impl Gpu {
     ) -> Result<Self> {
         let api = backend.api;
         let label = backend.name;
-        let instance = gpu::Instance::new(gpu::InstanceDescriptor {
+        let mut descriptor = gpu::InstanceDescriptor {
             backends: api,
             ..window
                 .as_ref()
                 .map_or_else(gpu::InstanceDescriptor::new_without_display_handle, |w| {
                     gpu::InstanceDescriptor::new_with_display_handle(Box::new(w.clone()))
                 })
-        });
+        };
+        if label == "OpenGL ES" {
+            descriptor.backend_options.gl.gles_minor_version = gpu::Gles3MinorVersion::Version0;
+        }
+        let instance = gpu::Instance::new(descriptor);
         let surface = window
             .as_ref()
             .map(|w| instance.create_surface(w.clone()))
@@ -244,6 +254,14 @@ impl Gpu {
             .context("No compatible adapter. Check the driver and display server")?
         };
         let info = adapter.get_info();
+        #[cfg(target_os = "linux")]
+        if api == gpu::Backends::GL {
+            ensure!(
+                info.driver_info.starts_with("OpenGL ES") == (label == "OpenGL ES"),
+                "unexpected GL context: {}",
+                info.driver_info
+            );
+        }
         eprintln!(
             "Rivive {label}: {} ({}, {})",
             info.name, info.driver, info.driver_info
@@ -291,10 +309,6 @@ impl Gpu {
             } else {
                 gpu::PresentMode::Fifo
             };
-            eprintln!(
-                "Rivive presentation: {:?}, {:?}",
-                config.present_mode, format
-            );
             Some(Swapchain {
                 fast: config.present_mode,
                 instance,
@@ -521,11 +535,25 @@ impl Gpu {
             }
         }
     }
+    pub fn presentation(&self) -> &'static str {
+        match self.surface.as_ref().map(|s| s.config.present_mode) {
+            Some(gpu::PresentMode::Immediate) => "Immediate",
+            Some(gpu::PresentMode::Mailbox) => "Mailbox",
+            Some(_) => "FIFO",
+            None => "Offscreen",
+        }
+    }
     pub fn present(&mut self, frame: &Frame, size: Vec2) -> Result<()> {
         use gpu::CurrentSurfaceTexture as Status;
         let surface = self.surface.as_mut().context("missing window")?;
         let (width, height) = (size.x as u32, size.y as u32);
         if surface.dirty || (surface.config.width, surface.config.height) != (width, height) {
+            if surface.dirty {
+                eprintln!(
+                    "Rivive presentation: {:?}, {:?}",
+                    surface.config.present_mode, surface.config.format
+                );
+            }
             surface.config.width = width;
             surface.config.height = height;
             surface.surface.configure(&self.device, &surface.config);
@@ -550,9 +578,11 @@ impl Gpu {
             Status::Validation => bail!("{} surface validation failed", self.backend.name),
         };
         let view = target.texture.create_view(&Default::default());
-        let window = surface.window.clone();
+        let notify = surface.config.present_mode == gpu::PresentMode::Fifo;
         self.render(&view, frame);
-        window.pre_present_notify();
+        if notify && let Some(surface) = &self.surface {
+            surface.window.pre_present_notify();
+        }
         self.queue.present(target);
         Ok(())
     }

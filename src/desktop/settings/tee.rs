@@ -2,8 +2,27 @@ use super::*;
 use appearance::{check, small_button};
 use rivive::Skin7;
 
+const DICE: [&str; 6] = [
+    "\u{f525}", "\u{f528}", "\u{f527}", "\u{f524}", "\u{f523}", "\u{f526}",
+];
+const TEE_SCALE: f32 = 60. / 64.;
+
+fn tee_button(c: &Canvas, b: Rect, label: &str, size: u16, m: Vec2) -> bool {
+    let hot = b.contains(m);
+    c.rounded(b, 6., WHITE.with_alpha(if hot { 0.75 } else { 0.5 }));
+    c.outlined(
+        label,
+        b.x + (b.w - c.width(label, size)) / 2.,
+        b.y + b.h / 2. + size as f32 * 0.35,
+        size,
+        WHITE,
+    );
+    hot
+}
+
 #[derive(Default)]
 pub(super) struct SkinList {
+    die: usize,
     seven: Option<bool>,
     personal: Option<Vec<(String, Skin7)>>,
     query: String,
@@ -82,9 +101,26 @@ impl App {
         }
         let tr = language(self.ru);
         let click = self.keys.clicked();
-        let main = right - left - 156.;
-        let end = left + main * 0.4 - 24.;
-        let prefix = left + main * 0.75;
+        // DDNet moves the eyes below the other controls at 750 UI units.
+        let width = right - left;
+        let narrow = width < 900.;
+        let (checks, prefix, eyes, columns) = if narrow {
+            (
+                left + width * 0.45,
+                left + width * 0.8,
+                vec2(right - 318., 214.),
+                6,
+            )
+        } else {
+            let main = width - 156.;
+            (
+                left + main * 0.4,
+                left + main * 0.75,
+                vec2(right - 156., 100.),
+                3,
+            )
+        };
+        let end = checks - 24.;
         let items = rows(self, 3, 0);
         let (skin, colors) = if self.edit_dummy {
             (self.config.dummy_skin.clone(), self.config.dummy_colors)
@@ -92,20 +128,27 @@ impl App {
             (self.config.skin.clone(), self.config.colors)
         };
         let eye = i32::from(self.config.join.eyes[usize::from(self.edit_dummy)]);
-        c.outlined(tr("Your skin:", "Ваш скин:"), left, 118., 16, WHITE);
-        let p = vec2(left + 39., 155.);
+        c.outlined(tr("Your skin:", "Ваш скин:"), left + 3., 119., 16, WHITE);
+        let p = vec2(left + 39., 157.);
+        let mut direction = m - p;
+        let touched = direction.length() < 24.;
+        if touched {
+            direction.y = direction.y.max(0.6);
+        }
         r.tee(
             (&skin, colors.packed(), 1.),
             p,
-            0.96,
-            (m - p).to_angle(),
+            TEE_SCALE,
+            direction.to_angle(),
             Default::default(),
-            eye,
+            if touched { 2 } else { eye },
         );
         let shuffle = Rect::new(end - 36., 184., 36., 24.);
-        if small_button(c, shuffle, "\u{f522}", m) && click {
+        if tee_button(c, shuffle, DICE[self.settings.skins.die], 17, m) && click {
+            let seed = *uuid::Uuid::new_v4().as_bytes();
+            self.settings.skins.die = usize::from(seed[0]) % DICE.len();
             self.settings.error = self
-                .random_skin(*uuid::Uuid::new_v4().as_bytes())
+                .random_skin(seed)
                 .err()
                 .map(|e| e.to_string())
                 .unwrap_or_default();
@@ -144,17 +187,24 @@ impl App {
                 c,
                 m,
                 row,
-                Rect::new(end + 24., 100. + 24. * i as f32, prefix - end - 29., 24.),
+                Rect::new(checks, 100. + 24. * i as f32, prefix - checks - 5., 24.),
                 label,
             );
         }
-        let pw = right - 180. - prefix;
-        c.outlined(tr("Skin prefix", "Префикс скина"), prefix, 118., 16, WHITE);
+        let pw = if narrow { right } else { eyes.x - 24. } - prefix;
+        c.outlined(
+            tr("Skin prefix", "Префикс скина"),
+            prefix + 2.,
+            119.,
+            16,
+            WHITE,
+        );
         for (i, name) in ["kitty", "santa"].into_iter().enumerate() {
-            if small_button(
+            if tee_button(
                 c,
-                Rect::new(prefix, 153. + 24. * i as f32, pw, 19.),
+                Rect::new(prefix, 154. + 24. * i as f32, pw, 19.),
                 name,
+                13,
                 m,
             ) && click
             {
@@ -163,8 +213,8 @@ impl App {
         }
         for i in 0..6 {
             let b = Rect::new(
-                right - 156. + 54. * (i % 3) as f32,
-                100. + 54. * (i / 3) as f32,
+                eyes.x + 54. * (i % columns) as f32,
+                eyes.y + 54. * (i / columns) as f32,
                 48.,
                 48.,
             );
@@ -178,26 +228,27 @@ impl App {
             }
             r.tee(
                 (&skin, colors.packed(), 1.),
-                vec2(b.x + 24., b.y + 25.),
-                0.76,
+                vec2(b.x + 24., b.y + 26.),
+                48. / 64.,
                 0.,
                 Default::default(),
                 i,
             );
         }
-        let mut top = 220.;
+        let mut top = if narrow { 274. } else { 220. };
         if colors.enabled {
             let w = (right - left - 24.) / 2.;
             for (i, value) in [colors.body, colors.feet].into_iter().enumerate() {
-                let area = Rect::new(left + i as f32 * (w + 24.), 214., w, 114.);
+                let area = Rect::new(left + i as f32 * (w + 24.), top - 6., w, 114.);
                 self.tee_color(c, m, area, &items[i + 1], value);
             }
             top += 114.;
         }
-        if small_button(
+        if tee_button(
             c,
             Rect::new(left + 276., 660., 180., 24.),
             tr("Skin Database", "База скинов"),
+            15,
             m,
         ) && click
         {
@@ -206,10 +257,11 @@ impl App {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
-        if small_button(
+        if tee_button(
             c,
             Rect::new(right - 210., 660., 168., 24.),
             tr("Skins directory", "Папка скинов"),
+            15,
             m,
         ) && click
         {
@@ -219,8 +271,9 @@ impl App {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
-        if small_button(c, Rect::new(right - 30., 660., 30., 24.), "\u{f01e}", m) && click
+        if tee_button(c, Rect::new(right - 30., 660., 30., 24.), "\u{f01e}", 13, m) && click
             || self.keys.pressed(KeyCode::F5)
+            || self.keys.ctrl_pressed(KeyCode::KeyR)
         {
             self.reload_skins = true;
         }
@@ -278,7 +331,6 @@ impl App {
                 match i {
                     0 => &skin,
                     1 => &self.skin_settings.prefix,
-                    _ if self.skin_filter.is_empty() => tr("Search", "Поиск"),
                     _ => &self.skin_filter,
                 }
             };
@@ -290,6 +342,15 @@ impl App {
                 active.then_some(self.settings.skins.cursor),
                 self.selected,
             );
+            if i == 2 && !active && line.is_empty() {
+                c.outlined(
+                    tr("Search", "Поиск"),
+                    b.x + 4.,
+                    b.y + 18.,
+                    16,
+                    WHITE.with_alpha(0.7),
+                );
+            }
         }
         self.skin_grid(
             r,
@@ -555,6 +616,7 @@ impl App {
     ) {
         let c = &r.canvas;
         let query = self.skin_filter.to_lowercase();
+        c.rounded(area, 6., BLACK.with_alpha(0.15));
         let mut names: Vec<_> = self
             .skin_names
             .iter()
@@ -572,14 +634,32 @@ impl App {
             &mut list.grab,
         );
         if names.is_empty() {
+            let tr = language(self.ru);
+            let x = area.x + area.w / 2.;
+            let y = area.y + area.h / 2.;
             center(
                 c,
-                language(self.ru)("No matching skins", "Ничего не найдено"),
-                area.x + area.w / 2.,
-                area.y + area.h / 2.,
-                18,
-                MUTED,
+                tr(
+                    "No skins match your filter criteria",
+                    "Нет скинов, подходящих под фильтр",
+                ),
+                x,
+                y - 9.,
+                19,
+                WHITE,
             );
+            if !query.is_empty()
+                && small_button(
+                    c,
+                    Rect::new(x - 120., y + 4., 240., 22.),
+                    tr("Reset filter", "Сбросить фильтр"),
+                    m,
+                )
+                && self.keys.clicked()
+            {
+                self.skin_filter.clear();
+            }
+            return;
         }
         let w = area.w / 4.;
         let mut pick = None;
@@ -599,8 +679,8 @@ impl App {
                     WHITE.with_alpha(if name == skin { 0.5 } else { 0.2 }),
                 );
             }
-            r.catalog_tee(name, colors, vec2(x + 36., y + 31.), 0.85, 0., eye);
-            c.outlined(&fit(c, name, w - 76., 14), x + 72., y + 35., 14, WHITE);
+            r.catalog_tee(name, colors, vec2(x + 36., y + 33.), TEE_SCALE, 0., eye);
+            c.outlined(&fit(c, name, w - 78., 14), x + 74., y + 36., 14, WHITE);
             let favorite = self.favorite_skins.contains(name);
             if hot || favorite {
                 let star = Rect::new(x + w - 24., y, 24., 24.);

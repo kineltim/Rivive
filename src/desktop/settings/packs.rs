@@ -251,7 +251,10 @@ impl Renderer {
             WHITE.with_alpha(if reload.contains(m) { 0.75 } else { 0.5 }),
         );
         ui::Icon::Refresh.draw(c, vec2(right - 15., 672.), 12, WHITE);
-        if (reload.contains(m) && k.clicked()) || k.pressed(KeyCode::F5) || packs.choices.is_empty()
+        if (reload.contains(m) && k.clicked())
+            || k.pressed(KeyCode::F5)
+            || k.ctrl_pressed(KeyCode::KeyR)
+            || packs.choices.is_empty()
         {
             packs.scan();
         }
@@ -322,7 +325,11 @@ impl Renderer {
         let visible = &names[start..end.min(names.len())];
         packs.previews.retain(|name, _| visible.contains(&name));
         c.menu_clip(Some(grid));
-        let mut pick = None;
+        let mut pick = if k.enter() && names.len() == 1 {
+            Some(names[0].clone())
+        } else {
+            None
+        };
         for (j, &name) in visible.iter().enumerate() {
             let x = left + (j % columns) as f32 * width;
             let y = grid.y + ((j + start) / columns) as f32 * row - packs.scroll;
@@ -368,14 +375,27 @@ impl Renderer {
         }
         c.menu_clip(None);
         if names.is_empty() {
-            text(
+            let mid = (left + right) / 2.;
+            center(
                 c,
                 tr("No matches", "Ничего не найдено"),
-                66.,
-                264.,
-                17,
-                MUTED,
+                mid,
+                365.,
+                19,
+                WHITE,
             );
+            if !query.is_empty()
+                && appearance::small_button(
+                    c,
+                    Rect::new(mid - 120., 378., 240., 22.),
+                    tr("Reset filter", "Сбросить фильтр"),
+                    m,
+                )
+                && k.clicked()
+            {
+                packs.query.clear();
+                packs.scroll = 0.;
+            }
         }
         if let Some(name) = pick {
             a.settings.error = packs

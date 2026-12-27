@@ -309,11 +309,22 @@ impl App {
             "{}: {}  /  {}  /  {}x MSAA",
             tr("Active", "Сейчас"),
             self.display.active_backend.name,
-            self.display.active_gpu,
+            c.gpu.presentation(),
             c.gpu.samples
         );
         c.outlined(&fit(c, &status, width - 8., 14), left + 4., 414., 14, MUTED);
-        if self.display.startup_backend != self.display.active_backend {
+        if self.keys.camera.gfx_vsync == 0 && c.gpu.presentation() == "FIFO" {
+            c.outlined(
+                tr(
+                    "Driver only offers synchronized output",
+                    "Драйвер поддерживает только синхронный вывод",
+                ),
+                left + 4.,
+                434.,
+                14,
+                PINK,
+            );
+        } else if self.display.startup_backend != self.display.active_backend {
             c.outlined(
                 if std::env::var_os("RIVIVE_BACKEND").is_some() {
                     tr(
@@ -328,29 +339,45 @@ impl App {
                 14,
                 PINK,
             );
+        } else {
+            c.outlined(
+                &fit(c, &self.display.active_gpu, width - 8., 14),
+                left + 4.,
+                434.,
+                14,
+                MUTED,
+            );
         }
-        if self.display.backend != self.display.startup_backend
+        let restart = self.display.backend != self.display.startup_backend
             || samples != self.display.startup_samples
-            || self.display.gpu_name != self.display.startup_gpu
-        {
-            let b = Rect::new(left, 449., width, 28.);
+            || self.display.gpu_name != self.display.startup_gpu;
+        if restart {
+            let b = Rect::new(right - 150., 660., 150., 24.);
             if self.options.cl_save_settings == 0 {
                 c.outlined(
                     tr("Settings saving disabled", "Сохранение настроек отключено"),
                     left + 4.,
-                    468.,
+                    678.,
                     15,
                     PINK,
                 );
-            } else if appearance::small_button(
-                c,
-                b,
-                tr("Restart to apply", "Перезапустить для применения"),
-                pointer,
-            ) && click
-            {
-                self.console.restart = true;
-                self.console.quit = true;
+            } else {
+                let warning = tr(
+                    "You must restart the game for all settings to take effect.",
+                    "Чтобы все настройки вступили в силу, перезапустите игру.",
+                );
+                c.outlined(
+                    &fit(c, warning, b.x - left - 12., 17),
+                    left,
+                    678.,
+                    17,
+                    WHITE,
+                );
+                if appearance::small_button(c, b, tr("Restart", "Перезапустить"), pointer) && click
+                {
+                    self.console.restart = true;
+                    self.console.quit = true;
+                }
             }
         }
         let x = left + width + 12.;
@@ -366,7 +393,7 @@ impl App {
             resolution([size.x as u32, size.y as u32, hz])
         );
         c.outlined(&title, x + (w - c.width(&title, 15)) / 2., 84., 15, WHITE);
-        let grid = Rect::new(x, 94., w, 590.);
+        let grid = Rect::new(x, 94., w, if restart { 554. } else { 590. });
         c.rounded(grid, 6., BLACK.with_alpha(0.15));
         let d = &mut self.display;
         let fallback;
@@ -381,9 +408,9 @@ impl App {
         } else {
             &d.modes
         };
-        const VISIBLE: usize = 22;
+        let visible = if restart { 20 } else { 22 };
         let rows = modes.len();
-        let max = rows.saturating_sub(VISIBLE);
+        let max = rows.saturating_sub(visible);
         let scroll = &mut self.settings.mode_scroll;
         if grid.contains(pointer) {
             *scroll = scroll.saturating_add_signed((-self.keys.wheel * 3.) as isize);
@@ -399,7 +426,7 @@ impl App {
         }
         if max > 0 {
             let rail = Rect::new(x + w - 18., grid.y + 6., 12., grid.h - 12.);
-            let height = (rail.h * VISIBLE as f32 / rows as f32).max(24.);
+            let height = (rail.h * visible as f32 / rows as f32).max(24.);
             let travel = rail.h - height;
             let y = rail.y + travel * *scroll as f32 / max as f32;
             if rail.contains(pointer) && click {
@@ -426,7 +453,7 @@ impl App {
             0 => hz,
             rate => rate as u32,
         };
-        for (j, &[mw, mh, rate]) in modes.iter().skip(*scroll).take(VISIBLE).enumerate() {
+        for (j, &[mw, mh, rate]) in modes.iter().skip(*scroll).take(visible).enumerate() {
             let rate = if rate == 0 { preset_hz } else { rate };
             let mode = [mw, mh, rate];
             let b = Rect::new(x, 95. + 26.4 * j as f32, cell, 26.4);
@@ -446,7 +473,7 @@ impl App {
                 if allowed {
                     WHITE
                 } else {
-                    WHITE.with_alpha(0.45)
+                    WHITE.with_alpha(0.8)
                 },
             );
             if allowed && click && b.contains(pointer) {

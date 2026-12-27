@@ -98,7 +98,7 @@ jobs:
             --title "Rivive ${GITHUB_REF_NAME#v} (альфа-тест)" \
             --notes '**Альфа-тест.** Клиент в разработке. Возможны ошибки и неполная совместимость с DDNet.
 
-          Распакуйте архив для своей системы. Доступны Vulkan и OpenGL, на Windows также DirectX 12.
+          Распакуйте архив для своей системы. Доступны Vulkan и OpenGL, на Linux также OpenGL ES, на Windows DirectX 12.
 
           * **Windows x64:** запустите `Rivive/rivive.exe`. Если отсутствует `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
           * **Linux x64:** запустите `./Rivive/rivive`. Нужны glibc, ALSA, libudev, D-Bus и драйвер Vulkan или OpenGL с EGL.

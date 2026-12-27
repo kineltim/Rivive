@@ -34,7 +34,7 @@ impl App {
             let b = Rect::new(left + i as f32 * w, 64., w, 24.);
             let hot = b.contains(m);
             let active = self.edit_dummy == (i == 1);
-            c.rounded(
+            c.rounded_corners(
                 b,
                 5.,
                 if hot {
@@ -42,6 +42,7 @@ impl App {
                 } else {
                     BLACK.with_alpha(if active { 0.5 } else { 0.25 })
                 },
+                [i == 0, i == 1, i == 0, i == 1],
             );
             c.outlined(label, b.x + (w - c.width(label, 16)) / 2., 82., 16, WHITE);
             if (hot && self.keys.clicked() || !active && self.keys.pressed(KeyCode::F7))
@@ -170,6 +171,38 @@ impl App {
 
         let items: Vec<_> = r.flags.matching(&list.filter).collect();
         let grid = Rect::new(left, 166., right - left - 24., 488.);
+        c.rounded(
+            Rect::new(left, grid.y, right - left, grid.h),
+            6.,
+            BLACK.with_alpha(0.15),
+        );
+        if items.is_empty() {
+            let mid = (left + right) / 2.;
+            center(
+                c,
+                tr(
+                    "No country flags match your filter criteria",
+                    "Нет флагов, соответствующих фильтру",
+                ),
+                mid,
+                402.,
+                19,
+                WHITE,
+            );
+            if appearance::small_button(
+                c,
+                Rect::new(mid - 120., 414., 240., 22.),
+                tr("Reset filter", "Сбросить фильтр"),
+                m,
+            ) && clicked
+            {
+                list.filter.clear();
+                list.scroll = 0.;
+                list.searching = true;
+            }
+            return;
+        }
+        let query = list.filter.to_ascii_uppercase();
         let row = 57.6;
         let total = items.len().div_ceil(10) as f32 * row;
         let max = (total - grid.h).max(0.);
@@ -231,7 +264,19 @@ impl App {
             }
             let x = b.x + w / 2.;
             r.flags.draw(c, id, vec2(x, y + 21.6), 62.4);
-            c.outlined(name, x - c.width(name, 11) / 2., y + 50., 11, WHITE);
+            let label_x = x - c.width(name, 12) / 2.;
+            c.outlined(name, label_x, y + 50., 12, WHITE);
+            if !query.is_empty()
+                && let Some(start) = name.to_ascii_uppercase().find(&query)
+            {
+                c.outlined(
+                    &name[start..start + query.len()],
+                    label_x + c.width(&name[..start], 12),
+                    y + 50.,
+                    12,
+                    Color::from_hex(0x6666ff),
+                );
+            }
         }
         c.menu_clip(None);
         if let Some(id) = choose {

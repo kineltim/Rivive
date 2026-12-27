@@ -4,7 +4,8 @@ use crate::desktop::controls::ITEMS;
 #[derive(Default)]
 pub(super) struct List {
     query: String,
-    closed: [bool; 10],
+    current: usize,
+    closed: [bool; 9],
     offset: f32,
     grab: Option<f32>,
 }
@@ -31,11 +32,11 @@ impl App {
         let tr = language(self.ru);
         let c = &r.canvas;
         let click = self.keys.clicked();
-        let area = Rect::new(left, 64., right - left - 24., 584.);
+        let area = Rect::new(left, 64.8, right - left - 24., 583.2);
         let w = (area.w - 12.) / 2.;
         let x = left + w + 12.;
         let list = &mut self.settings.bindings;
-        let search = Rect::new(left + 22., 660., w + 20., 24.);
+        let search = Rect::new(left + 22., 660., right - left - 466., 24.);
         if self.keys.ctrl_pressed(KeyCode::KeyF) {
             self.selected = true;
         }
@@ -47,32 +48,44 @@ impl App {
         if click && clear.contains(m) {
             list.query.clear();
         }
-        if list.query != before {
-            list.offset = 0.;
+        let changed = list.query != before;
+        let cycle = !editing_number && (self.keys.enter() || self.keys.pressed(KeyCode::Tab));
+        if changed {
+            list.current = 0;
         }
         c.outlined("\u{f002}", left, 677., 13, WHITE);
         c.rounded(search, 4., WHITE.with_alpha(0.5));
+        let placeholder = list.query.is_empty();
+        let query = if placeholder {
+            tr("Search", "Поиск")
+        } else {
+            &list.query
+        };
         c.outlined(
-            if list.query.is_empty() {
-                tr("Search", "Поиск")
-            } else {
-                &list.query
-            },
+            &fit(c, query, search.w - 32., 15),
             search.x + 4.,
-            677.,
-            16,
-            WHITE,
+            678.,
+            15,
+            WHITE.with_alpha(if placeholder { 0.7 } else { 1. }),
         );
         c.draw_rectangle(clear.x, clear.y, 24., 24., BLACK.with_alpha(0.25));
         c.outlined("×", clear.x + 5., 677., 16, WHITE);
         let filter = list.query.to_lowercase();
-        if appearance::small_button(
-            c,
-            Rect::new(right - 240., 660., 240., 24.),
-            tr("Reset to defaults", "Сбросить настройки"),
-            m,
-        ) && click
-        {
+        let reset = Rect::new(right - 240., 660., 240., 24.);
+        let caption = tr("Reset to defaults", "Сбросить настройки");
+        c.rounded(
+            reset,
+            5.,
+            WHITE.with_alpha(if reset.contains(m) { 0.65 } else { 0.5 }),
+        );
+        c.outlined(
+            caption,
+            reset.x + (reset.w - c.width(caption, 15)) / 2.,
+            678.,
+            15,
+            WHITE,
+        );
+        if reset.contains(m) && click {
             self.edit_binding(None, None);
             return;
         }
@@ -81,7 +94,7 @@ impl App {
         } else {
             Vec2::splat(-2000.)
         };
-        let groups: [(_, _, &[Action]); 10] = [
+        let groups: [(_, _, &[Action]); 9] = [
             (
                 left,
                 tr("Movement", "Движение"),
@@ -93,29 +106,22 @@ impl App {
                     Action::Hook,
                     Action::Preview,
                     Action::Kill,
+                    Action::ZoomIn,
+                    Action::ZoomOut,
+                    Action::ZoomReset,
                 ],
             ),
             (
                 left,
-                tr("Weapons", "Оружие"),
+                tr("Weapon", "Оружие"),
                 &[
                     Action::Weapon(1),
                     Action::Weapon(2),
                     Action::Weapon(3),
                     Action::Weapon(4),
                     Action::Weapon(5),
-                    Action::Previous,
                     Action::Next,
-                ],
-            ),
-            (
-                left,
-                tr("View", "Камера"),
-                &[
-                    Action::ZoomIn,
-                    Action::ZoomOut,
-                    Action::ZoomReset,
-                    Action::Entities,
+                    Action::Previous,
                 ],
             ),
             (
@@ -137,11 +143,7 @@ impl App {
                 tr("Chat", "Чат"),
                 &[Action::Chat, Action::TeamChat, Action::ShowChat],
             ),
-            (
-                x,
-                "Dummy",
-                &[Action::Swap, Action::Copy, Action::Hammer, Action::Dummy],
-            ),
+            (x, "Dummy", &[Action::Swap, Action::Copy, Action::Hammer]),
             (
                 x,
                 tr("Practice", "Тренировка"),
@@ -151,14 +153,16 @@ impl App {
                 x,
                 tr("Miscellaneous", "Разное"),
                 &[
-                    Action::Ready,
                     Action::Emote,
+                    Action::Screenshot,
                     Action::Scoreboard,
                     Action::ScoreCursor,
                     Action::Statboard,
+                    Action::Entities,
+                    Action::Ready,
+                    Action::Dummy,
                     Action::GhostMenu,
                     Action::Voting,
-                    Action::Screenshot,
                     Action::SaveReplay,
                 ],
             ),
@@ -175,56 +179,103 @@ impl App {
                 ],
             ),
         ];
-        let mut columns = [0., 0.];
         let mut sections = Vec::new();
+        let mut matches = Vec::new();
         let controller = self.keys.camera.inp_controller_enable != 0;
-        let controller_h = if controller { 273. } else { 81. };
-        if filter.is_empty() {
-            columns[0] = 106. + 12. + controller_h + 12.;
-        }
+        let controller_h = if controller { 273. } else { 79.2 };
+        let mut columns = [105.6 + 12. + controller_h + 12., 0.];
         for (i, (start, title, actions)) in groups.into_iter().enumerate() {
             let col = usize::from(start == x);
             let mut rows = Vec::new();
-            let mut h = 42.;
+            // DDNet uses a 600-unit canvas, scaled to 720 units here.
+            let mut h = 43.2;
             for action in actions {
                 let Some(idx) = ITEMS.iter().position(|(a, _, _)| a == action) else {
                     continue;
                 };
                 let (_, en, ru) = ITEMS[idx];
-                let label = tr(en, ru);
+                let label = match action {
+                    Action::Preview => tr("Hook collisions", ru),
+                    Action::Kill => tr("Kill", "Умереть"),
+                    Action::ZoomReset => tr("Default zoom", ru),
+                    Action::Weapon(2) => tr("Pistol", ru),
+                    Action::Previous => tr("Prev. weapon", ru),
+                    Action::Swap => tr("Toggle dummy", ru),
+                    Action::Copy => tr("Dummy copy", ru),
+                    Action::Hammer => tr("Hammerfly dummy", ru),
+                    Action::Teleport => tr("Teleport to cursor", "Телепорт к прицелу"),
+                    Action::Statboard => tr("Statboard", ru),
+                    Action::Entities => tr("Show entities", ru),
+                    _ => tr(en, ru),
+                };
                 let mut keys = self.keys.bindings.assigned(action);
                 keys.sort_by_key(|key| match key.as_str() {
                     "w" | "t" => 0,
                     "space" | "return" => 1,
                     _ => 2,
                 });
-                if !filter.is_empty()
-                    && !label.to_lowercase().contains(&filter)
-                    && !title.to_lowercase().contains(&filter)
-                    && !keys.iter().any(|key| key.contains(&filter))
-                {
-                    continue;
+                let matched = !filter.is_empty()
+                    && (label.to_lowercase().contains(&filter)
+                        || action.command().to_lowercase().contains(&filter));
+                if matched {
+                    if changed || cycle {
+                        list.closed[i] = false;
+                    }
+                    matches.push((idx, columns[col] + h));
                 }
-                rows.push((idx, label, keys, h));
-                h += 34. + 28. * rows.last().unwrap().2.len().saturating_sub(1) as f32;
+                let height = 28.8 + 26.4 * keys.len().saturating_sub(1) as f32;
+                rows.push((idx, label, keys, h, height, matched));
+                h += height + 4.8;
             }
             if rows.is_empty() {
                 continue;
             }
-            if list.closed[i] && filter.is_empty() {
+            if list.closed[i] {
                 rows.clear();
-                h = 36.;
+                h = 43.2;
+            } else {
+                h += 7.2;
             }
-            sections.push((i, start, columns[col], h + 7., title, rows));
-            columns[col] += h + 19.;
+            sections.push((i, start, columns[col], h, title, rows));
+            columns[col] += h + 12.;
         }
-        let max = (columns[0].max(columns[1]) - area.h).max(0.);
-        list.offset = (list.offset - self.keys.wheel * 75.).clamp(0., max);
+        let count = matches.len();
+        if cycle && !changed && count > 0 {
+            let back = [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Tab]
+                .into_iter()
+                .any(|key| self.keys.shift_pressed(key));
+            list.current = (list.current + if back { count - 1 } else { 1 }) % count;
+        }
+        let current = matches.get(list.current).copied();
+        if !filter.is_empty() {
+            let status = if let Some((_, y)) = current {
+                if changed || cycle {
+                    list.offset = list.offset.clamp(y + 38.4 - area.h, y - 9.6);
+                }
+                format!(
+                    "{} {} {} {count}",
+                    tr("Match", "Совпадение"),
+                    list.current + 1,
+                    tr("of", "из")
+                )
+            } else {
+                tr("No results", "Нет результатов").into()
+            };
+            c.outlined(
+                &status,
+                right - 342. - c.width(&status, 16) / 2.,
+                677.,
+                16,
+                WHITE,
+            );
+        }
+        let max = (columns[0].max(columns[1]) - 12. - area.h).max(0.);
+        list.offset = (list.offset - self.keys.wheel * 144.).clamp(0., max);
         if !self.keys.left_down() {
             list.grab = None;
         }
         if max > 0. {
-            let rail = Rect::new(right - 18., 70., 12., 572.);
+            let rail = Rect::new(right - 18., area.y + 6., 12., area.h - 12.);
             let h = rail.h * area.h / (area.h + max);
             let y = rail.y + (rail.h - h) * list.offset / max;
             if click && rail.contains(m) {
@@ -244,11 +295,11 @@ impl App {
         c.menu_clip(Some(area));
         let panel = |x, y, h, title: &str| {
             c.rounded(Rect::new(x, y, w, h), 12., WHITE.with_alpha(0.25));
-            c.outlined(title, x + 12., y + 28., 19, WHITE);
+            c.outlined(title, x + 13., y + 29., 19, WHITE);
         };
-        if filter.is_empty() {
+        {
             let items = rows(self, 5, 0);
-            panel(left, top, 106., tr("Mouse", "Мышь"));
+            panel(left, top, 105.6, tr("Mouse", "Мышь"));
             for (i, label) in [
                 tr("Ingame mouse sens.", "Чувств. в игре"),
                 tr("UI mouse sens.", "Чувств. меню"),
@@ -264,7 +315,7 @@ impl App {
                     label,
                 );
             }
-            panel(left, top + 118., controller_h, tr("Controller", "Геймпад"));
+            panel(left, top + 117.6, controller_h, tr("Controller", "Геймпад"));
             for (i, item) in items
                 .iter()
                 .filter(|row| {
@@ -277,7 +328,7 @@ impl App {
                     c,
                     mouse,
                     item,
-                    Rect::new(left + 12., top + 163. + 30. * i as f32, w - 24., 24.),
+                    Rect::new(left + 12., top + 160.8 + 30. * i as f32, w - 24., 24.),
                     item.label,
                 );
             }
@@ -289,7 +340,7 @@ impl App {
                 continue;
             }
             panel(x, y, h, title);
-            let head = Rect::new(x, y, w, 38.);
+            let head = Rect::new(x, y, w, 43.2);
             let closed = self.settings.bindings.closed[i];
             if click && head.contains(mouse) {
                 self.settings.bindings.closed[i] = !closed;
@@ -299,32 +350,65 @@ impl App {
             } else {
                 ui::Icon::Faster
             }
-            .draw(c, vec2(x + w - 22., y + 21.), 16, WHITE);
-            for (idx, label, keys, dy) in rows {
+            .draw(
+                c,
+                vec2(x + w - 23., y + 21.6),
+                17,
+                WHITE.with_alpha(if head.contains(mouse) { 1. } else { 0.65 }),
+            );
+            for (idx, label, keys, dy, height, matched) in rows {
                 let y = y + dy;
-                let start = x + w * 0.4;
+                c.rounded(
+                    Rect::new(x + 12., y, w - 24., height),
+                    6.,
+                    BLACK.with_alpha(0.1),
+                );
+                let label_w = (w - 28.8) / 3.;
+                let start = x + 20.4 + label_w;
+                let color = if current.is_some_and(|(id, _)| id == idx) {
+                    Color::from_hex(0x1a1aff)
+                } else if matched {
+                    Color::from_hex(0x6666e6)
+                } else {
+                    WHITE
+                };
+                let size = (11..=15)
+                    .rev()
+                    .find(|&s| c.width(label, s) <= label_w)
+                    .unwrap_or(11);
                 c.outlined(
-                    &fit(c, label, w * 0.4 - 22., 16),
+                    &fit(c, label, label_w, size),
                     x + 16.,
-                    y + 19.,
-                    16,
+                    y + 14.4 + size as f32 * 0.35,
+                    size,
+                    color,
+                );
+                let add = Rect::new(start, y + 2.4, 24., 24.);
+                c.rounded(
+                    add,
+                    5.,
+                    WHITE.with_alpha(if add.contains(mouse) { 0.65 } else { 0.5 }),
+                );
+                c.outlined(
+                    "+",
+                    start + (24. - c.width("+", 18)) / 2.,
+                    add.y + 18.,
+                    18,
                     WHITE,
                 );
-                if appearance::small_button(c, Rect::new(start - 18., y + 3., 24., 24.), "+", mouse)
-                    && click
-                {
+                if add.contains(mouse) && click {
                     edit = Some((idx, None));
                 }
                 for j in 0..keys.len().max(1) {
                     let key = keys.get(j);
                     let b = Rect::new(
-                        start + 9.,
-                        y + 3. + 28. * j as f32,
-                        x + w - start - 24.,
+                        start + 26.4,
+                        y + 2.4 + 26.4 * j as f32,
+                        x + w - start - 40.8,
                         24.,
                     );
                     let hot = b.contains(mouse);
-                    c.rounded(b, 5., WHITE.with_alpha(if hot { 0.65 } else { 0.4 }));
+                    c.rounded(b, 5., WHITE.with_alpha(if hot { 0.65 } else { 0.5 }));
                     if let Some(name) = key {
                         let label = fit(c, name, b.w - 36., 16);
                         c.outlined(
