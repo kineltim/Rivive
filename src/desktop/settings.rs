@@ -1,7 +1,8 @@
 //! Shared settings menu for the start screen and a live connection.
 //! The order of the tabs is part of the persisted ui_settings_page interface.
 use super::{
-    ui::{MINT, MUTED, button, center, checkbox, fit, text},
+    scroll::{Region as Scroll, page_step},
+    ui::{MINT, MUTED, button, center, fit, text},
     *,
 };
 mod appearance;
@@ -30,21 +31,21 @@ pub(super) use themes::{MenuCamera, Theme};
 
 #[derive(Default)]
 pub(super) struct Panel {
-    page: usize,
     languages: languages::List,
     sub: usize,
+    pub(super) preview_sound: Option<i32>,
+    volume_row: usize,
     drag: Option<(&'static str, usize)>,
     slider_grab_offset: f32,
     field: Option<usize>,
     flags: player::FlagList,
     skins: tee::SkinList,
-    theme_scroll: f32,
-    theme_grab: Option<f32>,
+    content: Scroll,
+    theme_scroll: Scroll,
     theme_shown: Option<String>,
     theme_icons: std::collections::HashMap<String, Option<Texture>>,
     video_menu: Option<(usize, usize)>,
-    mode_scroll: usize,
-    mode_grab: Option<f32>,
+    mode_scroll: Scroll,
     bindings: bindings::List,
     number: Option<(&'static str, i32, i32)>,
     hook_pressed: bool,
@@ -68,31 +69,34 @@ const TABS: [(&str, &str); 11] = [
     ("Credits", "Авторы"),
 ];
 
-fn paginate(c: &Canvas, k: &Keys, m: Vec2, page: &mut usize, pages: usize, x: f32, y: f32) {
-    if pages <= 1 {
-        *page = 0;
-        return;
-    }
-    let back = button(k, c, Rect::new(x, y, 45., 39.), "‹", m, false)
-        || k.pressed(KeyCode::PageUp)
-        || k.wheel > 0.;
-    let next = button(k, c, Rect::new(x + 142., y, 45., 39.), "›", m, false)
-        || k.pressed(KeyCode::PageDown)
-        || k.wheel < 0.;
-    *page = page
-        .saturating_add_signed(isize::from(next) - isize::from(back))
-        .min(pages - 1);
-    center(
-        c,
-        &format!("{} / {pages}", *page + 1),
-        x + 94.,
-        y + 26.,
-        17,
-        WHITE,
-    );
-}
-
 impl App {
+    pub(super) fn settings_shortcuts(&mut self) {
+        if self.client.is_none() || self.keys.overlay_open() || self.controls.chat.is_some() {
+            return;
+        }
+        let page = if self.keys.ctrl_pressed(KeyCode::F1) {
+            5
+        } else if self.keys.ctrl_pressed(KeyCode::F9) {
+            4
+        } else if self.keys.hit(Action::SoundPanel) {
+            7
+        } else {
+            return;
+        };
+        self.pause = pause::Panel::default();
+        self.keys.game_menu = true;
+        self.controls.release();
+        self.options.ui_settings_page = page;
+        self.open_settings();
+        self.pause.direct_settings = true;
+    }
+    pub(super) fn close_settings(&mut self) {
+        self.start_settings = false;
+        if std::mem::take(&mut self.pause.direct_settings) {
+            self.keys.game_menu = false;
+        }
+        self.keys.reset();
+    }
     pub(super) fn open_settings(&mut self) {
         self.start_settings = true;
         self.settings = Panel::default();
@@ -100,6 +104,7 @@ impl App {
         self.keys.reset();
     }
     fn edit_profile(&mut self, values: &[(&'static str, String, usize)], i: usize) {
+        self.keys.ime_prompt_changed();
         self.settings.field = Some(i);
         self.settings.draft.clone_from(&values[i].1);
         self.selected = true;
@@ -126,6 +131,9 @@ impl App {
     }
     fn set_row(&mut self, key: &str, v: i32) {
         self.settings.error.clear();
+        if key == "snd_background_music_volume" && v > 0 && v != i32::from(self.levels.music) {
+            self.options.snd_enable_music = 1;
+        }
         if key == "cl_chat_width" {
             if let Err(e) = self.keys.chat.set_menu_width(v) {
                 self.settings.error = e.to_string();
@@ -163,9 +171,13 @@ impl App {
         true
     }
     pub(super) fn settings_menu(&mut self, r: &Renderer, m: Vec2) {
+        self.keys.scroll_ms = self.options.ui_smooth_scroll_time;
         let c = &r.canvas;
         let tr = language(self.locale);
         let tab = self.options.ui_settings_page as usize;
+        if self.skin_dialog(c, m) {
+            return;
+        }
         if let Some(key) = self.settings.swatch {
             if self.keys.pressed(KeyCode::Escape)
                 || self.keys.enter()
@@ -190,7 +202,7 @@ impl App {
                     BLACK.with_alpha(0.85),
                 );
                 center(c, row.label, 512., 331., 22, WHITE);
-                if let Some(value) = self.setting_row(c, m, row, Rect::new(148., 350., 720., 46.)) {
+                if let Some(value) = self.color_picker(c, m, row) {
                     self.set_row(key, value);
                 }
             } else {
@@ -266,10 +278,17 @@ impl App {
                 false,
             )
             || self.keys.pressed(KeyCode::Escape)
+            || online
+                && !editing_number
+                && match tab {
+                    4 => self.keys.pressed(KeyCode::F9),
+                    5 => self.keys.ctrl_pressed(KeyCode::F1),
+                    7 => self.keys.pressed(KeyCode::F9) || self.keys.enter(),
+                    _ => false,
+                }
         {
             if self.commit_profile() {
-                self.start_settings = false;
-                self.keys.reset();
+                self.close_settings();
             }
             return;
         }
@@ -321,6 +340,10 @@ impl App {
         if !self.keys.left_down() {
             self.settings.drag = None;
         }
+        if tab == 4 && !editing_number && self.keys.pressed(KeyCode::F3) {
+            self.settings.sub = if self.settings.sub == 2 { 0 } else { 2 };
+            self.settings.drag = None;
+        }
         match tab {
             0 => self.language_page(r, m, left + 24., sidebar - 24.),
             1 => self.general_page(r, m, left + 24., sidebar - 24.),
@@ -328,7 +351,7 @@ impl App {
             3 => self.tee_page(r, m, left + 24., sidebar - 24.),
             4 => self.appearance_page(r, m, left + 24., sidebar - 24.),
             5 => self.bindings_page(r, m, left + 24., sidebar - 24., editing_number),
-            6 => self.graphics_page(r, m, left + 24., sidebar - 24.),
+            6 => self.graphics_page(r, m, left + 24., sidebar - 24., editing_number),
             7 => self.sound_page(c, m, left + 24., sidebar - 24.),
             8 => self.ddnet_page(r, m, left + 24., sidebar - 24.),
             9 => r.assets_page(self, m, left + 24., sidebar - 24.),
@@ -341,7 +364,7 @@ impl App {
                 left + 24.,
                 sidebar - 24.,
             ),
-            _ => self.option_page(r, m, tab as i32),
+            _ => unreachable!("ui_settings_page is bounded by the settings registry"),
         }
         if !self.settings.error.is_empty() {
             text(
@@ -353,150 +376,6 @@ impl App {
                 Color::from_hex(0xffb3a5),
             );
         }
-    }
-
-    fn profile_page(&mut self, r: &Renderer, m: Vec2) {
-        let c = &r.canvas;
-        let tr = language(self.locale);
-        let d = self.edit_dummy;
-        let cfg = &self.config;
-        let (name, clan, code, skin, colors) = if d {
-            (
-                &cfg.dummy_name,
-                cfg.dummy_clan.as_ref().unwrap_or(&cfg.clan),
-                cfg.dummy_country.unwrap_or(cfg.country),
-                &cfg.dummy_skin,
-                cfg.dummy_colors,
-            )
-        } else {
-            (&cfg.name, &cfg.clan, cfg.country, &cfg.skin, cfg.colors)
-        };
-        let values = [
-            (tr("Name", "Имя"), name.clone(), 15),
-            (tr("Clan", "Клан"), clan.clone(), 11),
-            (
-                tr("Chat command on join", "Команда чата при входе"),
-                cfg.join.run_on_join.clone(),
-                99,
-            ),
-        ];
-        let pos = vec2(634., 283.);
-        let eye = i32::from(cfg.join.eyes[usize::from(d)]);
-        let label = if self.use_skin7() {
-            let native = if d { &cfg.dummy_skin7 } else { &cfg.skin7 };
-            let style = native
-                .clone()
-                .unwrap_or_else(|| rivive::Skin7::from_legacy(skin, colors));
-            r.preview7(&style, pos, 3.8, (m - pos).to_angle(), eye);
-            style
-                .preset_name()
-                .unwrap_or(tr("Custom 0.7", "Свой набор 0.7"))
-        } else {
-            r.tee(
-                (skin, colors.packed(), 1.),
-                pos,
-                3.8,
-                (m - pos).to_angle(),
-                Default::default(),
-                eye,
-            );
-            skin.as_str()
-        };
-        center(c, &fit(c, label, 242., 19), 634., 382., 19, WHITE);
-        if self.profile_switch(c, m) {
-            return;
-        }
-        for (i, (label, value, max)) in values.iter().enumerate() {
-            let rect = Rect::new(
-                54.,
-                223. + i as f32 * 92.,
-                if i == 2 { 722. } else { 420. },
-                44.,
-            );
-            text(c, label, 55., rect.y - 10., 17, WHITE);
-            if rect.contains(m)
-                && self.keys.clicked()
-                && self.settings.field != Some(i)
-                && self.commit_profile()
-            {
-                self.edit_profile(&values, i);
-            }
-            let active = self.settings.field == Some(i);
-            c.rounded(rect, 7., WHITE.with_alpha(if active { 0.21 } else { 0.11 }));
-            let line = if active {
-                self.keys
-                    .edit(&mut self.settings.draft, *max, &mut self.selected);
-                c.draw_rectangle(rect.x + 4., rect.y + 42., rect.w - 8., 2., MINT);
-                &self.settings.draft
-            } else {
-                value
-            };
-            let mut shown = line.as_str();
-            while !shown.is_empty() && c.width(shown, 19) > rect.w - 38. {
-                shown = &shown[shown.ceil_char_boundary(1)..];
-            }
-            if active {
-                let w = c.width(shown, 19);
-                if self.selected {
-                    c.draw_rectangle(68., rect.y + 9., w, 26., BLUE);
-                } else {
-                    c.draw_rectangle(69. + w, rect.y + 11., 1.5, 22., WHITE);
-                }
-            }
-            text(c, shown, 68., rect.y + 29., 19, WHITE);
-        }
-        let next = self.settings.field.map_or(0, |v| (v + 1) % 3);
-        if self.keys.pressed(KeyCode::Tab) && self.commit_profile() {
-            self.edit_profile(&values, next);
-        }
-        let flag = Rect::new(54., 486., 722., 70.);
-        if button(
-            &self.keys,
-            c,
-            flag,
-            tr("Choose country", "Выбрать страну"),
-            m,
-            false,
-        ) && self.commit_profile()
-        {
-            self.flag_picker = Some(country::Picker::new(self, &r.flags, d));
-        }
-        r.flags.draw(c, code, vec2(120., 521.), 95.);
-        text(c, &code.to_string(), 191., 527., 18, MUTED);
-        if button(
-            &self.keys,
-            c,
-            Rect::new(549., 593., 227., 46.),
-            tr("Apply    Enter", "Применить    Enter"),
-            m,
-            self.settings.field.is_some(),
-        ) || self.keys.enter()
-        {
-            self.commit_profile();
-        }
-    }
-    fn profile_switch(&mut self, c: &Canvas, m: Vec2) -> bool {
-        let tr = language(self.locale);
-        for (i, label) in [tr("Main player", "Основной игрок"), tr("Dummy", "Дамми")]
-            .into_iter()
-            .enumerate()
-        {
-            if (button(
-                &self.keys,
-                c,
-                Rect::new(54. + i as f32 * 218., 115., 210., 43.),
-                label,
-                m,
-                self.edit_dummy == (i == 1),
-            ) || (self.keys.pressed(KeyCode::F7) && self.edit_dummy != (i == 1)))
-                && self.commit_profile()
-            {
-                self.edit_dummy = i == 1;
-                self.settings = Panel::default();
-                return true;
-            }
-        }
-        false
     }
 
     // CSkins::RandomizeSkin pairs complementary, triadic or analogous hues.
@@ -540,158 +419,6 @@ impl App {
         Ok(())
     }
 
-    fn option_page(&mut self, r: &Renderer, m: Vec2, tab: i32) {
-        let c = &r.canvas;
-        let tr = language(self.locale);
-        let mut y = 114.;
-        if tab == 1 {
-            self.theme_buttons(c, m);
-            y = 169.;
-        } else if tab == 3 {
-            if self.profile_switch(c, m) {
-                return;
-            }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(514., 115., 262., 43.),
-                tr("Choose skin   F6", "Выбрать скин   F6"),
-                m,
-                false,
-            ) || self.keys.pressed(KeyCode::F6)
-            {
-                self.skin_picker = Some(skin::Picker::default());
-                return;
-            }
-            let cfg = &self.config;
-            let (skin, colors) = if self.edit_dummy {
-                (&cfg.dummy_skin, cfg.dummy_colors)
-            } else {
-                (&cfg.skin, cfg.colors)
-            };
-            let pos = vec2(678., 65.);
-            let eye = i32::from(cfg.join.eyes[usize::from(self.edit_dummy)]);
-            if self.use_skin7() {
-                let native = if self.edit_dummy {
-                    &cfg.dummy_skin7
-                } else {
-                    &cfg.skin7
-                };
-                let style = native
-                    .clone()
-                    .unwrap_or_else(|| rivive::Skin7::from_legacy(skin, colors));
-                r.preview7(&style, pos, 1.3, (m - pos).to_angle(), eye);
-            } else {
-                r.tee(
-                    (skin, colors.packed(), 1.),
-                    pos,
-                    1.3,
-                    (m - pos).to_angle(),
-                    Default::default(),
-                    eye,
-                );
-            }
-            y = 172.;
-        } else if tab == 6 {
-            text(
-                c,
-                &format!(
-                    "{}     ·     {} × {}     ·     {} FPS     ·     {}",
-                    c.gpu.backend.name,
-                    self.keys.size.x as i32,
-                    self.keys.size.y as i32,
-                    c.fps,
-                    if c.gpu.samples > 1 {
-                        format!("MSAA ×{}", c.gpu.samples)
-                    } else {
-                        tr("MSAA off", "MSAA выкл.").into()
-                    }
-                ),
-                55.,
-                142.,
-                19,
-                MUTED,
-            );
-            self.display_rows(c, m);
-            y = 166.;
-        } else if tab == 8 {
-            self.background_buttons(c, m);
-            y = 169.;
-        }
-        let items = rows(self, tab, self.settings.sub);
-        let per_page = match tab {
-            6 => 8,
-            7 => 14,
-            _ => 10,
-        };
-        let step = if tab == 6 {
-            36.
-        } else if tab == 7 {
-            35.
-        } else if y > 155. {
-            42.
-        } else {
-            47.
-        };
-        let pages = items.len().div_ceil(per_page).max(1);
-        paginate(c, &self.keys, m, &mut self.settings.page, pages, 54., 607.);
-        if self.keys.pressed(KeyCode::F11) || self.settings.values.is_null() {
-            self.settings.values = prefs::Preferences::panel(self);
-        }
-        let mut hint = "";
-        let mut change = None;
-        for row in items
-            .iter()
-            .skip(self.settings.page * per_page)
-            .take(per_page)
-        {
-            let bounds = Rect::new(54., y, 722., step - 3.);
-            if bounds.contains(m) {
-                hint = row.key;
-            }
-            if let Some(v) = self.setting_row(c, m, row, bounds) {
-                change = Some((row.key, v));
-            }
-            y += step;
-        }
-        if let Some((key, value)) = change {
-            self.set_row(key, value);
-        }
-        if matches!(tab, 1 | 3) {
-            self.file_buttons(c, m, tab == 3);
-        }
-        if tab == 8
-            && button(
-                &self.keys,
-                c,
-                Rect::new(388., 607., 388., 39.),
-                tr(
-                    "New random timeout code",
-                    "Новый случайный код восстановления",
-                ),
-                m,
-                false,
-            )
-            && let Err(e) = self.command("reset cl_timeout_seed")
-        {
-            self.settings.error = e.to_string();
-        }
-        if self.settings.error.is_empty() {
-            text(
-                c,
-                hint,
-                270.,
-                if matches!(tab, 1 | 3 | 7 | 8) {
-                    665.
-                } else {
-                    635.
-                },
-                15,
-                MUTED,
-            );
-        }
-    }
-
     fn set_lasers(&mut self, items: &[Row], copy_rifle: bool) {
         for row in items.iter().filter(|row| row.key.starts_with("cl_laser_")) {
             let value = if !copy_rifle {
@@ -705,196 +432,62 @@ impl App {
         }
     }
 
-    fn setting_row(&mut self, c: &Canvas, m: Vec2, row: &Row, r: Rect) -> Option<i32> {
+    fn color_picker(&mut self, c: &Canvas, m: Vec2, row: &Row) -> Option<i32> {
         let k = &self.keys;
-        let hot = r.contains(m);
-        let data = &self.settings.values[row.key];
-        let value = data
-            .as_i64()
-            .map(|n| n as i32)
-            .or_else(|| data.as_bool().map(i32::from))?;
-        let y = r.y + r.h * 0.5;
-        c.rounded(r, 6., WHITE.with_alpha(if hot { 0.16 } else { 0.065 }));
-        text(
-            c,
-            &fit(
-                c,
-                if self.settings.swatch.is_some() {
-                    language(self.locale)("Color", "Цвет")
-                } else {
-                    row.label
-                },
-                if row.max >= 0xffffff { 240. } else { 346. },
-                17,
-            ),
-            r.x + 14.,
-            y + 6.,
-            17,
-            WHITE,
-        );
-        if row.key == "gfx_fsaa_samples" {
-            let label = if value <= 1 {
-                language(self.locale)("Off", "Выкл.").to_owned()
-            } else {
-                format!("×{value}")
-            };
-            center(c, &label, 592., y + 6., 17, MINT);
-            return (hot && k.clicked())
-                .then_some([2, 4, 8, 16].into_iter().find(|&n| n > value).unwrap_or(0));
-        }
-        if row.key == "gfx_fullscreen" {
-            let tr = language(self.locale);
-            let mode = [
-                tr("Windowed", "Оконный"),
-                tr("Exclusive", "Эксклюзивный"),
-                tr("Desktop fullscreen", "Полный экран рабочего стола"),
-                tr("Borderless maximized", "Развёрнутое окно без рамки"),
-            ][value as usize];
-            center(c, mode, 592., y + 6., 17, MINT);
-            return (hot && k.clicked()).then_some((value + 1) % 4);
-        }
-        if row.max == 1 && row.min == 0 {
-            checkbox(c, vec2(748., y), 11., value != 0);
-            return (hot && k.clicked()).then_some(1 - value);
-        }
-        let tip = matches!(
-            row.key,
-            "cl_hook_coll_tip_color" | "cl_chat_background_color" | "ui_color"
-        );
-        if row.max == 0xffffff || tip {
-            let tr = language(self.locale);
-            if button(
-                k,
-                c,
-                Rect::new(315., y - 15., 82., 30.),
-                tr("Reset", "Сброс"),
-                m,
-                false,
-            ) {
-                return Some(default_color(row.key));
-            }
-            let tint = if row.key.ends_with("_body") || row.key.ends_with("_feet") {
-                skin::tint(value)
-            } else if tip {
-                color(value).with_alpha((value as u32 >> 24) as f32 / 255.)
-            } else {
-                color(value)
-            };
-            c.rounded(Rect::new(408., y - 15., 42., 30.), 5., tint);
-            let width = if tip { 64. } else { 87. };
-            for i in 0..if tip { 4 } else { 3 } {
-                let shift = [16, 8, 0, 24][i];
-                let x = 466. + i as f32 * if tip { 76. } else { 102. };
-                let track = Rect::new(x, y - 13., width + 4., 26.);
-                let n = ((value >> shift) & 255) as f32;
-                for j in 0..22 {
-                    let part = (j * 255 / 21) << shift;
-                    let col = if i == 3 {
-                        WHITE.with_alpha(j as f32 / 21.)
-                    } else {
-                        color((value & !(255 << shift)) | part)
-                    };
-                    c.draw_rectangle(
-                        x + j as f32 * width / 22.,
-                        y - 6.,
-                        width / 22. + 0.1,
-                        12.,
-                        col,
-                    );
-                }
-                c.draw_rectangle(x + width * n / 255., y - 10., 2., 20., WHITE);
-                if track.contains(m) && k.clicked() {
-                    self.settings.drag = Some((row.key, i));
-                }
-                if self.settings.drag == Some((row.key, i)) {
-                    let next = (value & !(255 << shift))
-                        | ((((m.x - x) / width).clamp(0., 1.) * 255.).round() as i32) << shift;
-                    if next != value {
-                        return Some(next);
-                    }
-                }
-            }
-            return None;
-        }
-        let dec = button(
+        let value = self.settings.values[row.key].as_i64()? as i32;
+        let y = 373.;
+        let tip = row.max == i32::MAX;
+        let tr = language(self.locale);
+        if button(
             k,
             c,
-            Rect::new(423., r.y + 2., 38., r.h - 4.),
-            "−",
+            Rect::new(315., y - 15., 82., 30.),
+            tr("Reset", "Сброс"),
             m,
             false,
-        );
-        let inc = button(
-            k,
-            c,
-            Rect::new(732., r.y + 2., 38., r.h - 4.),
-            "+",
-            m,
-            false,
-        );
-        let track = Rect::new(474., r.y + 2., 164., r.h - 4.);
-        let frac = row.fraction(value);
-        c.rounded(
-            Rect::new(track.x, y - 3., track.w, 6.),
-            3.,
-            BLACK.with_alpha(0.6),
-        );
-        c.draw_rectangle(track.x, y - 2., track.w * frac, 4., MINT);
-        c.draw_circle(track.x + track.w * frac, y, 7., WHITE);
-        let edit = Rect::new(644., r.y + 2., 82., r.h - 4.);
-        if edit.contains(m) && k.clicked() {
-            self.settings.number = Some((row.key, row.min, row.max));
-            self.settings.draft = value.to_string();
-            self.selected = true;
+        ) {
+            return Some(default_color(row.key));
         }
-        let editing = self
-            .settings
-            .number
-            .is_some_and(|(key, _, _)| key == row.key);
-        if editing || edit.contains(m) {
-            c.rounded(
-                edit,
-                4.,
-                if editing && self.selected {
-                    BLUE
+        let tint = if tip {
+            color(value).with_alpha((value as u32 >> 24) as f32 / 255.)
+        } else {
+            color(value)
+        };
+        c.rounded(Rect::new(408., y - 15., 42., 30.), 5., tint);
+        let width = if tip { 64. } else { 87. };
+        for i in 0..if tip { 4 } else { 3 } {
+            let shift = [16, 8, 0, 24][i];
+            let x = 466. + i as f32 * if tip { 76. } else { 102. };
+            let track = Rect::new(x, y - 13., width + 4., 26.);
+            let n = ((value >> shift) & 255) as f32;
+            for j in 0..22 {
+                let part = (j * 255 / 21) << shift;
+                let col = if i == 3 {
+                    WHITE.with_alpha(j as f32 / 21.)
                 } else {
-                    WHITE.with_alpha(0.14)
-                },
-            );
-        }
-        let label = if editing {
-            fit(c, &self.settings.draft, 78., 16)
-        } else if value == 0 && row.infinite_min().is_some() {
-            "∞".into()
-        } else {
-            value.to_string()
-        };
-        center(
-            c,
-            &label,
-            685.,
-            y + 6.,
-            16,
-            if editing { MINT } else { WHITE },
-        );
-        if track.contains(m) && k.clicked() {
-            self.settings.drag = Some((row.key, 0));
-        }
-        let next = if self.settings.drag == Some((row.key, 0)) {
-            row.absolute((m.x - track.x) / track.w)
-        } else if let Some(min) = row.infinite_min() {
-            match (dec, inc, value) {
-                (true, _, 0) => 1000,
-                (_, true, 1000) => 0,
-                (_, true, 0) => 0,
-                (true, _, n) => (n - 1).max(min.min(n)),
-                (_, true, n) => (n + 1).clamp(min, row.max),
-                _ => value,
+                    color((value & !(255 << shift)) | part)
+                };
+                c.draw_rectangle(
+                    x + j as f32 * width / 22.,
+                    y - 6.,
+                    width / 22. + 0.1,
+                    12.,
+                    col,
+                );
             }
-        } else {
-            (value + i32::from(inc) - i32::from(dec)).clamp(row.min, row.max)
-        };
-        (next != value).then_some(next)
+            c.draw_rectangle(x + width * n / 255., y - 10., 2., 20., WHITE);
+            if track.contains(m) && k.clicked() {
+                self.settings.drag = Some((row.key, i));
+            }
+            if self.settings.drag == Some((row.key, i)) {
+                let next = (value & !(255 << shift))
+                    | ((((m.x - x) / width).clamp(0., 1.) * 255.).round() as i32) << shift;
+                if next != value {
+                    return Some(next);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -998,6 +591,28 @@ mod tests {
         App::new(vec2(1024., 720.), Config::default(), None, false)
     }
     #[test]
+    fn page_keys_scroll_only_the_hovered_list_within_bounds() {
+        let mut a = app();
+        let mut list = Scroll::default();
+        a.keys.press(KeyCode::PageDown, false, None);
+        list.advance(&a.keys, false, 120., 600.);
+        assert_eq!(list.offset, 0.);
+        list.advance(&a.keys, true, 120., 0.);
+        assert_eq!(list.offset, 0.);
+        list.advance(&a.keys, true, 120., 600.);
+        assert_eq!(list.offset, 480.);
+        list.advance(&a.keys, true, 120., 600.);
+        assert_eq!(list.offset, 600.);
+        a.keys.reset();
+        a.keys.press(KeyCode::PageUp, false, None);
+        list.advance(&a.keys, true, 120., 600.);
+        assert_eq!(list.offset, 120.);
+        a.keys.reset();
+        a.keys.wheel = 2.;
+        list.advance(&a.keys, true, 120., 600.);
+        assert_eq!(list.offset, 0.);
+    }
+    #[test]
     fn random_skin_respects_selected_profile() -> Result<()> {
         let mut a = app();
         a.skin_names = vec!["x_ninja".into(), "bluekitty".into()];
@@ -1078,6 +693,7 @@ mod tests {
             for row in fields {
                 let key = row.key;
                 if !keys.insert(key) {
+                    assert!(a.edit_dummy, "duplicate setting: {key}");
                     continue;
                 }
                 let read = |a: &App| {
@@ -1111,17 +727,27 @@ mod tests {
     #[test]
     fn sound_switches_and_frame_limits() -> Result<()> {
         let mut a = app();
+        let world = |id| rivive::SoundEvent {
+            id,
+            position: Some([10, 20]),
+        };
         a.command("snd_gun 0")?;
-        assert!(!a.options.sound(0) && a.options.sound(12));
+        assert!(!a.options.sound(&world(0), true) && a.options.sound(&world(12), true));
         a.command("snd_long_pain 0")?;
-        assert!(!a.options.sound(12) && a.options.sound(3));
+        assert!(!a.options.sound(&world(12), true) && a.options.sound(&world(3), true));
+        for id in [0, 12] {
+            assert!(a.options.sound(&world(id), false));
+            assert!(a.options.sound(&rivive::SoundEvent::global(id), true));
+        }
         a.command("snd_game 0")?;
-        assert!(!a.options.sound(3) && a.options.sound(33));
+        assert!(!a.options.sound(&world(0), false));
+        assert!(!a.options.sound(&world(3), true) && a.options.sound(&world(33), true));
         a.command("cl_refresh_rate 180")?;
         a.command("cl_refresh_rate_inactive 25")?;
-        assert_eq!(a.options.rate(false, true, 0), 25);
-        assert_eq!(a.options.rate(true, true, 0), 180);
-        assert_eq!(a.options.rate(true, true, 120), 120);
+        assert_eq!(a.options.update_rate(false), 25);
+        assert_eq!(a.options.update_rate(true), 180);
+        a.options.cl_refresh_rate_inactive = 0;
+        assert_eq!(a.options.update_rate(false), 180);
         let mut saved = Value::Null;
         a.options.save(&mut saved);
         let mut restored = Options::default();

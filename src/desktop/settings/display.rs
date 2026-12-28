@@ -82,14 +82,12 @@ impl Wine {
 #[derive(Default)]
 pub(in crate::desktop) struct Display {
     monitors: Vec<MonitorHandle>,
-    sizes: Vec<(u32, u32)>,
-    pending: usize,
+    window_modes: Vec<[u32; 3]>,
     pub(in crate::desktop) preferred: Option<(u32, u32)>,
     applied: Option<[i32; 7]>,
     modes: Vec<[u32; 3]>,
     desktop: Option<(MonitorHandle, PhysicalSize<u32>, u32)>,
     exclusive_hz: Option<u32>,
-    pending_mode: usize,
     last_fullscreen: i32,
     pub(in crate::desktop) wayland: bool,
     pub(in crate::desktop) gpu_name: String,
@@ -131,7 +129,7 @@ fn presets(max: (u32, u32), extra: impl Iterator<Item = (u32, u32)>) -> Vec<(u32
     ];
     list.extend(extra);
     list.push(max);
-    list.retain(|&(w, h)| (480..=max.0).contains(&w) && (320..=max.1).contains(&h));
+    list.retain(|&(w, h)| fits_window([w, h, 0], PhysicalSize::new(max.0, max.1)));
     list.sort_unstable();
     list.dedup();
     list
@@ -177,7 +175,49 @@ const ALL_SIZES: &[[u32; 3]] = &[
 ];
 
 fn fits_window([w, h, _]: [u32; 3], desktop: PhysicalSize<u32>) -> bool {
-    (480..=desktop.width).contains(&w) && (320..=desktop.height).contains(&h)
+    (320..=desktop.width).contains(&w) && (240..=desktop.height).contains(&h)
+}
+
+fn mode_key_selection(
+    keys: &Keys,
+    modes: &[[u32; 3]],
+    current: [u32; 3],
+    allowed: impl Fn([u32; 3]) -> bool,
+) -> Option<usize> {
+    let plain = |k| {
+        keys.pressed(k) && !keys.ctrl_pressed(k) && !keys.shift_pressed(k) && !keys.alt_pressed(k)
+    };
+    let last = modes.len().checked_sub(1)?;
+    let step = if plain(KeyCode::ArrowDown) {
+        1
+    } else if plain(KeyCode::ArrowUp) {
+        -1
+    } else if plain(KeyCode::Home) {
+        -(last as isize)
+    } else if plain(KeyCode::End) {
+        last as isize
+    } else {
+        page_step(keys) as isize * 3
+    };
+    if step == 0 {
+        return None;
+    }
+    let active = modes
+        .iter()
+        .position(|&[w, h, hz]| [w, h] == current[..2] && (hz == 0 || hz == current[2]));
+    // Keep the twelve-row page step even when some presets exceed the desktop.
+    let target = active.map_or(0, |i| i.saturating_add_signed(step).min(last));
+    let valid = |&i: &usize| allowed(modes[i]);
+    if step < 0 || active.is_none() {
+        (0..=target)
+            .rev()
+            .find(valid)
+            .or_else(|| (target..=last).find(valid))
+    } else {
+        (target..=last)
+            .find(valid)
+            .or_else(|| (0..=target).rev().find(valid))
+    }
 }
 
 fn mode_key(mode: &VideoModeHandle) -> [u32; 3] {
@@ -205,22 +245,33 @@ impl Display {
     }
 }
 impl App {
-    pub(super) fn graphics_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
-        if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 {
-            self.settings.sub = 1;
-            self.settings.video_menu = None;
-            self.keys.reset();
-        } else if self.keys.pressed(KeyCode::PageUp) && self.settings.page == 0 {
-            self.settings.sub = 0;
-        }
-        if self.settings.sub == 1 {
-            self.option_page(r, m, 6);
-            return;
-        }
+    pub(super) fn graphics_page(
+        &mut self,
+        r: &Renderer,
+        m: Vec2,
+        left: f32,
+        right: f32,
+        editing_number: bool,
+    ) {
         let c = &r.canvas;
         let tr = language(self.locale);
         let width = (right - left) * 0.435;
         let items = rows(self, 6, 0);
+        let screens: Vec<_> = self
+            .display
+            .monitors
+            .iter()
+            .enumerate()
+            .map(|(i, monitor)| {
+                format!(
+                    "{} {i}: {}",
+                    tr("Screen", "Монитор"),
+                    monitor.name().unwrap_or_default()
+                )
+            })
+            .collect();
+        let screen = (self.options.gfx_screen as usize).min(screens.len().saturating_sub(1));
+        let screen_space = if screens.len() > 1 { 26. } else { 0. };
         let menu = self.settings.video_menu;
         let pointer = if menu.is_some() {
             Vec2::splat(-1000.)
@@ -247,16 +298,22 @@ impl App {
             ("ui_color", 214., tr("UI Color", "Цвет меню")),
         ] {
             let row = items.iter().find(|row| row.key == key).unwrap();
-            self.appearance_row(c, pointer, row, Rect::new(left, y, width, 24.), label);
+            self.appearance_row(
+                c,
+                pointer,
+                row,
+                Rect::new(left, y + screen_space, width, 24.),
+                label,
+            );
         }
-        let fsaa = Rect::new(left, 115., width, 24.);
+        let fsaa = Rect::new(left, 115. + screen_space, width, 24.);
         let samples = self.options.gfx_fsaa_samples;
         appearance::check(c, fsaa, &fsaa_label, false, fsaa.contains(pointer));
         let count = samples.to_string();
         c.outlined(
             &count,
             left + 12. - c.width(&count, 14) / 2.,
-            132.,
+            132. + screen_space,
             14,
             WHITE,
         );
@@ -278,7 +335,7 @@ impl App {
         c.outlined(
             heading,
             left + (width - c.width(heading, 19)) / 2.,
-            277.,
+            277. + screen_space,
             19,
             WHITE,
         );
@@ -336,15 +393,17 @@ impl App {
         let gpu_label = fit(c, gpu_label, width - 52., 16);
         for (i, (y, label)) in [
             (64., labels[current]),
-            (284., renderer),
+            (284. + screen_space, renderer),
             (362., gpu_label.as_str()),
+            (90., screens.get(screen).map_or("", String::as_str)),
         ]
         .into_iter()
         .enumerate()
         {
-            if i == 2 && !show_gpu {
+            if i == 2 && !show_gpu || i == 3 && screens.len() < 2 {
                 continue;
             }
+            let label = fit(c, label, width - 32., 16);
             let b = Rect::new(left, y, width, 24.);
             c.rounded(
                 b,
@@ -352,15 +411,16 @@ impl App {
                 WHITE.with_alpha(if b.contains(pointer) { 0.75 } else { 0.5 }),
             );
             c.outlined(
-                label,
-                left + (width - c.width(label, 16)) / 2. - 12.,
+                &label,
+                left + (width - c.width(&label, 16)) / 2. - 12.,
                 y + 18.,
                 16,
                 WHITE,
             );
             ui::Icon::Dropdown.draw(c, vec2(left + width - 13., y + 12.), 12, WHITE);
             if click && b.contains(pointer) {
-                self.settings.video_menu = Some((i, [current, selected_backend, selected_gpu][i]));
+                self.settings.video_menu =
+                    Some((i, [current, selected_backend, selected_gpu, screen][i]));
             }
         }
         #[cfg(target_os = "linux")]
@@ -372,8 +432,12 @@ impl App {
             } else {
                 tr("Launch in a separate window", "Запустить в отдельном окне")
             };
-            if appearance::small_button(c, Rect::new(left, 320., width, 26.), label, pointer)
-                && click
+            if appearance::small_button(
+                c,
+                Rect::new(left, 320. + screen_space, width, 26.),
+                label,
+                pointer,
+            ) && click
                 && !running
             {
                 state.launch(index, self.locale);
@@ -385,7 +449,7 @@ impl App {
             c.outlined(
                 &fit(c, hint, width - 8., 14),
                 left + 4.,
-                367.,
+                367. + screen_space,
                 14,
                 if state.error.is_some() { PINK } else { MUTED },
             );
@@ -407,11 +471,7 @@ impl App {
             c.gpu.presentation(),
             c.gpu.samples
         );
-        let status_y = if menu.is_some_and(|(i, _)| i == 1) && !WINE_RENDERERS.is_empty() {
-            452.
-        } else {
-            414.
-        };
+        let status_y = 414.;
         c.outlined(
             &fit(c, &status, width - 8., 14),
             left + 4.,
@@ -452,6 +512,28 @@ impl App {
                 status_y + 20.,
                 14,
                 MUTED,
+            );
+        }
+        for (i, key) in [
+            "gfx_text_overlay",
+            "gfx_noclip",
+            "dbg_render_group_clips",
+            "dbg_render_tile_clips",
+            "dbg_render_quad_clips",
+            "dbg_render_cluster_clips",
+            "dbg_gfx",
+            "debug",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let item = items.iter().find(|row| row.key == key).unwrap();
+            self.appearance_row(
+                c,
+                pointer,
+                item,
+                Rect::new(left, 466. + 24. * i as f32, width, 24.),
+                item.label,
             );
         }
         let restart = self.display.backend != self.display.startup_backend
@@ -499,12 +581,25 @@ impl App {
             resolution([size.x as u32, size.y as u32, hz])
         );
         c.outlined(&title, x + (w - c.width(&title, 15)) / 2., 84., 15, WHITE);
-        let grid = Rect::new(x, 94., w, if restart { 554. } else { 590. });
+        let mut grid = Rect::new(x, 94., w, if restart { 530. } else { 558. });
+        let all_modes = items
+            .iter()
+            .find(|row| row.key == "gfx_display_all_video_modes")
+            .unwrap();
+        self.appearance_row(
+            c,
+            pointer,
+            all_modes,
+            Rect::new(x, grid.y + grid.h + 2., w, 24.),
+            all_modes.label,
+        );
         c.rounded(grid, 6., BLACK.with_alpha(0.15));
         let d = &mut self.display;
         let fallback;
         let modes = if self.options.gfx_display_all_video_modes != 0 {
             ALL_SIZES
+        } else if self.options.gfx_fullscreen == 0 && !d.window_modes.is_empty() {
+            &d.window_modes
         } else if d.modes.is_empty() {
             fallback = d
                 .desktop
@@ -514,61 +609,44 @@ impl App {
         } else {
             &d.modes
         };
-        let visible = if restart { 20 } else { 22 };
-        let rows = modes.len();
-        let max = rows.saturating_sub(visible);
+        let visible = if restart { 20 } else { 21 };
+        let row_height = 26.4;
+        let total = modes.len() as f32 * row_height;
+        grid.y += 1.;
+        grid.h = visible as f32 * row_height;
         let scroll = &mut self.settings.mode_scroll;
-        if grid.contains(pointer) {
-            *scroll = scroll.saturating_add_signed((-self.keys.wheel * 3.) as isize);
-            if self.keys.pressed(KeyCode::Home) {
-                *scroll = 0;
-            } else if self.keys.pressed(KeyCode::End) {
-                *scroll = max;
+        let current_mode = [size.x as u32, size.y as u32, hz];
+        let allowed = |mode| {
+            self.options.gfx_fullscreen != 0
+                || d.desktop
+                    .as_ref()
+                    .is_some_and(|(_, size, _)| fits_window(mode, *size))
+        };
+        let mut selected = None;
+        if menu.is_some() {
+            scroll.grab = None;
+        } else if !editing_number && !click && scroll.grab.is_none() {
+            selected = mode_key_selection(&self.keys, modes, current_mode, allowed);
+            if let Some(i) = selected {
+                scroll.reveal(i as f32 * row_height, row_height, grid.h);
             }
         }
-        *scroll = (*scroll).min(max);
-        if !self.keys.left_down() || max == 0 || menu.is_some() {
-            self.settings.mode_grab = None;
-        }
-        if max > 0 {
-            let rail = Rect::new(x + w - 18., grid.y + 6., 12., grid.h - 12.);
-            let height = (rail.h * visible as f32 / rows as f32).max(24.);
-            let travel = rail.h - height;
-            let y = rail.y + travel * *scroll as f32 / max as f32;
-            if rail.contains(pointer) && click {
-                self.settings.mode_grab = Some(if (y..=y + height).contains(&m.y) {
-                    m.y - y
-                } else {
-                    height / 2.
-                });
-            }
-            if let Some(grab) = self.settings.mode_grab {
-                *scroll =
-                    (((m.y - rail.y - grab) / travel).clamp(0., 1.) * max as f32).round() as usize;
-            }
-            c.rounded(rail, 6., WHITE.with_alpha(0.25));
-            let y = rail.y + travel * *scroll as f32 / max as f32;
-            c.rounded(
-                Rect::new(rail.x, y, rail.w, height),
-                6.,
-                WHITE.with_alpha(0.7),
-            );
-        }
-        let cell = w - if max > 0 { 24. } else { 0. };
+        let offset = scroll.list(c, &self.keys, pointer, &mut grid, total, row_height * 3.);
+        let cell = grid.w;
         let preset_hz = match self.options.gfx_screen_refresh_rate {
             0 => hz,
             rate => rate as u32,
         };
-        for (j, &[mw, mh, rate]) in modes.iter().skip(*scroll).take(visible).enumerate() {
+        c.menu_clip(Some(grid));
+        let first = (offset / row_height).floor() as usize;
+        for (j, &[mw, mh, rate]) in modes.iter().enumerate().skip(first).take(visible + 1) {
             let rate = if rate == 0 { preset_hz } else { rate };
             let mode = [mw, mh, rate];
-            let b = Rect::new(x, 95. + 26.4 * j as f32, cell, 26.4);
-            let active = mode == [size.x as u32, size.y as u32, hz];
-            let allowed = self.options.gfx_fullscreen != 0
-                || d.desktop
-                    .as_ref()
-                    .is_some_and(|(_, size, _)| fits_window(mode, *size));
-            if active || allowed && b.contains(pointer) {
+            let b = Rect::new(x, grid.y + row_height * j as f32 - offset, cell, row_height);
+            let hot = grid.contains(pointer) && b.contains(pointer);
+            let active = mode == current_mode;
+            let allowed = allowed(mode);
+            if active || allowed && hot {
                 c.rounded(b, 5., WHITE.with_alpha(if active { 0.5 } else { 0.2 }));
             }
             c.outlined(
@@ -582,17 +660,19 @@ impl App {
                     WHITE.with_alpha(0.8)
                 },
             );
-            if allowed && click && b.contains(pointer) {
-                self.options.gfx_screen_width = mw as i32;
-                self.options.gfx_screen_height = mh as i32;
-                self.options.gfx_screen_refresh_rate = rate as i32;
-                if self.options.gfx_fullscreen == 0 {
-                    d.preferred = Some((mw, mh));
-                    d.resize = true;
-                    if let Some(index) = d.sizes.iter().position(|&s| s == (mw, mh)) {
-                        d.pending = index;
-                    }
-                }
+            if allowed && click && hot {
+                selected = Some(j);
+            }
+        }
+        c.menu_clip(None);
+        if let Some(i) = selected {
+            let [mw, mh, rate] = modes[i];
+            self.options.gfx_screen_width = mw as i32;
+            self.options.gfx_screen_height = mh as i32;
+            self.options.gfx_screen_refresh_rate = if rate == 0 { preset_hz } else { rate } as i32;
+            if self.options.gfx_fullscreen == 0 {
+                d.preferred = Some((mw, mh));
+                d.resize = true;
             }
         }
         if let Some((i, selected)) = menu {
@@ -600,9 +680,19 @@ impl App {
                 labels.len(),
                 Backend::ALL.len() + WINE_RENDERERS.len(),
                 d.adapters.len().max(1),
+                screens.len().max(1),
             ][i];
             let last = count - 1;
             let selected = selected.min(last);
+            let selected = if count > 12 {
+                selected
+                    .saturating_add_signed(
+                        ((page_step(&self.keys) - self.keys.wheel) * 3.) as isize,
+                    )
+                    .min(last)
+            } else {
+                selected
+            };
             let selected = if self.keys.pressed(KeyCode::Home) {
                 0
             } else if self.keys.pressed(KeyCode::End) {
@@ -615,8 +705,8 @@ impl App {
                 selected
             };
             self.settings.video_menu = (!(click || self.keys.enter())).then_some((i, selected));
-            let top = [88., 308., 386.][i];
             let shown = count.min(12);
+            let top = [88., 308. + screen_space, 386., 114.][i];
             let start = selected.saturating_sub(shown - 1);
             c.rounded(
                 Rect::new(left - 4., top - 2., width + 8., shown as f32 * 24. + 6.),
@@ -628,6 +718,7 @@ impl App {
                     0 => labels[j],
                     1 if j >= Backend::ALL.len() => WINE_RENDERERS[j - Backend::ALL.len()],
                     1 => backend_label(Backend::ALL[j]),
+                    3 => screens.get(j).map_or("", String::as_str),
                     _ if j == 0 => tr("Automatic", "Автоматически"),
                     _ => &self.display.adapters[j],
                 };
@@ -636,7 +727,7 @@ impl App {
                 if hot || selected == j {
                     c.rounded(b, 4., WHITE.with_alpha(if hot { 0.35 } else { 0.2 }));
                 }
-                if j == [current, selected_backend, selected_gpu][i] {
+                if j == [current, selected_backend, selected_gpu, screen][i] {
                     c.outlined("\u{f00c}", b.x + 6., b.y + 17., 13, WHITE);
                 }
                 c.outlined(
@@ -659,6 +750,8 @@ impl App {
                         if let Some(&backend) = Backend::ALL.get(j) {
                             self.display.backend = backend;
                         }
+                    } else if i == 3 {
+                        self.options.gfx_screen = j as i32;
                     } else if let Some(name) = self.display.adapters.get(j) {
                         self.display.gpu_name.clone_from(name);
                     }
@@ -739,7 +832,7 @@ impl App {
                     .flatten()
                     .filter(|v| {
                         let [w, h, hz] = mode_key(v);
-                        w >= 480 && h >= 320 && hz > 0
+                        w >= 320 && h >= 240 && hz > 0
                     })
                     .collect();
                 modes.sort_by_key(|m| (mode_key(m), std::cmp::Reverse(m.bit_depth())));
@@ -773,17 +866,10 @@ impl App {
                     });
                 }
                 choices.reverse();
-                if choices != d.modes || changed {
-                    if choices != d.modes || previous.is_none_or(|p| p[6] != state[6]) {
-                        self.settings.mode_scroll = 0;
-                        self.settings.mode_grab = None;
-                    }
-                    d.pending_mode = exclusive
-                        .as_ref()
-                        .and_then(|mode| choices.iter().position(|&x| x == mode_key(mode)))
-                        .unwrap_or_default();
-                    d.modes = choices;
+                if choices != d.modes || previous.is_none_or(|p| p[6] != state[6] || p[0] != mode) {
+                    self.settings.mode_scroll = Scroll::default();
                 }
+                d.modes = choices;
                 let list = presets(
                     (size.width, size.height),
                     modes
@@ -791,23 +877,22 @@ impl App {
                         .map(|m| (m.size().width, m.size().height))
                         .chain(d.preferred),
                 );
-                if list != d.sizes || previous.is_none() || d.resize {
-                    let chosen = d
-                        .preferred
-                        .unwrap_or((self.keys.size.x as u32, self.keys.size.y as u32));
-                    d.pending = list
-                        .iter()
-                        .position(|&s| s == chosen)
-                        .unwrap_or_else(|| list.len().saturating_sub(1));
-                    d.sizes = list;
-                }
-                if previous.is_none() && d.preferred.is_some_and(|x| d.sizes.contains(&x)) {
+                if previous.is_none() && d.preferred.is_some_and(|x| list.contains(&x)) {
                     d.resize = true;
                 }
+                // Keep all monitor refresh rates, supplementing only missing window sizes.
+                d.window_modes.clone_from(&d.modes);
+                for (w, h) in list {
+                    if !d.modes.iter().any(|mode| mode[..2] == [w, h]) {
+                        d.window_modes.push([w, h, 0]);
+                    }
+                }
+                d.window_modes
+                    .sort_unstable_by_key(|mode| std::cmp::Reverse(*mode));
             } else {
                 d.desktop = None;
                 d.modes.clear();
-                d.sizes.clear();
+                d.window_modes.clear();
             }
             if previous.is_none_or(|p| p[..3] != state[..3] || mode == 1 && p[3..6] != state[3..6])
                 || monitors != d.monitors
@@ -875,120 +960,6 @@ impl App {
             }
         }
     }
-
-    pub(super) fn display_rows(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.locale);
-        let d = &mut self.display;
-        let screen = self.options.gfx_screen as usize;
-        let name = d
-            .monitors
-            .get(screen)
-            .map(|mon| {
-                let hz = mon
-                    .refresh_rate_millihertz()
-                    .map_or_else(String::new, |v| format!(" · {:.1} Hz", v as f32 / 1000.));
-                format!("{} · {}{}", screen + 1, mon.name().unwrap_or_default(), hz)
-            })
-            .unwrap_or_else(|| tr("Current display", "Текущий экран").into());
-        let k = &self.keys;
-        text(c, tr("Display", "Монитор"), 68., 482., 17, WHITE);
-        if button(
-            k,
-            c,
-            Rect::new(286., 457., 490., 36.),
-            &fit(c, &name, 460., 17),
-            m,
-            false,
-        ) && !d.monitors.is_empty()
-        {
-            self.options.gfx_screen = ((screen + 1) % d.monitors.len()) as i32;
-        }
-        let mode = self.options.gfx_fullscreen;
-        let exclusive = mode == 1;
-        if !d.warning.is_empty() {
-            text(c, &fit(c, &d.warning, 705., 15), 68., 597., 15, PINK);
-        }
-        if (exclusive && !d.wayland && !d.modes.is_empty()) || (mode == 0 && !d.sizes.is_empty()) {
-            let (index, len) = if exclusive {
-                (&mut d.pending_mode, d.modes.len())
-            } else {
-                (&mut d.pending, d.sizes.len())
-            };
-            text(
-                c,
-                if exclusive {
-                    tr("Video mode", "Видеорежим")
-                } else {
-                    tr("Window size", "Размер окна")
-                },
-                68.,
-                523.,
-                17,
-                WHITE,
-            );
-            if button(k, c, Rect::new(267., 498., 40., 35.), "‹", m, false) {
-                *index = (*index + len - 1) % len;
-            }
-            if button(k, c, Rect::new(563., 498., 40., 35.), "›", m, false) {
-                *index = (*index + 1) % len;
-            }
-            let label = if exclusive {
-                mode_text(d.modes[*index])
-            } else {
-                let (w, h) = d.sizes[*index];
-                format!("{w} × {h}")
-            };
-            center(c, &label, 434., 522., 17, MINT);
-            if button(
-                k,
-                c,
-                Rect::new(611., 498., 165., 35.),
-                tr("Apply", "Применить"),
-                m,
-                false,
-            ) {
-                if exclusive {
-                    let [w, h, hz] = d.modes[*index];
-                    self.options.gfx_screen_width = w as i32;
-                    self.options.gfx_screen_height = h as i32;
-                    self.options.gfx_screen_refresh_rate = hz as i32;
-                } else {
-                    d.preferred = Some(d.sizes[*index]);
-                    d.resize = true;
-                }
-            }
-        }
-        text(
-            c,
-            tr("GPU after restart", "GPU после перезапуска"),
-            68.,
-            562.,
-            16,
-            WHITE,
-        );
-        let label = if d.gpu_name == "auto" {
-            format!("Auto · {}", d.active_gpu)
-        } else {
-            d.gpu_name.clone()
-        };
-        if button(
-            k,
-            c,
-            Rect::new(294., 538., 482., 35.),
-            &fit(c, &label, 450., 17),
-            m,
-            false,
-        ) && !d.adapters.is_empty()
-        {
-            let pos = d
-                .adapters
-                .iter()
-                .position(|n| n == &d.gpu_name)
-                .unwrap_or_default();
-            d.gpu_name
-                .clone_from(&d.adapters[(pos + 1) % d.adapters.len()]);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1001,7 +972,8 @@ mod tests {
         assert!(ALL_SIZES.iter().all(|m| m[2] == 0));
         let desktop = PhysicalSize::new(1440, 900);
         assert!(!fits_window(ALL_SIZES[0], desktop));
-        assert!(!fits_window(ALL_SIZES[33], desktop));
+        assert!(fits_window(ALL_SIZES[33], desktop));
+        assert!(!fits_window([319, 240, 0], desktop));
         assert!(fits_window(ALL_SIZES[23], desktop));
         assert_eq!(resolution([1280, 800, 60]), "1280x800 @60hz (8:5)");
         assert_eq!(resolution([1920, 1080, 144]), "1920x1080 @144hz (16:9)");
@@ -1018,7 +990,35 @@ mod tests {
         assert!(
             sizes
                 .iter()
-                .all(|&(w, h)| w >= 480 && (320..=768).contains(&h))
+                .all(|&(w, h)| w >= 320 && (240..=768).contains(&h))
+        );
+    }
+
+    #[test]
+    fn keyboard_modes_apply_pages_and_skip_oversized_windows() {
+        let select = |i, key, modifier: Option<KeyCode>, full| {
+            let mut k = Keys::new(vec2(1280., 800.));
+            if let Some(m) = modifier {
+                k.press(m, false, None);
+            }
+            k.press(key, false, None);
+            let mut current: [u32; 3] = ALL_SIZES[i];
+            current[2] = 60;
+            mode_key_selection(&k, ALL_SIZES, current, |m| {
+                full || fits_window(m, PhysicalSize::new(1280, 800))
+            })
+        };
+        assert_eq!(select(23, KeyCode::PageDown, None, false), Some(33));
+        assert_eq!(select(33, KeyCode::PageUp, None, true), Some(21));
+        assert_eq!(select(33, KeyCode::PageUp, None, false), Some(23));
+        assert_eq!(select(24, KeyCode::ArrowDown, None, false), Some(26));
+        assert_eq!(select(26, KeyCode::ArrowUp, None, false), Some(24));
+        assert_eq!(select(24, KeyCode::Home, None, false), Some(23));
+        assert_eq!(select(24, KeyCode::End, None, false), Some(33));
+        assert_eq!(select(24, KeyCode::ArrowLeft, None, false), None);
+        assert_eq!(
+            select(24, KeyCode::End, Some(KeyCode::ShiftLeft), false),
+            None
         );
     }
 }

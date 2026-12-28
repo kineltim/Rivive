@@ -13,7 +13,9 @@ mod layers;
 mod overview;
 mod quads;
 mod region;
+mod tabs;
 mod toolbar;
+mod visual;
 use layers::Palette;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -22,6 +24,7 @@ use std::{
     net::IpAddr,
     path::PathBuf,
 };
+pub(super) use tabs::Tabs;
 use winit::event::MouseButton;
 
 const BRUSHES: &[(u8, &str, &str)] = &[
@@ -104,6 +107,7 @@ pub(super) struct Editor {
     style: layers::Style,
     overview: overview::Cache,
     quads: quads::Tool,
+    visual: visual::Tool,
     brush: Cell,
     drag: Option<region::Drag>,
     stamp: Option<region::Stamp>,
@@ -159,13 +163,6 @@ impl Editor {
     pub(super) fn unsaved(&self) -> bool {
         self.dirty
     }
-    pub(super) fn confirm_close(&mut self) -> bool {
-        if self.dirty && !self.confirm {
-            self.confirm = true;
-            return false;
-        }
-        true
-    }
     fn new(doc: Document, name: String, saved: Option<[u8; 32]>) -> Self {
         let map = doc.map();
         let mid = vec2(map.width as f32, map.height as f32) * 16.;
@@ -204,6 +201,7 @@ impl Editor {
             },
             overview: Default::default(),
             quads: Default::default(),
+            visual: Default::default(),
             palettes: [
                 [1, 0, 0, 0, 0, 0],
                 [26, 1, 0, 0, 0, 0],
@@ -358,6 +356,7 @@ impl Editor {
         }
     }
     fn history(&mut self, redo: bool) {
+        self.visual.cancel();
         self.quads.clear();
         self.commit();
         let Some(is_art) = (if redo {
@@ -440,6 +439,7 @@ impl Editor {
         }
         let area = Rect::new(LEFT, TOP, self.width - LEFT, 720. - TOP - BOTTOM);
         if !keys.focused || keys.overlay_open() {
+            self.visual.cancel();
             self.quads.cancel();
             self.commit();
             self.pan = None;
@@ -447,6 +447,7 @@ impl Editor {
             return;
         }
         if keys.pressed(KeyCode::KeyQ) || keys.clicked() && quads::TOGGLE.contains(mouse) {
+            self.visual.close();
             self.commit();
             self.drag = None;
             self.stamp = None;
@@ -455,7 +456,13 @@ impl Editor {
             self.status.clear();
             return;
         }
-        if !self.quads.active {
+        if keys.pressed(KeyCode::KeyL) && !keys.ctrl_pressed(KeyCode::KeyL)
+            || keys.clicked() && visual::TOGGLE.contains(mouse)
+        {
+            self.toggle_tree();
+            return;
+        }
+        if !self.quads.active && !self.visual.active {
             self.layer_input(keys, mouse);
         }
         let axis = |a, b| i32::from(keys.down(a)) - i32::from(keys.down(b));
@@ -464,8 +471,12 @@ impl Editor {
             axis(KeyCode::ArrowDown, KeyCode::ArrowUp) as f32,
         );
         self.center += shift * keys.dt.min(0.1) * 460. / self.scale;
-        let steps = if area.contains(mouse) { keys.wheel } else { 0. }
-            + 3. * (i32::from(keys.pressed(KeyCode::NumpadAdd))
+        let steps = if area.contains(mouse) && !self.visual.on_graph(mouse) {
+            keys.wheel
+        } else {
+            0.
+        } + 3.
+            * (i32::from(keys.pressed(KeyCode::NumpadAdd))
                 - i32::from(keys.pressed(KeyCode::NumpadSubtract))) as f32;
         let reset = keys.pressed(KeyCode::NumpadMultiply);
         if steps != 0. || reset {
@@ -488,7 +499,11 @@ impl Editor {
             .advance(self.zoom_goal, keys.dt, opts.ed_smooth_zoom_time);
         self.scale = self.zoom.value.unwrap_or(1.).clamp(0.1, max).recip();
         self.center += before - self.world(anchor);
-        if keys.down(KeyCode::Space) && keys.left_down() && area.contains(mouse) {
+        if keys.down(KeyCode::Space)
+            && keys.left_down()
+            && area.contains(mouse)
+            && !self.visual.on_graph(mouse)
+        {
             if let Some(old) = self.pan.replace(mouse) {
                 self.center -= (mouse - old) / self.scale;
             }
@@ -501,6 +516,10 @@ impl Editor {
             .clamp(Vec2::ZERO, vec2(map.width as f32, map.height as f32) * 32.);
         let cell = (self.world(mouse) / 32.).floor().as_ivec2();
         let inside = area.contains(mouse) && self.pan.is_none();
+        if self.visual.active {
+            self.visual_input(keys, mouse, inside);
+            return;
+        }
         if self.quads.active {
             if let Err(e) = self.quad_input(keys, mouse, inside, opts) {
                 self.status = e.to_string();
@@ -579,7 +598,7 @@ impl App {
     fn ensure_editor_available(&self) -> Result<()> {
         ensure!(
             self.pending.is_none()
-                && self.local.is_none()
+                && (self.local.is_none() || self.client.is_some())
                 && self
                     .client
                     .as_ref()
@@ -589,7 +608,12 @@ impl App {
         Ok(())
     }
     pub(super) fn editor_command(&mut self, cmd: &str, arg: &str) -> Result<()> {
-        self.ensure_editor_available()?;
+        if !matches!(
+            cmd,
+            "editor_save_as" | "editor_save_copy" | "editor_backup" | "editor_backups"
+        ) {
+            self.ensure_editor_available()?;
+        }
         if cmd == "editor_backups" {
             return backups::list(self, arg);
         }
@@ -601,6 +625,7 @@ impl App {
             return Ok(());
         }
         if matches!(cmd, "editor_save_as" | "editor_save_copy") {
+            ensure!(!self.tabs.contains(name(arg)?), "map already open");
             return self
                 .editor
                 .as_mut()
@@ -621,7 +646,9 @@ impl App {
             );
             return self.test_map();
         }
-        ensure!(self.editor.is_none(), "close the editor first");
+        if cmd == "editor" && arg.is_empty() && self.resume_editor() {
+            return Ok(());
+        }
         let editor = if cmd == "editor_recover" {
             backups::recover(arg)?
         } else if cmd == "editor_new" || arg.is_empty() {
@@ -630,7 +657,9 @@ impl App {
                 name(value)?.to_owned()
             } else {
                 let mut n = 1;
-                while path(&format!("Race{n}"))?.try_exists()? {
+                while path(&format!("Race{n}"))?.try_exists()?
+                    || self.tab_named(&format!("Race{n}"))
+                {
                     n += 1;
                 }
                 format!("Race{n}")
@@ -638,11 +667,15 @@ impl App {
             let w = args.next().unwrap_or("36").parse()?;
             let h = args.next().unwrap_or("16").parse()?;
             ensure!(args.next().is_none(), "editor_new Name Width Height");
+            ensure!(!self.tab_named(&title), "map already open");
             ensure!(!path(&title)?.try_exists()?, "map exists, open with editor");
             Editor::new(Document::new(w, h)?, title, None)
         } else {
             let original = path(arg)?;
             let title = name(arg)?;
+            if self.focus_tab(title) {
+                return Ok(());
+            }
             let packaged = self
                 .config
                 .maps
@@ -664,12 +697,7 @@ impl App {
             };
             Editor::from_preview(Document::open(bytes)?, title, saved)?
         };
-        self.editor = Some(editor);
-        self.browsing = false;
-        if self.client.is_none() {
-            self.keys.console_open = false;
-            self.keys.reset();
-        }
+        self.open_tab(editor);
         Ok(())
     }
 }
@@ -697,9 +725,12 @@ impl Renderer {
             label_size: app.options.gfx_text_overlay as f32,
             items: app.options.ed_show_ingame_entities != 0,
         };
-        let available = !k.overlay_open() && app.local.is_none() && e.dialog.is_none();
+        let starting = app.local.is_some() && app.client.is_none();
+        let available = !k.overlay_open() && !starting && e.dialog.is_none();
+        let tab_key = k.ctrl_pressed(KeyCode::Tab) || k.ctrl_pressed(KeyCode::F4);
+        let interactive = available && !app.tabs.closing && !tab_key;
         let menu_open = e.toolbar.menu.is_some();
-        let enabled = available
+        let enabled = interactive
             && !e
                 .toolbar
                 .captures_pointer(k.clicked(), k.left_down(), mouse.y);
@@ -710,6 +741,7 @@ impl Renderer {
         } else {
             e.commit();
             e.drag = None;
+            e.visual.cancel();
             e.quads.cancel();
             e.pan = None;
         }
@@ -781,7 +813,9 @@ impl Renderer {
             }
         }
         let cell = (e.world(mouse) / 32.).floor().as_ivec2();
-        if e.quads.active {
+        if e.visual.active {
+            e.draw_visual(c, app.locale);
+        } else if e.quads.active {
             e.draw_quads(c, &app.options);
         } else if enabled
             && e.pan.is_none()
@@ -818,7 +852,11 @@ impl Renderer {
         let cursor = mouse;
         let mouse = panel_mouse;
         button(k, c, quads::TOGGLE, "Q", mouse, e.quads.active);
-        if e.quads.active {
+        if e.visual.active {
+            if let Err(err) = e.tree_panel(c, k, mouse, app.locale) {
+                e.status = err.to_string();
+            }
+        } else if e.quads.active {
             e.quad_panel(c, k, mouse, app.locale, enabled, &mut app.options);
         } else {
             button(
@@ -924,13 +962,13 @@ impl Renderer {
             }
             e.parameters(c, k, mouse, app.locale, enabled);
         }
-        text(
+        button(
+            k,
             c,
-            &format!("{}  {}  ·  {}%", cell.x, cell.y, (e.scale * 100.).round()),
-            17.,
-            657.,
-            15,
-            MUTED,
+            visual::TOGGLE,
+            tr("Layers  L", "Слои  L"),
+            mouse,
+            e.visual.active,
         );
         if enabled && app.options.ed_showkeys != 0 {
             let pressed = k.pressed_names();
@@ -945,10 +983,24 @@ impl Renderer {
         let command = e.toolbar(
             c,
             k,
-            if available { mouse } else { Vec2::splat(-100.) },
+            if interactive {
+                mouse
+            } else {
+                Vec2::splat(-100.)
+            },
             app.locale,
             dimensions,
             &mut app.options,
+        );
+        let tab_click = app.tabs.bar(
+            e,
+            c,
+            k,
+            if interactive && !menu_open {
+                mouse
+            } else {
+                Vec2::splat(-100.)
+            },
         );
         let mut action = match command {
             Some(toolbar::Command::Undo) => Some(0),
@@ -959,15 +1011,20 @@ impl Renderer {
             Some(toolbar::Command::Backup) => Some(5),
             _ => None,
         };
-        let line = if app.local.is_some() {
+        let line = if starting {
             tr(
                 "Starting local server…    Esc   Cancel",
                 "Запуск локального сервера…    Esc   Отмена",
             )
+        } else if app.tabs.closing {
+            tr(
+                "Unsaved changes. Ctrl+S: save    Enter: discard this tab    Esc: cancel",
+                "Есть изменения. Ctrl+S: сохранить    Enter: сбросить вкладку    Esc: отмена",
+            )
         } else if e.confirm {
             tr(
-                "Unsaved changes. Esc again to discard or Ctrl+S to save.",
-                "Есть изменения. Ещё раз Esc для выхода без сохранения или Ctrl+S для сохранения.",
+                "Unsaved changes. Quit again to discard this tab or Ctrl+S to save.",
+                "Есть изменения. Повторите выход для сброса этой вкладки или Ctrl+S для сохранения.",
             )
         } else if e.stamp.is_some() && e.status.is_empty() {
             tr(
@@ -976,6 +1033,8 @@ impl Renderer {
             )
         } else if !e.status.is_empty() {
             e.status.as_str()
+        } else if e.visual.active {
+            e.visual.hint(app.locale)
         } else if e.quads.active {
             tr(
                 "Q  Tiles    Drag pivot to move    Shift+click  Group    Shift+drag  Pivot    RMB  Cancel",
@@ -993,36 +1052,55 @@ impl Renderer {
             width * 0.5,
             705.,
             16,
-            if e.confirm { PINK } else { MUTED },
+            if e.confirm || app.tabs.closing {
+                PINK
+            } else {
+                MUTED
+            },
         );
         if let Some(mut dialog) = e.dialog.take() {
             let mouse = c.menu_layout(k.cursor);
-            if k.overlay_open()
-                || dialog.show(
+            let outcome = if k.overlay_open() {
+                files::Outcome::Continue
+            } else {
+                dialog.show(
                     c,
                     k,
                     mouse,
                     e,
-                    app.locale,
+                    (app.locale, &app.tabs),
                     reload_client(app.options.ed_auto_map_reload, app.client.as_mut()),
                 )
-            {
-                e.dialog = Some(dialog);
-            } else {
-                app.keys.reset();
+            };
+            match outcome {
+                files::Outcome::Continue => e.dialog = Some(dialog),
+                files::Outcome::Create(new) => app.open_tab(*new),
+                files::Outcome::Done => app.keys.reset(),
             }
             return;
         }
         if !available {
-            if !k.overlay_open() && k.pressed(KeyCode::Escape) {
+            if starting && !k.overlay_open() && k.pressed(KeyCode::Escape) {
                 app.local = None;
             }
+            return;
+        }
+        if app.tabs.closing {
+            app.close_prompt(c);
+            return;
+        }
+        if tab_key || tab_click.is_some() {
+            app.tab_input(tab_click);
             return;
         }
         if menu_open && command.is_none() {
             return;
         }
         let practice = k.shift_pressed(KeyCode::F5);
+        if practice && app.client.is_some() {
+            e.status = tr("Already connected", "Уже подключены").into();
+            return;
+        }
         if practice
             || command == Some(toolbar::Command::Open)
             || k.ctrl_pressed(KeyCode::KeyO)
@@ -1088,15 +1166,11 @@ impl Renderer {
                     app.editor.as_mut().unwrap().status = format!("{err:#}");
                 }
             }
-            Some(4) if e.quads.cancel() => {}
+            Some(4) if e.visual.cancel() || e.quads.cancel() => {}
             Some(4) if e.drag.take().is_some() || e.stamp.take().is_some() => {
                 e.status.clear();
             }
-            Some(4) if e.dirty && !e.confirm => e.confirm = true,
-            Some(4) => {
-                app.editor = None;
-                app.keys.reset();
-            }
+            Some(4) => app.hide_editor(),
             _ => {}
         }
     }
@@ -1217,11 +1291,10 @@ mod tests {
         }
         app.client = Some(Client::connect(peer, app.config.clone())?);
         fn wait(app: &mut App, done: impl Fn(&Client) -> bool) -> Result<()> {
-            let c = app.client.as_mut().unwrap();
             let start = Instant::now();
-            while !done(c) {
+            while !done(app.client.as_ref().unwrap()) {
                 ensure!(start.elapsed() < Duration::from_secs(8), "client timeout");
-                c.update(&Input::default())?;
+                app.update_network(None)?;
                 thread::sleep(Duration::from_millis(5));
             }
             Ok(())
@@ -1230,6 +1303,7 @@ mod tests {
             c.state() == State::Online && c.server_info.is_some()
         })?;
         app.command("editor Reload")?;
+        assert!(app.editor.is_some() && app.client.is_some());
         app.command("editor_save_as Reload")?;
         app.client.as_mut().unwrap().rcon_auth("", "test")?;
         wait(&mut app, |c| c.rcon.authenticated)?;
@@ -1260,6 +1334,12 @@ mod tests {
             2
         );
         app.command("cl_editor 0")?;
+        assert!(app.editor.is_none());
+        assert_eq!(app.client.as_ref().unwrap().state(), State::Online);
+        app.command("cl_editor 1")?;
+        assert_eq!(app.editor.as_ref().unwrap().doc.map().tile(3, 5), 2);
+        app.disconnect();
+        assert!(app.editor.is_some());
         Ok(())
     }
 

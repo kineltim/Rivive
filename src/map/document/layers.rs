@@ -134,6 +134,7 @@ impl Document {
                 Tune => m.tune.resize(count, [0; 2]),
                 Game => unreachable!(),
             }
+            self.allocated_layers.insert(layer);
         }
         ensure!(
             layer.read(m).len() == count * n,
@@ -150,7 +151,9 @@ impl Document {
             Switch => m.switch[i] = [c[1], c[0], c[2], c[3]],
             Front => m.front[i] = [c[0], c[1], c[2], c[3]],
         }
-        self.edited.insert(layer);
+        if self.edited.insert(layer) {
+            self.sync_group_physics();
+        }
         Ok(())
     }
     pub fn refresh_exits(&mut self) {

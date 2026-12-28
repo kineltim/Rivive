@@ -16,7 +16,6 @@ pub(super) struct Panel {
     select: bool,
     offset: usize,
     row: usize,
-    motd: bool,
     mode: Option<PlayerVote>,
     selected_player: Option<(i32, String)>,
     pending: Option<Proposal>,
@@ -135,25 +134,8 @@ fn mode_restriction(
     )
 }
 impl App {
-    pub fn voting_input(&mut self) {
-        if !self.keys.vote_open
-            && !self.keys.overlay_open()
-            && self.controls.chat.is_none()
-            && self.keys.hit(Action::Voting)
-            && self.client.is_some()
-            && self.active_client().playback().is_none()
-            && self.active_client().state() == State::Online
-        {
-            self.open_vote_panel(false);
-        }
-    }
-    pub(super) fn open_vote_panel(&mut self, motd: bool) {
-        self.keys.vote_open = true;
-        self.prepare_vote_panel(motd);
-    }
-    pub(super) fn prepare_vote_panel(&mut self, motd: bool) {
+    pub(super) fn prepare_vote_panel(&mut self) {
         self.voting = Panel {
-            motd,
             generation: self.active_client().map_generation(),
             dummy: self.dummy.as_ref().is_some_and(|d| d.active),
             ..Default::default()
@@ -162,16 +144,6 @@ impl App {
         self.keys.reset();
     }
     pub fn voting_menu(&mut self, renderer: &Renderer) {
-        if !self.keys.game_menu {
-            let c = &renderer.canvas;
-            c.menu_layout(self.keys.cursor);
-            let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
-            c.rounded(
-                Rect::new(512. - edge, 40., edge * 2., 668.),
-                12.,
-                self.hud.menu_color(true),
-            );
-        }
         let dummy = self.dummy.as_ref().is_some_and(|d| d.active);
         let mut panel = std::mem::take(&mut self.voting);
         let choice = if self.client.is_none()
@@ -222,7 +194,6 @@ impl App {
                     panel.error.clear();
                 }
                 Ok(()) => {
-                    self.keys.vote_open = false;
                     self.keys.game_menu = false;
                     self.keys.reset();
                     return;
@@ -271,48 +242,7 @@ impl Panel {
         let left = 512. - edge;
         let right = 512. + edge;
         let mouse = c.menu_layout(k.cursor);
-        if !k.game_menu {
-            c.outlined(tr("Server", "Сервер"), left + 14., 73., 20, WHITE);
-            if button(
-                k,
-                c,
-                Rect::new(right - 166., 51., 154., 28.),
-                tr("Close  Esc", "Закрыть  Esc"),
-                mouse,
-                false,
-            ) || k.pressed(KeyCode::Escape)
-            {
-                if self.pending.take().is_none() {
-                    return Some(Choice::Close);
-                }
-                return None;
-            }
-            if button(
-                k,
-                c,
-                Rect::new(right - 581., 51., 194., 28.),
-                tr("Voting", "Голосования"),
-                mouse,
-                !self.motd,
-            ) {
-                self.motd = false;
-                self.pending = None;
-                self.offset = 0;
-                self.row = 0;
-            }
-            if button(
-                k,
-                c,
-                Rect::new(right - 381., 51., 209., 28.),
-                tr("Server message", "Сообщение"),
-                mouse,
-                self.motd,
-            ) {
-                self.motd = true;
-                self.pending = None;
-                self.offset = 0;
-            }
-        } else if k.pressed(KeyCode::Escape) {
+        if k.pressed(KeyCode::Escape) {
             self.pending = None;
             return None;
         }
@@ -320,61 +250,7 @@ impl Panel {
         let delta = step(KeyCode::ArrowDown, KeyCode::ArrowUp);
         let wheel = 3 * (isize::from(k.wheel < 0.) - isize::from(k.wheel > 0.));
         let page = step(KeyCode::PageDown, KeyCode::PageUp);
-        if self.motd {
-            const N: usize = 22;
-            c.rounded(
-                Rect::new(left + 12., 91., edge * 2. - 24., 561.),
-                6.,
-                BLACK.with_alpha(0.15),
-            );
-            let lines: Vec<_> = client
-                .map_description
-                .lines()
-                .chain(
-                    (!client.map_description.is_empty() && !client.motd.is_empty()).then_some(""),
-                )
-                .chain(client.motd.lines())
-                .flat_map(|line| chat::wrap(line, edge * 2. - 60., |s| c.width(s, 17)))
-                .collect();
-            self.offset = self
-                .offset
-                .saturating_add_signed(delta + wheel + page * N as isize)
-                .min(lines.len().saturating_sub(N));
-            for (i, s) in lines.iter().skip(self.offset).take(N).enumerate() {
-                c.outlined(s, left + 24., 117. + i as f32 * 24.5, 17, WHITE);
-            }
-            if lines.is_empty() {
-                center(
-                    c,
-                    tr("No server message", "Сервер не отправил сообщение"),
-                    512.,
-                    350.,
-                    20,
-                    MUTED,
-                );
-            }
-            c.outlined(
-                &fit(c, &client.map_name, edge * 2. - 52., 17),
-                left + 24.,
-                684.,
-                17,
-                WHITE,
-            );
-            return None;
-        }
-        if k.game_menu
-            && let Some(v) = &client.vote
-        {
-            self.pending = None;
-            if v.choice.is_none() {
-                if k.pressed(KeyCode::F3) {
-                    return Some(Choice::Vote(true));
-                }
-                if k.pressed(KeyCode::F4) {
-                    return Some(Choice::Vote(false));
-                }
-            }
-        } else if let Some(v) = &client.vote {
+        if let Some(v) = &client.vote {
             self.pending = None;
             let seconds = v
                 .until
@@ -508,7 +384,7 @@ impl Panel {
             .into();
             return None;
         }
-        let top = if k.game_menu { 65. } else { 91. };
+        let top = 65.;
         let admin = client.rcon.authenticated;
         let bottom = if admin { 558. } else { 666. };
         let tab_width = edge * 2. / 3.;
@@ -637,6 +513,17 @@ impl Panel {
                 (value.as_str(), WHITE)
             };
             let value_width = r.w - if hint.is_empty() { 9. } else { 33. };
+            if focused
+                && k.draw_ime_tail(
+                    c,
+                    value,
+                    self.select,
+                    (r.x + 4., bottom + 18., value_width),
+                    16,
+                )
+            {
+                continue;
+            }
             let display = fit(c, s, value_width, 16);
             c.outlined(&display, r.x + 4., bottom + 18., 16, color);
             if focused && !value.is_empty() {

@@ -4,9 +4,62 @@ use crate::{
     demo::{DemoHeader, Recorder},
     map::Map,
     physics::Body,
-    snapshot::{CHARACTER, GAME_INFO_EX},
+    snapshot::{CHARACTER, GAME_INFO_EX, PLAYER_INFO},
 };
 use std::fs;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum StartRule {
+    Tiles,
+    Flag(Option<[i32; 2]>),
+    Disabled,
+}
+
+// GetGameInfo: the flag-start and race overrides appeared in different versions.
+fn start_rule(
+    info: &[i32],
+    game_type: &str,
+    stand: impl FnOnce() -> Option<[i32; 2]>,
+) -> StartRule {
+    const FASTCAP: i32 = 1 << 2;
+    const RACE_TYPES: i32 = (1 << 1) | FASTCAP | (1 << 4) | (1 << 5);
+    const FLAG_STARTS_RACE: i32 = 1 << 9;
+    const RACE: i32 = 1 << 10;
+    let flags = info.first().copied().unwrap_or_default();
+    let version = info.get(1).copied().unwrap_or_default();
+    let enabled = match version {
+        ..=0 => game_type
+            .as_bytes()
+            .windows(7)
+            .any(|s| s.eq_ignore_ascii_case(b"fastcap")),
+        1 => flags & FASTCAP != 0,
+        _ => flags & FLAG_STARTS_RACE != 0,
+    };
+    if !enabled {
+        StartRule::Tiles
+    } else if (version >= 3 && flags & RACE == 0) || (version == 2 && flags & RACE_TYPES == 0) {
+        StartRule::Disabled
+    } else {
+        StartRule::Flag(stand())
+    }
+}
+
+fn flag_stands(map: &Map) -> [Option<[i32; 2]>; 2] {
+    let mut stands = [None; 2];
+    for (i, &tile) in map.tiles.iter().enumerate() {
+        // ENTITY_OFFSET (191) + ENTITY_FLAGSTAND_RED / BLUE (4 / 5).
+        if matches!(tile, 195 | 196) {
+            stands[usize::from(tile - 195)] = Some([
+                (i % map.width) as i32 * 32 + 16,
+                (i / map.width) as i32 * 32 + 16,
+            ]);
+            if stands.iter().all(Option::is_some) {
+                break;
+            }
+        }
+    }
+    stands
+}
 
 #[derive(Default)]
 pub(super) struct StartLine {
@@ -21,6 +74,7 @@ impl StartLine {
         p: [i32; 2],
         tick: i32,
         server: Option<i32>,
+        rule: StartRule,
     ) -> Option<i32> {
         let prev = self.previous.replace(p).unwrap_or(p);
         if let Some(start) = server {
@@ -28,6 +82,17 @@ impl StartLine {
             return (changed && (0..50).contains(&tick.saturating_sub(start))).then_some(start);
         }
         self.last_server = None;
+        match rule {
+            StartRule::Disabled | StartRule::Flag(None) => return None,
+            StartRule::Flag(Some([x, y])) => {
+                let dx = x.abs_diff(p[0]);
+                let dy = y.abs_diff(p[1]);
+                let on = dx < 32 && dy < 32 && dx * dx + dy * dy < 32 * 32;
+                let was = std::mem::replace(&mut self.on_start, on);
+                return (on && !was).then_some(tick);
+            }
+            StartRule::Tiles => {}
+        }
         let start = |x: i32, y: i32| {
             map.index(x.div_euclid(32), y.div_euclid(32))
                 .is_some_and(|i| map.tiles[i] == 33 || map.front.get(i).is_some_and(|t| t[0] == 33))
@@ -160,6 +225,7 @@ impl Pending {
 }
 #[derive(Default)]
 pub(super) struct RaceRecorder {
+    stands: std::cell::OnceCell<[Option<[i32; 2]>; 2]>,
     pending: Option<Pending>,
     start: StartLine,
     idle: bool,
@@ -200,6 +266,29 @@ impl Drop for RaceRecorder {
     }
 }
 impl Client {
+    pub(super) fn start_rule(&self, s: &Snapshot, map: &Map, id: i32) -> StartRule {
+        let info = s.extended(GAME_INFO_EX).next().map_or(&[][..], |(_, v)| v);
+        let game_type = self
+            .server_info
+            .as_ref()
+            .map_or("", |v| v.game_type.as_str());
+        let rule = start_rule(info, game_type, || {
+            let team @ 0..=1 = s.get(PLAYER_INFO, id)?[2] else {
+                return None;
+            };
+            let stands = self.race_rec.stands.get_or_init(|| flag_stands(map));
+            stands[(team ^ 1) as usize]
+        });
+        if matches!(rule, StartRule::Flag(_))
+            && (s.get(6, 0).is_none()
+                || !self.history.previous().is_some_and(|prev| {
+                    prev.local_id() == Some(id) && prev.get(CHARACTER, id).is_some()
+                }))
+        {
+            return StartRule::Disabled;
+        }
+        rule
+    }
     pub fn race_recording(&self) -> bool {
         self.race_rec.pending.is_some()
     }
@@ -249,7 +338,12 @@ impl Client {
             .get(6, 0)
             .filter(|v| v[1] & 8 != 0)
             .and_then(|v| v[3].checked_neg());
-        if server.is_none()
+        let rule = self.start_rule(s, map, id);
+        if rule == StartRule::Disabled {
+            return self.race_rec.stop();
+        }
+        if rule == StartRule::Tiles
+            && server.is_none()
             && !s.time_score()
             && !s
                 .extended(GAME_INFO_EX)
@@ -264,6 +358,7 @@ impl Client {
             body.pose().position,
             s.tick,
             server.filter(|_| self.config.race_server_control),
+            rule,
         );
         if let Some(r) = &mut self.race_rec.pending {
             r.rec.snapshot(native.unwrap_or(s))?;
@@ -324,6 +419,8 @@ impl Client {
     }
 }
 #[cfg(test)]
+mod fastcap;
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -383,9 +480,16 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            assert_eq!(d.detect(&m, [x, 0], i as i32, None).is_some(), hit);
+            assert_eq!(
+                d.detect(&m, [x, 0], i as i32, None, StartRule::Tiles)
+                    .is_some(),
+                hit
+            );
         }
-        assert_eq!(d.detect(&m, [0, 0], 100, Some(99)), Some(99));
-        assert_eq!(d.detect(&m, [0, 0], 102, Some(99)), None);
+        assert_eq!(
+            d.detect(&m, [0, 0], 100, Some(99), StartRule::Tiles),
+            Some(99)
+        );
+        assert_eq!(d.detect(&m, [0, 0], 102, Some(99), StartRule::Tiles), None);
     }
 }

@@ -56,7 +56,7 @@ pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
         232.,
         tr("Map size", "Размер карты"),
         &if h.map_size == 0 {
-            tr("map not included", "карта не встроена").into()
+            app.locale.in_context("Demo details")("map not included", "карта не встроена").into()
         } else {
             size(h.map_size as u64)
         },

@@ -1,15 +1,20 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Menus and map editor in 0.10.53|
+From the start menu, press P for servers, D for demos, E for the editor or S for settings. The first settings tab offers 39 languages.
+In the server browser, use Tab and Shift+Tab to switch side tabs. Ctrl+F selects Search and Ctrl+Shift+X selects Exclude. Click the flag to choose a country.
+Open several maps at once, each with its own undo history. Ctrl+Tab switches maps and Ctrl+F4 closes the current tab.
+
 |DDNet skins and settings|
-The Players tab and F6 window show player skins. Click a name to add or remove a friend.
+Server details show player skins. Click a name to add or remove a friend.
 In the F1 console, run assets_sync_ddnet to import selected packs. Use binds_sync_ddnet preview to list available bindings and binds_sync_ddnet to add them.
 
 |Tutorial|
 The Tutorial button picks a server by latency and available player slots. Hold Shift while clicking to play locally. Local play requires DDNet-Server and Tutorial.map.
 
 |Demos and video|
-Press F3 to open the library. F2 now renames both recordings and folders. Only empty folders can be deleted.
+Press D to open the library. F2 renames both recordings and folders. Only empty folders can be deleted.
 Select a demo and press F4 to create an MP4. Choose a filename, resolution and frame rate. Export requires FFmpeg.
 
 |Ghosts and voting|
@@ -17,7 +22,7 @@ Press G to find a run by player name. Enter toggles playback for that ghost. Tab
 After signing in to RCON, press V to add, remove or force vote options.
 
 |Discord status|
-Press Page Down in General settings to find the Discord activity switch. It requires a Discord application ID. Streamer mode disables it.
+The Discord activity switch is in General settings. It requires a Discord application ID. Streamer mode disables it.
 
 |Windows and Linux builds|
-Both archives and their SHA-256 checksums are available under Releases on GitHub. You need a Vulkan driver to play.
+Find published versions and their SHA-256 checksums under Releases on GitHub.

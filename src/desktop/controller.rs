@@ -178,7 +178,10 @@ impl Driver {
             self.state = State::default();
             self.was_focused = keys.focused;
         }
-        let playing = app.client.is_some() && app.controls.chat.is_none() && !keys.overlay_open();
+        let playing = app.editor.is_none()
+            && app.client.is_some()
+            && app.controls.chat.is_none()
+            && !keys.overlay_open();
         if self.state.menu == playing {
             keys.release_pad();
             self.state.menu = !playing;

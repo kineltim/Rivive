@@ -1,5 +1,6 @@
 //! Preserve unknown DATA items and unedited compressed blocks.
 mod art;
+pub use art::{Decoration, GroupLayer};
 mod courses;
 mod layers;
 mod portal_run;
@@ -12,6 +13,7 @@ pub struct Document {
     source: Vec<u8>,
     game_block: usize,
     edited: std::collections::BTreeSet<PhysicsLayer>,
+    allocated_layers: std::collections::BTreeSet<PhysicsLayer>,
     map: Map,
     art: crate::map_art::ArtState,
     art_dirty: bool,
@@ -144,6 +146,7 @@ impl Document {
             source,
             game_block,
             edited: Default::default(),
+            allocated_layers: Default::default(),
             map,
             art,
             art_dirty: false,

@@ -40,13 +40,10 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_autoswitch_weapons,"Switch weapon on pickup","Смена оружия при подборе";
                 cl_autoswitch_weapons_out_of_ammo,"Switch weapon when out of ammo","Смена оружия без патронов";
                 cl_dyncam,"Dynamic camera","Динамическая камера";
-                cl_dyncam_smoothness,"Camera smoothness","Плавность камеры",0,100;
-                cl_dyncam_stabilizing,"Camera stabilization","Стабилизация камеры",0,100;
-                cl_mouse_followfactor,"Camera follow factor","Следование за мышью",0,200;
                 cl_refresh_rate,"Update limit (0 = unlimited)","Лимит обновления (0 = без лимита)",0,10000;
                 cl_refresh_rate_inactive,"Inactive window limit","Лимит в фоне",0,10000;
                 gfx_backgroundrender,"Render in background","Отрисовка в фоне";
-                ui_smooth_scroll_time,"Server list scrolling (ms)","Прокрутка серверов (мс)",0,5000;
+                ui_smooth_scroll_time,"Smooth scrolling time (ms)","Плавная прокрутка (мс)",0,5000;
                 cl_auto_demo_record,"Automatically record demos","Автозапись демо";
                 cl_auto_demo_max,"Maximum demos (0 = unlimited)","Лимит демо (0 = без лимита)",0,1000;
                 cl_auto_demo_on_connect,"Record on connect","Запись при подключении";
@@ -146,7 +143,12 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 }
             }
             for (&key, &(en, ru)) in hud::NAMES.iter().zip(hud::LABELS) {
-                let group = if key.starts_with("cl_nameplates") {
+                if key == "cl_showfps" {
+                    continue; // Graphics
+                }
+                let group = if key.starts_with("cl_video_") {
+                    0
+                } else if key.starts_with("cl_nameplates") {
                     2
                 } else if key.contains("chat") {
                     1
@@ -168,7 +170,14 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 }
             }
             for (&key, &(en, ru)) in hud::PLATES.iter().zip(hud::PLATE_LABELS) {
-                if (if key.contains("hook_coll") { 3 } else { 2 }) == sub {
+                let group = if key.starts_with("cl_video_") || key == "cl_emote_size" {
+                    0
+                } else if key.contains("hook_coll") {
+                    3
+                } else {
+                    2
+                };
+                if group == sub {
                     let (_, lo, hi) = a.hud.plates.field(key).unwrap();
                     result.push(Row::new(key, tr(en, ru), lo, hi));
                 }
@@ -217,7 +226,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
         5 => {
             fields! {
                 inp_mousesens,"Mouse sensitivity (%)","Чувствительность мыши (%)",1,input::MOUSE_SENS_MAX;
-                ui_mousesens,"Scoreboard cursor speed (%)","Скорость курсора таблицы (%)",1,100000;
+                ui_mousesens,"UI mouse sens. (%)","Чувствительность меню (%)",1,100000;
                 cl_mouse_deadzone,"Mouse dead zone","Мёртвая зона мыши",0,3000;
                 cl_mouse_followfactor,"Camera follow factor","Следование за мышью",0,200;
                 cl_mouse_min_distance,"Minimum distance","Минимальная дистанция",0,5000;
@@ -227,6 +236,8 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_dyncam_follow_factor,"Dynamic follow factor","Смещение камеры",0,200;
                 cl_dyncam_min_distance,"Dynamic minimum distance","Ближняя граница камеры",0,2000;
                 cl_dyncam_max_distance,"Dynamic maximum distance","Дальняя граница камеры",0,2000;
+                cl_dyncam_smoothness,"Camera smoothness","Плавность камеры",0,100;
+                cl_dyncam_stabilizing,"Camera stabilization","Стабилизация камеры",0,100;
                 cl_spectator_mouseclicks,"Click to change spectator target","Смена цели кликом мыши";
                 cl_dummy_resetonswitch,"Reset after swap","Сброс при переключении",0,2;
                 cl_dummy_restore_weapon,"Restore dummy weapon","Вернуть оружие Dummy";
@@ -245,15 +256,11 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
         }
         6 => {
             fields! {
-                gfx_fullscreen,"Window mode   F11","Режим окна   F11",0,3;
-                gfx_borderless,"Borderless window","Окно без рамки";
                 gfx_vsync,"Vertical sync","Вертикальная синхронизация";
                 gfx_refresh_rate,"FPS limit (0 = unlimited)","Лимит FPS (0 = без лимита)",0,10000;
                 cl_showfps,"Show FPS","Показывать FPS";
                 gfx_high_detail,"High detail","Высокая детализация";
-                cl_showquads,"Background quads","Фоновые четырёхугольники";
                 gfx_display_all_video_modes,"Show all video modes","Все видеорежимы";
-                gfx_fsaa_samples,"MSAA after restart","Сглаживание после перезапуска",0,64;
                 gfx_text_overlay,"Minimum tile label size (px)","Порог подписей тайлов (пкс)",1,100;
                 gfx_noclip,"Ignore map group clipping","Без обрезки групп карты";
                 dbg_render_group_clips,"Show group clipping bounds","Границы обрезки групп";
@@ -282,7 +289,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 snd_chat_volume,"Chat sound volume","Громкость чата",0,100;
                 snd_ambient_volume,"Map sound volume","Громк. музыки с карты",0,100;
                 snd_background_music_volume,"Background music volume","Громкость фоновой музыки",0,100;
-                cl_threadsoundloading,"Load map sounds in background","Загружать звуки карты в фоне";
+                cl_threadsoundloading,"Load game sounds in background at startup","Загружать игровые звуки в фоне при запуске";
                 snd_rate,"Sample rate after restart (Hz)","Частота после перезапуска (Гц)",5512,384000;
                 snd_buffer_size,"Buffer after restart (frames)","Буфер после перезапуска (кадры)",128,32768;
             }
@@ -310,6 +317,8 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_text_entities_size,"Text size (%)","Размер подписей (%)",20,100;
                 cl_background_color,"Background","Цвет фона",0,0xffffff;
                 cl_background_entities_color,"Entities background","Фон игровых тайлов",0,0xffffff;
+                cl_showquads,"Show background quads","Показывать фоновые четырёхугольники";
+                zoom,"Current zoom","Текущий масштаб",-4,24;
                 cl_default_zoom,"Default zoom","Масштаб камеры",0,20;
                 cl_smooth_zoom_time,"Zoom time (ms)","Плавность зума (мс)",0,5000;
                 cl_limit_max_zoom_level,"Limit zoom out","Ограничить отдаление камеры";

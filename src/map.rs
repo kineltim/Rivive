@@ -4,7 +4,7 @@ mod document;
 mod sounds;
 pub use crate::physics::ZoneSettings;
 use anyhow::{Context, Result, ensure};
-pub use document::{Cell, Document, PhysicsLayer};
+pub use document::{Cell, Decoration, Document, GroupLayer, PhysicsLayer};
 use flate2::read::ZlibDecoder;
 pub use sounds::MAX_SOUND_SOURCES;
 use std::io::Read;

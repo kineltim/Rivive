@@ -385,7 +385,9 @@ impl Library {
         } else {
             tr("Search", "Поиск")
         };
-        c.outlined(&fit(c, query, 437., 16), left + 25., 660., 16, WHITE);
+        if !k.draw_ime_tail(c, &self.query, self.selected, (left + 25., 660., 437.), 16) {
+            c.outlined(&fit(c, query, 437., 16), left + 25., 660., 16, WHITE);
+        }
         let fetch_area = Rect::new(left + 82., 672., 184., 24.);
         if fetch_area.contains(mouse) && k.clicked() {
             app.demo_options.fetch ^= true;

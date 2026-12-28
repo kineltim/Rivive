@@ -418,7 +418,7 @@ impl App {
     fn remove_dummy(&mut self, message: String) {
         self.restore_dummy = None;
         self.dummy_redirect = None;
-        self.remote.forget_pair();
+        self.forget_pair();
         self.dummy_settings.release();
         if let Some(mut d) = self.dummy.take() {
             if let Some(main) = &mut self.client {
@@ -548,17 +548,17 @@ impl App {
         self.update_network(Some(view))
     }
 
-    // Only rendered frames consume key edges, text, wheel events and swaps.
-    // Between frames both sockets still follow the primary prediction clock.
+    // Only gameplay updates with a view consume key edges and swaps.
+    // Network-only polls keep both sockets on the primary prediction clock.
     pub(super) fn update_network(&mut self, view: Option<View>) -> Result<()> {
         self.update_sockets(view)?;
         self.process_transitions();
+        self.sync_rcon();
         self.retry_dummy();
         Ok(())
     }
 
     fn update_sockets(&mut self, view: Option<View>) -> Result<()> {
-        self.sync_rcon();
         // Apply visibility before event decoding so suppressed lines also
         // suppress their sound. Contacts share storage until edited.
         for c in self
@@ -578,7 +578,8 @@ impl App {
                 self.hud.cl_show_chat_team_members_only != 0,
             );
         }
-        let enabled = self.keys.focused
+        let enabled = self.editor.is_none()
+            && self.keys.focused
             && !self.keys.overlay_open()
             && !self.keys.released
             && self.client.as_ref().unwrap().state() == State::Online
@@ -621,7 +622,7 @@ impl App {
             self.controls.select_weapon(w);
         }
         if !enabled {
-            if !self.keys.focused || self.keys.released {
+            if self.editor.is_some() || !self.keys.focused || self.keys.released {
                 self.controls.latched = Holds::default();
             }
             if self.controls.latched == Holds::default() {
@@ -657,11 +658,16 @@ impl App {
         } else {
             Ok(())
         };
-        if !self.keys.focused || self.keys.released {
+        if self.editor.is_some() || !self.keys.focused || self.keys.released {
             self.dummy_settings.release();
         }
         d.settings = self.dummy_settings;
-        d.prepare(main, &self.controls, &self.keys, view.is_some());
+        if self.editor.is_some() {
+            d.other.latched = Holds::default();
+            d.other.release();
+        } else {
+            d.prepare(main, &self.controls, &self.keys, view.is_some());
+        }
         let (primary, secondary) = if controlling_dummy {
             (&mut d.other, &mut self.controls)
         } else {
@@ -739,6 +745,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod triple;
     use anyhow::ensure;
     use rivive::snapshot::CHARACTER;
     use std::thread::sleep;

@@ -18,6 +18,36 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+pub(super) fn race_sounds(client: &rivive::Client) -> bool {
+    let info = client
+        .snapshot()
+        .and_then(|s| s.extended(rivive::snapshot::GAME_INFO_EX).next());
+    race_mode(
+        info.map_or(&[], |(_, data)| data),
+        client
+            .server_info
+            .as_ref()
+            .map_or("", |s| s.game_type.as_str()),
+    )
+}
+
+fn race_mode(info: &[i32], game_type: &str) -> bool {
+    // GameInfoEx v1 replaces game type sniffing. F-DDRace implies DDRace since v6.
+    if let &[flags, version, ..] = info
+        && version >= 1
+    {
+        const FNG_DDRACE_DDNET_BW: i32 = (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6);
+        return flags & FNG_DDRACE_DDNET_BW != 0
+            || (version >= 6 && info.get(2).is_some_and(|flags2| flags2 & (1 << 2) != 0));
+    }
+    let mode = game_type.to_ascii_lowercase();
+    mode.contains("ddrace")
+        || mode.contains("mkrace")
+        || mode.contains("fng")
+        || mode == "bw"
+        || game_type.starts_with("bw  ")
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Levels {
     pub master: u8,
@@ -191,12 +221,36 @@ pub(super) struct Output {
     recovery: Recovery,
 }
 
+// PCM is already decoded and linked into the executable. Fault its pages in
+// before the mixer needs them, without ever blocking playback on a worker.
+fn prepare_samples(threaded: bool) {
+    let warm = || {
+        for sample in SOUND_SETS.iter().flat_map(|set| set.iter()) {
+            for page in sample.chunks(4096) {
+                std::hint::black_box(page[0]);
+            }
+            std::hint::black_box(sample.last().copied());
+        }
+    };
+    if !threaded
+        || std::thread::Builder::new()
+            .name("game-sounds".into())
+            .spawn(warm)
+            .is_err()
+    {
+        warm();
+    }
+}
+
 impl Output {
     pub(super) fn as_ref(&self) -> Option<&Audio> {
         self.audio.as_ref()
     }
 
-    pub(super) fn update(&mut self, now: Instant, rate: u32, buffer: u32) {
+    pub(super) fn update(&mut self, now: Instant, rate: u32, buffer: u32, threaded: bool) {
+        if self.audio.is_none() && self.recovery.retry_at.is_none() {
+            prepare_samples(threaded);
+        }
         if let Some(audio) = &self.audio {
             if let Ok(err) = audio.errors.try_recv() {
                 self.recovery.warn(now, err);
@@ -509,6 +563,50 @@ impl OfflineMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn race_sound_flags_override_legacy_game_type() {
+        for bit in 0..=7 {
+            assert_eq!(race_mode(&[1 << bit, 1], "DDRace"), (3..=6).contains(&bit));
+        }
+        assert!(race_mode(&[0, 6, 4], "DM"));
+        assert!(!race_mode(&[0, 5, 4], "DM"));
+        assert!(!race_mode(&[0, 6], "DDRace"));
+        for name in ["DDRaceNetwork", "mkRace", "iFNG", "BW", "bw  test"] {
+            assert!(race_mode(&[0, 0], name));
+        }
+        for name in ["DM", "Race", "FastCap", "DDNet", "BW  test", ""] {
+            assert!(!race_mode(&[16], name));
+        }
+    }
+
+    #[test]
+    fn first_world_sound_and_offline_filter_survive_both_loading_modes() {
+        let options = crate::desktop::settings::Options {
+            snd_gun: 0,
+            snd_long_pain: 0,
+            ..Default::default()
+        };
+        for threaded in [false, true] {
+            prepare_samples(threaded);
+            for id in [0, 12] {
+                let event = SoundEvent {
+                    id,
+                    position: Some([0, 0]),
+                };
+                for game in ["DM", "DDRace"] {
+                    let mut mixer = OfflineMixer::new(Levels::default(), false);
+                    let samples = mixer.tick(
+                        Vec2::ZERO,
+                        std::iter::once(event).filter(|e| options.sound(e, race_mode(&[], game))),
+                        Ambient::default(),
+                    );
+                    assert_eq!(samples.iter().any(|&v| v != 0), game == "DM");
+                }
+            }
+        }
+    }
+
     #[test]
     fn persistent_output_failure_backs_off_until_playback_recovers() {
         let t = Instant::now();

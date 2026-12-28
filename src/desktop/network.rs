@@ -207,6 +207,105 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[ignore = "requires DDNET_SERVER"]
+    fn late_dummy_rcon_and_address_lists() -> Result<()> {
+        for seven in [false, true] {
+            let pw = uuid::Uuid::new_v4().simple().to_string();
+            let key = if seven {
+                format!("sv_rcon_helper_password {pw}")
+            } else {
+                format!("auth_add pilot helper {pw}")
+            };
+            // The test server replaces autoexec_server.cfg; restore DDNet's
+            // explicit helper permission for logout, leaving shutdown restricted.
+            let (_server, addr) = crate::test_server::start_with(&[
+                "sv_sixup 1",
+                "access_level logout helper",
+                &key,
+            ])?;
+            let silent = UdpSocket::bind("127.0.0.1:0")?;
+            silent.set_nonblocking(true)?;
+            let unused = silent.local_addr()?;
+            let list = if seven {
+                format!("tw-0.7+udp://{addr},tw-0.7+udp://{unused}")
+            } else {
+                format!("{unused},{addr}")
+            };
+            let mut a = app();
+            a.command("bindaddr 127.0.0.1")?;
+            a.command(&format!(
+                "connect ws://[::1],[::1],{list},ddnet-20+wss://ignored"
+            ))?;
+            poll(&mut a, "online", |a| {
+                a.active_client().state() == State::Online
+            })?;
+            assert_eq!(a.active_client().server_address(), Some(addr));
+            let mut buf = [0; 1400];
+            if !seven {
+                let (n, from) = silent.recv_from(&mut buf)?;
+                assert_eq!(from.port(), a.active_client().local_port().unwrap());
+                assert_eq!(&buf[..n], b"\x10\0\0\x01TKEN\xff\xff\xff\xff");
+            }
+            let auth = if seven {
+                format!("rcon_auth {pw}")
+            } else {
+                format!("rcon_login pilot {pw}")
+            };
+            a.command("rcon_auth incorrect")?;
+            poll(&mut a, "rejected login", |a| {
+                a.active_client()
+                    .rcon
+                    .lines
+                    .iter()
+                    .any(|s| s.starts_with("Wrong password"))
+            })?;
+            assert!(!a.active_client().rcon.authenticated);
+            a.command(&auth)?;
+            poll(&mut a, "helper", |a| a.active_client().rcon.authenticated)?;
+            a.command("dummy_connect")?;
+            poll(&mut a, "late helper", |a| {
+                a.dummy.as_ref().is_some_and(|d| {
+                    d.client.state() == State::Online
+                        && d.client.rcon.authenticated
+                        && d.client.rcon.commands.contains_key("logout")
+                })
+            })?;
+            let d = &a.dummy.as_ref().unwrap().client;
+            assert_eq!(d.server_address(), Some(addr));
+            assert!(!d.rcon.commands.contains_key("shutdown"));
+            a.command("cl_dummy 1")?;
+            a.command("rcon logout")?;
+            poll(&mut a, "logout", |a| !a.active_client().rcon.authenticated)?;
+            a.command("cl_dummy 0")?;
+            assert!(a.active_client().rcon.authenticated);
+            a.command("reconnect")?;
+            poll(&mut a, "reconnect", |a| {
+                a.active_client().state() == State::Online
+            })?;
+            assert_eq!(a.active_client().server_address(), Some(addr));
+            assert!(!a.active_client().rcon.authenticated);
+            assert_eq!(
+                silent.recv_from(&mut buf).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            a.command(&auth)?;
+            poll(&mut a, "second login", |a| {
+                a.active_client().rcon.authenticated
+            })?;
+            a.command("rcon logout")?;
+            poll(&mut a, "logout before dummy", |a| {
+                !a.active_client().rcon.authenticated
+            })?;
+            a.command("dummy_connect")?;
+            poll(&mut a, "unauthenticated dummy", |a| {
+                a.dummy.as_ref().is_some_and(|d| d.client.snapshots > 8)
+            })?;
+            assert!(!a.dummy.as_ref().unwrap().client.rcon.authenticated);
+        }
+        Ok(())
+    }
+
     fn original(seven: bool) -> Result<()> {
         let pw = uuid::Uuid::new_v4().simple().to_string();
         let key = if seven {

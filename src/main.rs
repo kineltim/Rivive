@@ -35,24 +35,53 @@ fn resolve(address: &str, bind: &rivive::UdpBinding) -> Result<SocketAddr> {
     } else {
         address
     };
+    ensure!(!s.is_empty() && !s.contains("://"), "unsupported address");
     if let Some(ip) = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         return Ok(SocketAddr::new(IpAddr::V6(ip.parse()?), 8303));
     }
     if let Ok(ip) = s.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, 8303));
     }
-    let addrs = if s.contains(':') {
+    let mut addrs = if s.contains(':') {
         s.to_socket_addrs()?
     } else {
         (s, 8303).to_socket_addrs()?
     };
-    let mut addrs = addrs.filter(|a| bind.supports(a.ip()));
-    let first = addrs.next().context("no server address matches bindaddr")?;
-    Ok(if first.is_ipv4() {
-        first
-    } else {
-        addrs.find(SocketAddr::is_ipv4).unwrap_or(first)
-    })
+    addrs
+        .find(|a| bind.supports(a.ip()))
+        .context("no server address matches bindaddr")
+}
+fn resolve_all(address: &str, bind: &rivive::UdpBinding) -> Result<Vec<(SocketAddr, bool)>> {
+    let mut peers = Vec::new();
+    for part in address.split(',').map(str::trim) {
+        let Some(peer) = usable_address(part, bind) else {
+            continue;
+        };
+        peers.push((peer, part.starts_with("tw-0.7+udp://")));
+        if peers.len() == 16 {
+            break;
+        }
+    }
+    ensure!(
+        !peers.is_empty(),
+        "no usable UDP server address matches bindaddr"
+    );
+    Ok(peers)
+}
+fn usable_address(part: &str, bind: &rivive::UdpBinding) -> Option<SocketAddr> {
+    let mut peer = resolve(part, bind).ok()?;
+    let ip = peer.ip().to_canonical();
+    if !bind.supports(peer.ip())
+        || ip.is_multicast()
+        || ip.is_unspecified()
+        || ip == std::net::Ipv4Addr::BROADCAST
+    {
+        return None;
+    }
+    if peer.port() == 0 {
+        peer.set_port(8303);
+    }
+    Some(peer)
 }
 #[test]
 fn udp_urls_resolve_only_the_host_and_port() -> Result<()> {
@@ -69,6 +98,24 @@ fn udp_urls_resolve_only_the_host_and_port() -> Result<()> {
     for bad in ["tw-0.7+udp:///empty", "tw-0.6+udp://a@b@127.0.0.1"] {
         assert!(resolve(bad, &bind).is_err());
     }
+    Ok(())
+}
+#[test]
+fn mixed_udp_lists_keep_supported_order_and_limit() -> Result<()> {
+    let bind = rivive::UdpBinding::new("127.0.0.1", 0)?;
+    let list = resolve_all(
+        "ws://ignored, [::1], tw-0.7+udp://127.0.0.1:0, ddnet-20+wss://ignored,127.0.0.2:8304",
+        &bind,
+    )?;
+    assert_eq!(
+        list,
+        [
+            ("127.0.0.1:8303".parse()?, true),
+            ("127.0.0.2:8304".parse()?, false)
+        ]
+    );
+    assert_eq!(resolve_all(&"127.0.0.1,".repeat(17), &bind)?.len(), 16);
+    assert!(resolve_all("ws://ignored,wss://ignored,::1,0.0.0.0,224.0.0.1", &bind).is_err());
     Ok(())
 }
 fn main() -> Result<()> {
@@ -209,9 +256,7 @@ fn main() -> Result<()> {
         }
     }
     config.bind = rivive::UdpBinding::new(&bindaddr, port)?;
-    config.sixup = server
-        .as_deref()
-        .is_some_and(|addr| addr.trim().starts_with("tw-0.7+udp://"));
+
     ensure!(
         demo.is_none() || (server.is_none() && !info),
         "choose demo or server"
@@ -260,11 +305,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if info {
-        let addr = resolve(
+        let peers = resolve_all(
             &server.context("--info requires a server address")?,
             &config.bind,
         )?;
-        let (info, ping) = config.bind.query_server(addr, config.sixup)?;
+        let (info, ping) = config.bind.query_server(peers[0].0, peers[0].1)?;
         println!(
             "{:?}  {:?}  {:?}  {:?}  {} / {} players  {} / {} clients  password={}  {} ms",
             info.name,
@@ -297,15 +342,15 @@ fn main() -> Result<()> {
         headless && frames != Some(0),
         "frame count must be positive"
     );
-    let addr = resolve(
+    let peers = resolve_all(
         &server.context("provide a server address for headless mode")?,
         &config.bind,
     )?;
-    let mut client = Client::connect(addr, config)?;
+    let mut client = Client::connect_many(&peers, config)?;
     let mut state = State::Connecting;
     let mut last = Instant::now();
     let mut count = 0;
-    println!("Connecting to {addr}");
+    println!("Connecting to {} UDP endpoint(s)", peers.len());
     loop {
         client.update(&Input::default())?;
         if let Some(change) = client.take_server_transition() {

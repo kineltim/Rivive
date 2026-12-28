@@ -101,13 +101,15 @@ impl Dialog {
             k.edit(&mut self.name, 185, &mut self.selected);
             c.outlined(tr("New name:", "Новое имя:"), 200., 397., 22, WHITE);
             c.rounded(Rect::new(368., 374., 456., 29.), 4., WHITE.with_alpha(0.4));
-            let (line, offset) = c.visible_input(&self.name, self.name.len(), 15, 447.);
-            if self.selected {
-                c.draw_rectangle(372., 378., offset, 21., BLUE);
-            } else if c.start.elapsed().as_millis() % 1000 < 650 {
-                c.draw_rectangle(372. + offset, 378., 1., 21., WHITE);
+            if !k.draw_ime_tail(c, &self.name, self.selected, (372., 395., 447.), 15) {
+                let (line, offset) = c.visible_input(&self.name, self.name.len(), 15, 447.);
+                if self.selected {
+                    c.draw_rectangle(372., 378., offset, 21., BLUE);
+                } else if c.start.elapsed().as_millis() % 1000 < 650 {
+                    c.draw_rectangle(372. + offset, 378., 1., 21., WHITE);
+                }
+                c.outlined(line, 372., 395., 15, WHITE);
             }
-            c.outlined(line, 372., 395., 15, WHITE);
         } else {
             let file = self.path.file_name().unwrap_or_default().to_string_lossy();
             let msg = if self.folder && app.locale.is_russian() {

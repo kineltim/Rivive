@@ -108,6 +108,11 @@ impl Controls {
                 4.,
                 WHITE.with_alpha(if r.contains(m) { 0.6 } else { 0.4 }),
             );
+            if p.focus == field
+                && k.draw_ime_tail(c, value, p.select, (r.x + 4., r.y + 18., r.w - 10.), 16)
+            {
+                continue;
+            }
             let (s, width) = c.visible_input(value, value.len(), 16, r.w - 10.);
             if p.focus == field {
                 if p.select {

@@ -62,6 +62,19 @@ impl Background {
         self.choices.dedup();
     }
 
+    pub(super) fn cycle(&mut self, maps: Option<&Path>, draft: &mut String, step: isize) {
+        if self.choices.is_empty() || !self.choices.contains(draft) {
+            self.scan(maps);
+        }
+        let current = self
+            .choices
+            .iter()
+            .position(|name| name == draft)
+            .unwrap_or_default();
+        let next = (current as isize + step).rem_euclid(self.choices.len() as isize) as usize;
+        draft.clone_from(&self.choices[next]);
+    }
+
     pub(in crate::desktop) fn prepare(
         &mut self,
         canvas: &Canvas,
@@ -70,6 +83,7 @@ impl Background {
         if !self.dirty {
             return Ok(());
         }
+        self.choices.clear();
         self.dirty = false;
         self.scene = None;
         if self.name.is_empty() || self.name == CURRENT {
@@ -97,55 +111,6 @@ impl Background {
             current
         } else {
             self.scene.as_ref()
-        }
-    }
-}
-
-impl App {
-    pub(super) fn background_buttons(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.locale);
-        let bg = &mut self.entity_background;
-        if bg.choices.is_empty() {
-            bg.scan(self.config.maps.as_deref());
-        }
-        text(
-            c,
-            tr("Entity background", "Фон тайлов"),
-            58.,
-            141.,
-            17,
-            WHITE,
-        );
-        let label = match bg.name.as_str() {
-            "" => tr("Solid color", "Сплошной цвет"),
-            CURRENT => tr("Current map", "Текущая карта"),
-            name => name,
-        };
-        center(c, &fit(c, label, 305., 17), 430., 141., 17, MINT);
-        for (x, step, label) in [(224., -1, "‹"), (596., 1, "›")] {
-            if button(&self.keys, c, Rect::new(x, 113., 40., 42.), label, m, false) {
-                let i = bg
-                    .choices
-                    .iter()
-                    .position(|v| v == &bg.name)
-                    .unwrap_or_default();
-                let next = (i as isize + step).rem_euclid(bg.choices.len() as isize) as usize;
-                bg.name.clone_from(&bg.choices[next]);
-                bg.dirty = true;
-                self.settings.error.clear();
-            }
-        }
-        if button(
-            &self.keys,
-            c,
-            Rect::new(646., 113., 130., 42.),
-            tr("Refresh", "Обновить"),
-            m,
-            false,
-        ) {
-            bg.scan(self.config.maps.as_deref());
-            bg.dirty = true;
-            self.settings.error.clear();
         }
     }
 }

@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 test -x "$binary" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
 export fixture="$(realpath tests/fixtures/ddnet7_81a2cb137.demo)"
@@ -12,6 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
@@ -29,9 +31,14 @@ for attempt in {1..100}; do
 done
 test -n "$win" || { cat game.log; exit 1; }
 xdotool windowfocus "$win"
+source "$gui_ready"
+if test "${RIVIVE_GAMESCOPE:-0}" != 1; then
+    xdotool windowmove "$win" 0 0 windowsize "$win" 1280 800
+    wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
+fi
 sleep 1.4
 press() { xdotool key "$1"; sleep .25; }
-click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .15; xdotool click 1; sleep .2; }
+click() { menu_click "$1" "$2"; }
 console() { xdotool type --delay 35 -- "$1"; press Return; }
 press period
 press Escape
@@ -53,7 +60,7 @@ grep -hqE 'cl_demo_keyboard_shortcuts +0$' data/rivive/dumps/local_*.txt
 grep -hE '^demo 3[.]48/6[.]96 .*paused$' data/rivive/dumps/local_*.txt
 press F1
 click 813 753
-xdotool mousemove --window "$win" 220 100
+menu_move 220 100
 sleep .3
 # Headless Gamescope presents Vulkan frames outside the X11 pixmap.
 if test "${RIVIVE_GAMESCOPE:-0}" != 1; then
@@ -135,6 +142,6 @@ GUI
 if test "${RIVIVE_GAMESCOPE:-0}" = 1; then
     timeout -k 3s 90s gamescope --backend headless -W 1440 -H 900 -w 1440 -h 900 -r 120 -- bash window.sh "$binary"
 else
-    timeout -k 3s 90s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash window.sh "$binary"
+    timeout -k 3s 90s xvfb-run -n "${XVFB_SERVER:-276}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash window.sh "$binary"
 fi
 test -f passed

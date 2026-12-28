@@ -27,7 +27,7 @@ pub use client::{
     ServerText, ServerTransition, SoundEvent, Split, State, TeamSave, TeeColors, ViewInfo, Vote,
 };
 pub use physics::{BeamFrame, HookPath, Pose, PredictionOptions, Projectile};
-pub use transport::{ConnectionSettings, NetworkLog, NetworkStats};
+pub use transport::{ConnectionSettings, Endpoint, NetworkLog, NetworkStats};
 
 pub mod map_art {
     use crate::map::PhysicsLayer;

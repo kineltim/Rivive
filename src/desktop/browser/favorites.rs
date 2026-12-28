@@ -40,6 +40,11 @@ impl Favorites {
     pub fn contains(&self, a: &SocketAddr) -> bool {
         self.index.contains_key(a)
     }
+    pub fn allows_ping(&self, entry: &Entry) -> bool {
+        self.saved
+            .iter()
+            .any(|g| g.allow_ping && entry.all_addresses().any(|a| g.peers.contains_key(a)))
+    }
     pub(super) fn preferred(&self, entry: &Entry) -> Option<(SocketAddr, bool)> {
         entry
             .all_addresses()
@@ -210,6 +215,16 @@ impl Favorites {
 }
 
 impl Browser {
+    pub fn toggle_favorite_ping(&mut self, id: usize) {
+        let entry = &self.entries[id];
+        let allow = !self.favorites.allows_ping(entry);
+        for group in &mut self.favorites.saved {
+            if entry.all_addresses().any(|a| group.peers.contains_key(a)) {
+                group.allow_ping = allow;
+            }
+        }
+        self.cancel_probes();
+    }
     // Only explicitly opted-in favorites missing from the public list
     // receive a direct request, and only while opening the favorites view.
     pub fn cancel_probes(&mut self) {
@@ -317,6 +332,29 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn favorite_ping_permission_is_explicit_and_scoped_to_the_group() -> Result<()> {
+        let mut b = Browser {
+        entries: parse(br#"{"servers":[
+          {"addresses":["tw-0.6+udp://127.0.0.1:8303","tw-0.7+udp://[::1]:8304"],"info":{"name":"Dual"}},
+          {"addresses":["tw-0.6+udp://127.0.0.1:8305"],"info":{"name":"Other"}}]}"#)?,
+        ..Default::default()
+        };
+        b.favorite(0);
+        b.favorite(1);
+        assert!(b.favorites.missing(&[]).is_empty());
+        b.toggle_favorite_ping(0);
+        assert!(b.favorites.allows_ping(&b.entries[0]));
+        assert!(!b.favorites.allows_ping(&b.entries[1]));
+        let mut v = json!({});
+        b.favorites.save(&mut v);
+        b.favorites.load(&v);
+        assert_eq!(b.favorites.missing(&[]).len(), 1);
+        b.toggle_favorite_ping(0);
+        assert!(b.favorites.missing(&[]).is_empty());
+        assert!(b.entries.iter().all(|s| s.starred(&b.favorites)));
+        Ok(())
+    }
     #[test]
     fn groups_defer_merge_remove_and_restore() -> Result<()> {
         let mut f = Favorites::default();

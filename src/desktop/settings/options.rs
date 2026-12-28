@@ -206,22 +206,20 @@ options! {
 }
 
 impl Options {
-    pub fn sound(&self, id: i32) -> bool {
-        match id {
+    pub fn sound(&self, event: &rivive::SoundEvent, race_sounds: bool) -> bool {
+        let race_world = race_sounds && event.position.is_some();
+        match event.id {
             32..=34 => true, // channel-specific filtering happens before enqueue
-            0 => self.snd_game != 0 && self.snd_gun != 0,
-            12 => self.snd_game != 0 && self.snd_long_pain != 0,
+            0 if race_world => self.snd_game != 0 && self.snd_gun != 0,
+            12 if race_world => self.snd_game != 0 && self.snd_long_pain != 0,
             _ => self.snd_game != 0,
         }
     }
-    pub fn rate(&self, active: bool, playing: bool, render: i32) -> i32 {
-        if !active {
-            return self.cl_refresh_rate_inactive;
-        }
-        let render = if playing { render } else { 60 };
-        match (self.cl_refresh_rate, render) {
-            (0, r) | (r, 0) => r,
-            (update, r) => update.min(r),
+    pub fn update_rate(&self, active: bool) -> i32 {
+        if !active && self.cl_refresh_rate_inactive != 0 {
+            self.cl_refresh_rate_inactive
+        } else {
+            self.cl_refresh_rate
         }
     }
 }

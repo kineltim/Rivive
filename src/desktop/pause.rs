@@ -1,14 +1,11 @@
 //! Live in-game menu. Keep the network and game clock running while open.
-use super::{
-    ui::{button, center, fit, text},
-    *,
-};
+use super::{ui::fit, *};
 
 #[derive(Default)]
 pub(super) struct Panel {
     tab: Tab,
+    pub(super) direct_settings: bool,
     page: usize,
-    pub(super) child: bool,
     message: String,
 }
 
@@ -20,11 +17,7 @@ enum Tab {
     Server,
     Ghosts,
     Vote,
-    Shortcuts,
     Players,
-    Prediction,
-    Camera,
-    Video,
 }
 #[derive(Clone, Copy)]
 enum MenuAction {
@@ -42,11 +35,6 @@ enum MenuAction {
     TogglePause,
     Dummy,
     Record,
-    Controls,
-    Sound,
-    Hud,
-    Vote,
-    Server,
     Follow(i32),
     Player(i32, PlayerAction),
 }
@@ -106,80 +94,6 @@ fn client_team_button_blocks(
         locale,
     )
 }
-struct Row {
-    key: &'static str,
-    label: &'static str,
-    value: i32,
-    min: i32,
-    max: i32,
-    step: i32,
-}
-impl Row {
-    fn new(
-        key: &'static str,
-        label: &'static str,
-        value: i32,
-        min: i32,
-        max: i32,
-        step: i32,
-    ) -> Self {
-        Self {
-            key,
-            label,
-            value,
-            min,
-            max,
-            step,
-        }
-    }
-    fn switch(key: &'static str, label: &'static str, value: bool) -> Self {
-        Self::new(key, label, i32::from(value), 0, 1, 1)
-    }
-    fn display(&self, locale: crate::desktop::Locale) -> String {
-        let tr = language(locale);
-        match (self.key, self.value) {
-            ("cl_antiping_players", n) => [
-                tr("Off", "Выкл"),
-                tr("Always", "Всегда"),
-                tr("Contact", "Контакт"),
-                tr("+ Frozen", "+ Заморозка"),
-            ][n as usize]
-                .into(),
-            ("gfx_refresh_rate", 0) => tr("Unlimited", "Без лимита").into(),
-            ("cl_hud_scale" | "inp_mousesens" | "cl_antiping_percent", n) => format!("{n}%"),
-            ("cl_smooth_zoom_time" | "cl_antiping_limit" | "cl_prediction_margin", n) => {
-                format!("{n} {}", tr("ms", "мс"))
-            }
-            (_, n) if self.max == 1 => if n != 0 {
-                tr("On", "Вкл")
-            } else {
-                tr("Off", "Выкл")
-            }
-            .into(),
-            (_, n) => n.to_string(),
-        }
-    }
-    fn next(&self, sign: i32, fine: bool) -> i32 {
-        if self.max == 1 {
-            return 1 - self.value;
-        }
-        if self.key == "gfx_refresh_rate" && !fine {
-            let rates = [
-                0, 60, 90, 120, 144, 165, 180, 240, 300, 360, 480, 500, 1000, 2000, 4000, 10000,
-            ];
-            return if sign > 0 {
-                *rates.iter().find(|&&n| n > self.value).unwrap_or(&0)
-            } else {
-                *rates
-                    .iter()
-                    .rev()
-                    .find(|&&n| n < self.value)
-                    .unwrap_or(&10000)
-            };
-        }
-        (self.value + sign * if fine { 1 } else { self.step }).clamp(self.min, self.max)
-    }
-}
 fn team_status(
     info: &[i32],
     rules: rivive::map::TeamSettings,
@@ -191,7 +105,7 @@ fn team_status(
     if *version < 10 || flags & (1 << 9) == 0 {
         return None;
     }
-    let tr = language(locale);
+    let tr = locale.in_context("Team status");
     let mut status = match rules.mode {
         0 => tr("forbidden", "запрещены"),
         1 if !rules.solo => tr("allowed", "разрешены"),
@@ -208,6 +122,7 @@ fn team_status(
         };
         let min = size(3, rules.minimum);
         let max = size(4, rules.maximum);
+        let tr = locale.in_context("Team size");
         let mut limits = Vec::new();
         if min != 2 {
             limits.push(format!("{} {min}", tr("minimum", "минимум")));
@@ -246,31 +161,38 @@ fn team_status_uses_versioned_server_limits_and_map_defaults() {
     );
 }
 impl App {
+    pub(super) fn pause_shortcuts(&mut self) {
+        if self.keys.overlay_open() || self.controls.chat.is_some() || self.client.is_none() {
+            return;
+        }
+        if self.keys.hit(Action::GhostMenu) && self.prepare_ghost_panel() {
+            self.pause.tab = Tab::Ghosts;
+        } else if self.keys.hit(Action::Voting)
+            && self.active_client().playback().is_none()
+            && self.active_client().state() == State::Online
+        {
+            self.prepare_vote_panel();
+            self.pause.tab = Tab::Vote;
+        } else {
+            return;
+        }
+        self.pause.page = 0;
+        self.pause.message.clear();
+        self.keys.game_menu = true;
+    }
     pub(super) fn pause_input(&mut self) {
         if self.client.is_none() {
             self.keys.game_menu = false;
-            self.pause.child = false;
             return;
         }
-        if self.keys.game_menu
-            && (self.start_settings || self.flag_picker.is_some() || self.skin_picker.is_some())
-        {
+        if self.keys.game_menu && (self.start_settings || self.flag_picker.is_some()) {
             return;
         }
         if self.keys.game_menu
             && self.pause.tab == Tab::Browser
             && self.keys.pressed(KeyCode::Escape)
-            && (self.browser.filter_field.is_some()
-                || self.browser.details.is_some()
-                || self.browser.groups.open
-                || self.browser.pages.contacts.open)
+            && self.browser.pages.contacts.confirm.is_some()
         {
-            return;
-        }
-        if self.pause.child && !self.keys.overlay_open() {
-            self.pause.child = false;
-            self.keys.game_menu = true;
-            self.keys.reset();
             return;
         }
         if !self.keys.pressed(KeyCode::Escape)
@@ -292,8 +214,7 @@ impl App {
         if self.keys.game_menu || !self.keys.overlay_open() {
             if self.keys.game_menu && self.pause.tab == Tab::Browser {
                 self.browser.cancel_probes();
-                self.browser.close_tools();
-                self.browser.groups.open = false;
+                self.browser.clear_focus();
             }
             self.keys.game_menu = !self.keys.game_menu;
             self.pause.tab = Tab::Game;
@@ -302,203 +223,6 @@ impl App {
             self.controls.release();
             self.keys.reset();
             self.keys.released = false;
-        }
-    }
-    fn pause_rows(&self) -> Vec<Row> {
-        let tr = language(self.locale);
-        let prediction = self.config.prediction_options;
-        let option = |key| prediction.get(key).unwrap();
-        let k = &self.keys.camera;
-        match self.pause.tab {
-            Tab::Prediction => vec![
-                Row::switch(
-                    "cl_predict",
-                    tr("Local movement prediction", "Предсказание движения"),
-                    option("cl_predict") != 0,
-                ),
-                Row::switch(
-                    "cl_antiping",
-                    tr("AntiPing", "Антипинг"),
-                    option("cl_antiping") != 0,
-                ),
-                Row::new(
-                    "cl_antiping_players",
-                    tr("Other players", "Другие игроки"),
-                    option("cl_antiping_players"),
-                    0,
-                    3,
-                    1,
-                ),
-                Row::switch(
-                    "cl_antiping_preinput",
-                    tr("Early player inputs", "Ранний ввод игроков"),
-                    self.config.preinput,
-                ),
-                Row::switch(
-                    "cl_antiping_weapons",
-                    tr("Weapon prediction", "Предсказание оружия"),
-                    self.config.predict_weapons,
-                ),
-                Row::switch(
-                    "cl_antiping_grenade",
-                    tr("Projectiles", "Снаряды"),
-                    option("cl_antiping_grenade") != 0,
-                ),
-                Row::switch(
-                    "cl_antiping_gunfire",
-                    tr("Local firing effects", "Эффекты выстрела"),
-                    option("cl_antiping_gunfire") != 0,
-                ),
-                Row::new(
-                    "cl_antiping_percent",
-                    tr("Prediction amount", "Доля предсказания"),
-                    option("cl_antiping_percent"),
-                    0,
-                    100,
-                    5,
-                ),
-                Row::new(
-                    "cl_antiping_limit",
-                    tr("Extra delay (overrides %)", "Задержка вместо процентов"),
-                    option("cl_antiping_limit"),
-                    0,
-                    500,
-                    10,
-                ),
-                Row::switch(
-                    "cl_antiping_smooth",
-                    tr("Smooth player corrections", "Сглаживание игроков"),
-                    option("cl_antiping_smooth") != 0,
-                ),
-                Row::new(
-                    "cl_prediction_margin",
-                    tr("Prediction margin", "Запас времени ввода"),
-                    option("cl_prediction_margin"),
-                    1,
-                    300,
-                    5,
-                ),
-            ],
-            Tab::Camera => vec![
-                Row::new(
-                    "zoom",
-                    tr("Zoom level · lower is farther", "Масштаб · меньше — дальше"),
-                    camera::level(self.zoom).round() as i32,
-                    -4,
-                    24,
-                    1,
-                ),
-                Row::new(
-                    "cl_default_zoom",
-                    tr("Default zoom", "Базовый масштаб"),
-                    k.cl_default_zoom,
-                    0,
-                    20,
-                    1,
-                ),
-                Row::new(
-                    "cl_smooth_zoom_time",
-                    tr("Zoom transition", "Плавность масштаба"),
-                    k.cl_smooth_zoom_time,
-                    0,
-                    5000,
-                    50,
-                ),
-                Row::switch(
-                    "cl_dyncam",
-                    tr("Dynamic camera", "Динамическая камера"),
-                    k.cl_dyncam != 0,
-                ),
-                Row::switch(
-                    "cl_spec_auto_sync",
-                    tr("Use followed player's camera", "Камера наблюдаемого игрока"),
-                    k.cl_spec_auto_sync != 0,
-                ),
-                Row::switch(
-                    "cl_spec_cursor",
-                    tr(
-                        "Show followed player's cursor",
-                        "Прицел наблюдаемого игрока",
-                    ),
-                    k.cl_spec_cursor != 0,
-                ),
-                Row::switch(
-                    "cl_spectator_mouseclicks",
-                    tr("Switch target with mouse", "Смена цели мышью"),
-                    k.cl_spectator_mouseclicks != 0,
-                ),
-                Row::new(
-                    "inp_mousesens",
-                    tr("Mouse sensitivity", "Чувствительность мыши"),
-                    (self.keys.sensitivity * 100.).round() as i32,
-                    1,
-                    input::MOUSE_SENS_MAX,
-                    1,
-                ),
-            ],
-            _ => vec![
-                Row::new(
-                    "gfx_refresh_rate",
-                    tr("Frame limit", "Ограничение FPS"),
-                    k.gfx_refresh_rate,
-                    0,
-                    10000,
-                    1,
-                ),
-                Row::switch(
-                    "gfx_vsync",
-                    tr("Vertical sync", "Вертикальная синхронизация"),
-                    k.gfx_vsync != 0,
-                ),
-                Row::new(
-                    "cl_hud_scale",
-                    tr("HUD scale", "Размер HUD"),
-                    k.cl_hud_scale,
-                    75,
-                    200,
-                    5,
-                ),
-                Row::switch(
-                    "cl_showhud_ddrace",
-                    tr("DDRace indicators", "Иконки DDRace"),
-                    self.hud.cl_showhud_ddrace != 0,
-                ),
-                Row::switch(
-                    "cl_showhud_jumps_indicator",
-                    tr("Jumps", "Прыжки"),
-                    self.hud.cl_showhud_jumps_indicator != 0,
-                ),
-                Row::switch(
-                    "cl_showhud_player_position",
-                    tr("Tile coordinates", "Координаты в тайлах"),
-                    self.hud.cl_showhud_player_position != 0,
-                ),
-                Row::switch(
-                    "cl_showhud_player_speed",
-                    tr("Speed in tiles/s", "Скорость в тайлах/с"),
-                    self.hud.cl_showhud_player_speed != 0,
-                ),
-                Row::switch(
-                    "cl_showhud_player_angle",
-                    tr("Aim angle", "Угол прицела"),
-                    self.hud.cl_showhud_player_angle != 0,
-                ),
-                Row::switch(
-                    "cl_showhud_dummy_actions",
-                    tr("Dummy actions", "Действия Dummy"),
-                    self.hud.cl_showhud_dummy_actions != 0,
-                ),
-                Row::switch(
-                    "cl_showfps",
-                    tr("FPS counter", "Счётчик FPS"),
-                    self.hud.cl_showfps != 0,
-                ),
-                Row::switch(
-                    "cl_showpred",
-                    tr("Prediction time", "Время предсказания"),
-                    self.hud.cl_showpred != 0,
-                ),
-            ],
         }
     }
     fn leave_menu(&mut self) {
@@ -632,16 +356,6 @@ impl App {
             Record => {
                 let recording = self.client.as_ref().is_some_and(|c| c.recording());
                 self.command(if recording { "stoprecord" } else { "record" })?;
-            }
-            Controls | Sound | Hud | Vote | Server => {
-                self.leave_menu();
-                self.pause.child = true;
-                match action {
-                    Controls => self.open_controls(),
-                    Sound => self.toggle_sound_panel(),
-                    Hud => self.keys.hud_open = true,
-                    _ => self.open_vote_panel(matches!(action, Server)),
-                }
             }
         }
         Ok(())
@@ -780,53 +494,6 @@ impl App {
             self.classic_buttons(observer, watching, &blocks, |x, w, label, cmd, disabled| {
                 item(left + x, w, label, cmd, disabled)
             });
-        } else if self.pause.tab == Tab::Shortcuts {
-            item(
-                left,
-                140.,
-                if observer {
-                    tr("Join game", "Войти в игру")
-                } else {
-                    tr("Spectators", "В зрители")
-                },
-                ChangeTeam,
-                blocks.join.as_deref(),
-            );
-            if observer {
-                item(
-                    left + 146.,
-                    140.,
-                    tr("Free view", "Своб. камера"),
-                    Follow(-1),
-                    None,
-                );
-            } else {
-                item(
-                    left + 146.,
-                    140.,
-                    if watching {
-                        tr("Return", "Вернуться")
-                    } else {
-                        tr("Spectate", "Наблюдать")
-                    },
-                    Spectate,
-                    None,
-                );
-            }
-            let lock = if !watching {
-                tr("Pause", "Пауза")
-            } else if self.controls.spec_lock {
-                tr("Unlock view", "Отпустить")
-            } else {
-                tr("Lock view", "Закрепить")
-            };
-            item(
-                left + 292.,
-                125.,
-                lock,
-                if watching { LockView } else { TogglePause },
-                None,
-            );
         } else if watching {
             item(
                 left,
@@ -835,10 +502,28 @@ impl App {
                 if observer { ChangeTeam } else { TogglePause },
                 blocks.join.as_deref(),
             );
+            if observer {
+                item(
+                    left + 194.,
+                    108.,
+                    tr("Free view", "Свободно"),
+                    Follow(-1),
+                    None,
+                );
+            } else {
+                item(left + 194., 108., tr("Return", "Вернуться"), Spectate, None);
+            }
+            let lock = if self.controls.spec_lock {
+                tr("Unlock view", "Отпустить")
+            } else {
+                tr("Lock view", "Закрепить")
+            };
+            item(left + 308., 120., lock, LockView, None);
         } else {
             item(left, 144., tr("Spectate", "Наблюдать"), ChangeTeam, None);
             item(left + 150., 78., tr("Kill", "Умереть"), Kill, None);
             item(left + 234., 78., tr("Pause", "Пауза"), TogglePause, None);
+            item(left + 318., 110., tr("Watch", "Наблюдать"), Spectate, None);
         }
         item(
             right - 528.,
@@ -869,7 +554,7 @@ impl App {
             Disconnect,
             None,
         );
-        if (observer || watching) && !client.classic7() && self.pause.tab != Tab::Shortcuts {
+        if (observer || watching) && !client.classic7() {
             let b = Rect::new(left + 150., 53., 38., 30.);
             let hot = b.contains(m);
             let enabled = self.keys.camera.cl_spec_auto_sync != 0;
@@ -927,104 +612,6 @@ impl App {
                     action = Some(AutoCamera);
                 }
             }
-        }
-        action
-    }
-
-    fn shortcuts_page(
-        &mut self,
-        renderer: &Renderer,
-        m: Vec2,
-        observer: bool,
-        watching: bool,
-    ) -> Option<MenuAction> {
-        use MenuAction::*;
-        let tr = language(self.locale);
-        let c = &renderer.canvas;
-        let mut action = self.game_page(c, m, observer, watching);
-        let mut item = |r: Rect, label: &str, cmd| {
-            if button(&self.keys, c, r, label, m, false) {
-                action = Some(cmd);
-            }
-        };
-
-        c.rounded(
-            Rect::new(23., 536., 565., 160.),
-            13.,
-            self.hud.menu_color(true),
-        );
-        let editing_dummy = self.dummy.as_ref().is_some_and(|d| d.active);
-        if renderer
-            .flags
-            .button(c, self, editing_dummy, Rect::new(268., 626., 58., 40.), m)
-        {
-            self.selected = false;
-            self.flag_picker = Some(country::Picker::new(self, &renderer.flags, editing_dummy));
-        }
-        let client = self.active_client();
-        let info = client.server_info.as_ref();
-        let name = info.map_or(tr("Server", "Сервер"), |v| v.name.as_str());
-        c.outlined(&fit(c, name, 520., 21), 43., 571., 21, WHITE);
-        let mut map = client.map_name.clone();
-        if let Some(info) = info {
-            map.push_str(&format!("     {}", info.game_type));
-        }
-        if let Some(s) = client.snapshot() {
-            let count = s.objects(PLAYER_INFO).count();
-            map.push_str(&format!("     {}  {count}", tr("Players", "Игроков")));
-            if let Some(id) = s.local_id() {
-                let p = vec2(67., 646.);
-                renderer.player_tee(
-                    (s, id, 1.),
-                    p,
-                    1.22,
-                    (m - p).to_angle(),
-                    Default::default(),
-                    0,
-                );
-                c.outlined(&fit(c, &s.name(id), 150., 19), 109., 644., 19, WHITE);
-                let ping = s.get(PLAYER_INFO, id).map_or(0, |p| p[4]);
-                text(
-                    c,
-                    &format!("{ping} ms     {} FPS", c.fps),
-                    109.,
-                    669.,
-                    15,
-                    WHITE.with_alpha(0.84),
-                );
-            }
-        }
-        text(c, &fit(c, &map, 520., 17), 43., 600., 17, WHITE);
-        item(
-            Rect::new(335., 627., 233., 43.),
-            tr("Server message", "Сообщение сервера"),
-            Server,
-        );
-        c.rounded(
-            Rect::new(599., 536., 402., 160.),
-            13.,
-            self.hud.menu_color(true),
-        );
-        c.outlined(tr("Settings", "Настройки"), 619., 571., 21, WHITE);
-        for (i, (label, cmd)) in [
-            (tr("Controls", "Управление"), Controls),
-            (tr("Sound", "Звук"), Sound),
-            (tr("HUD and chat", "Интерфейс и чат"), Hud),
-            (tr("All settings", "Все настройки"), Settings),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            item(
-                Rect::new(
-                    612. + (i % 2) as f32 * 191.,
-                    585. + (i / 2) as f32 * 50.,
-                    185.,
-                    43.,
-                ),
-                label,
-                cmd,
-            );
         }
         action
     }
@@ -1314,8 +901,10 @@ impl App {
             );
         }
         let lines = client
-            .motd
+            .map_description
             .lines()
+            .chain((!client.map_description.is_empty() && !client.motd.is_empty()).then_some(""))
+            .chain(client.motd.lines())
             .flat_map(|line| {
                 if line.is_empty() {
                     vec![""]
@@ -1328,7 +917,13 @@ impl App {
         let offset = self
             .pause
             .page
-            .saturating_add_signed((-self.keys.wheel * 3.) as isize)
+            .saturating_add_signed(
+                (-self.keys.wheel * 3.) as isize
+                    + isize::from(self.keys.pressed(KeyCode::ArrowDown))
+                    - isize::from(self.keys.pressed(KeyCode::ArrowUp))
+                    + 12 * (isize::from(self.keys.pressed(KeyCode::PageDown))
+                        - isize::from(self.keys.pressed(KeyCode::PageUp))),
+            )
             .min(max);
         for (i, line) in lines.into_iter().skip(offset).take(12).enumerate() {
             c.outlined(line, left + 14., 452. + i as f32 * 20., 19, WHITE);
@@ -1374,131 +969,14 @@ impl App {
         self.pause.page = offset;
     }
 
-    fn settings_page(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.locale);
-        let rows = self.pause_rows();
-        let height = rows.len() as f32 * 36.;
-        let top = (720. - height - 66.) * 0.5;
-        c.rounded(
-            Rect::new(176., top, 672., height + 66.),
-            12.,
-            self.hud.menu_color(true),
-        );
-        let mut hint = tr(
-            "Adjust with the mouse wheel. Hold Ctrl for smaller steps.",
-            "Меняйте значение колесом мыши. Для точной настройки удерживайте Ctrl.",
-        );
-        if self.pause.tab == Tab::Prediction
-            && self.config.prediction_options.get("cl_predict") == Some(0)
-        {
-            hint = tr(
-                "Enable movement prediction to use AntiPing.",
-                "Для антипинга включите предсказание движения.",
-            );
-        }
-        let mut setting = None;
-        for (i, r) in rows.into_iter().enumerate() {
-            let y = top + 12. + i as f32 * 36.;
-            let rect = Rect::new(188., y, 648., 34.);
-            let hot = rect.contains(m);
-            if hot {
-                hint = r.key;
-            }
-            if hot {
-                c.rounded(rect, 5., WHITE.with_alpha(0.15));
-            }
-            let mut delta = 0;
-            if r.max == 1 {
-                settings::check(
-                    c,
-                    Rect::new(196., y + 5., 630., 24.),
-                    r.label,
-                    r.value != 0,
-                    hot,
-                );
-                if hot && self.keys.clicked() {
-                    delta = 1;
-                }
-            } else {
-                c.outlined(&fit(c, r.label, 408., 16), 198., y + 23., 16, WHITE);
-                if button(
-                    &self.keys,
-                    c,
-                    Rect::new(618., y + 4., 32., 26.),
-                    "−",
-                    m,
-                    false,
-                ) {
-                    delta = -1;
-                }
-                if button(
-                    &self.keys,
-                    c,
-                    Rect::new(796., y + 4., 32., 26.),
-                    "+",
-                    m,
-                    false,
-                ) {
-                    delta = 1;
-                }
-                center(c, &r.display(self.locale), 723., y + 23., 16, WHITE);
-            }
-            if hot && self.keys.wheel != 0. {
-                delta = self.keys.wheel.signum() as i32;
-            }
-            if delta != 0 {
-                let fine =
-                    self.keys.down(KeyCode::ControlLeft) || self.keys.down(KeyCode::ControlRight);
-                setting = Some(format!("{} {}", r.key, r.next(delta, fine)));
-            }
-        }
-        if let Some(cmd) = setting {
-            self.pause.message = self
-                .command(&cmd)
-                .err()
-                .map(|e| e.to_string())
-                .unwrap_or_default();
-        }
-        c.draw_rectangle(196., top + height + 20., 632., 1., WHITE.with_alpha(0.22));
-        c.outlined(
-            &fit(c, hint, 632., 15),
-            196.,
-            top + height + 47.,
-            15,
-            WHITE.with_alpha(0.82),
-        );
-    }
     pub(super) fn draw_pause(&mut self, renderer: &Renderer) {
         let c = &renderer.canvas;
         let tr = language(self.locale);
         c.screen_layout();
-        if !matches!(
-            self.pause.tab,
-            Tab::Game | Tab::Browser | Tab::Players | Tab::Server | Tab::Ghosts | Tab::Vote
-        ) {
-            c.clear_background(BLACK.with_alpha(0.42));
-        }
-        let m = c.menu_layout(self.keys.cursor);
-        if let Some(mut picker) = self.flag_picker.take() {
-            if picker.show(self, renderer, m) {
-                self.flag_picker = Some(picker);
-            } else {
-                self.keys.reset();
-                self.selected = false;
-            }
-            c.screen_layout();
-            return;
-        }
-        if let Some(mut picker) = self.skin_picker.take() {
-            if picker.show(renderer, self, m) {
-                self.skin_picker = Some(picker);
-            } else {
-                self.keys.reset();
-                self.selected = false;
-            }
-            c.screen_layout();
-            return;
-        }
+        let mouse = c.menu_layout(self.keys.cursor);
+        let modal = self.pause.tab == Tab::Browser
+            && (self.flag_picker.is_some() || self.browser.pages.contacts.confirm.is_some());
+        let m = if modal { Vec2::splat(-10000.) } else { mouse };
         if self.start_settings {
             self.settings_menu(renderer, m);
             c.screen_layout();
@@ -1508,51 +986,7 @@ impl App {
         let observer = snap.is_some_and(|s| s.spectating());
         let watching = observer || snap.is_some_and(|s| s.spectator_view().is_some());
         let mut action = None;
-        if matches!(
-            self.pause.tab,
-            Tab::Shortcuts | Tab::Prediction | Tab::Camera | Tab::Video
-        ) {
-            let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
-            let mut x = 512. - edge;
-            for (w, label, tab) in [
-                (108., tr("Game", "Игра"), Some(Tab::Game)),
-                (108., tr("Players", "Игроки"), Some(Tab::Players)),
-                (132., tr("Call vote", "Голосование"), None),
-                (
-                    162.,
-                    tr("Shortcuts", "Быстрый доступ"),
-                    Some(Tab::Shortcuts),
-                ),
-                (120., tr("AntiPing", "Антипинг"), Some(Tab::Prediction)),
-                (108., tr("Camera", "Камера"), Some(Tab::Camera)),
-                (148., tr("Video & HUD", "Видео и HUD"), Some(Tab::Video)),
-            ] {
-                let r = Rect::new(x, 12., w, 29.);
-                let hot = r.contains(m);
-                c.rounded(
-                    r,
-                    8.,
-                    self.hud.menu_color(tab == Some(self.pause.tab) || hot),
-                );
-                let size = if c.width(label, 19) > w - 6. { 16 } else { 19 };
-                c.outlined(label, x + (w - c.width(label, size)) / 2., 33., size, WHITE);
-                x += w;
-                if hot && self.keys.clicked() {
-                    if let Some(tab) = tab {
-                        self.pause.tab = tab;
-                        self.pause.message.clear();
-                    } else {
-                        action = Some(MenuAction::Vote);
-                    }
-                }
-            }
-            let close = Rect::new(512. + edge - 100., 12., 100., 29.);
-            c.rounded(close, 8., self.hud.menu_color(close.contains(m)));
-            center(c, tr("Close", "Закрыть"), close.x + 50., 33., 18, WHITE);
-            if close.contains(m) && self.keys.clicked() || self.keys.enter() {
-                action = Some(MenuAction::Resume);
-            }
-        } else {
+        {
             let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
             let right = 512. + edge;
             let mut x = 512. - edge;
@@ -1596,13 +1030,13 @@ impl App {
                     && (tab != Tab::Ghosts || self.prepare_ghost_panel())
                 {
                     if tab == Tab::Vote {
-                        self.prepare_vote_panel(false);
+                        self.prepare_vote_panel();
                     }
                     self.pause.page = 0;
                     self.pause.message.clear();
                     self.pause.tab = tab;
                     if tab == Tab::Browser {
-                        self.browser.close_tools();
+                        self.browser.clear_focus();
                         if self.browser.entries.is_empty() {
                             self.browser.refresh();
                         }
@@ -1635,14 +1069,13 @@ impl App {
                             }
                         }
                         1 => action = Some(MenuAction::Settings),
-                        2 => self.confirm_switch(confirmation::Request::Editor),
+                        2 => {
+                            if let Err(err) = self.editor_command("editor", "") {
+                                self.notice = Some((err.to_string(), Instant::now()));
+                            }
+                        }
                         _ => self.confirm_switch(confirmation::Request::Demos),
                     }
-                } else if hot
-                    && i == 1
-                    && self.keys.button_pressed(winit::event::MouseButton::Right)
-                {
-                    self.pause.tab = Tab::Shortcuts;
                 }
             }
             if self.keys.enter()
@@ -1653,12 +1086,8 @@ impl App {
         }
         let page_action = match self.pause.tab {
             Tab::Game => self.game_page(c, m, observer, watching),
-            Tab::Shortcuts => self.shortcuts_page(renderer, m, observer, watching),
             Tab::Browser => {
-                ui::browser(renderer, self, m);
-                if self.keys.pressed(KeyCode::F2) {
-                    self.pause.tab = Tab::Game;
-                }
+                ui::browser(renderer, self, mouse);
                 None
             }
             Tab::Players => self.players_page(renderer, m, watching),
@@ -1681,10 +1110,6 @@ impl App {
                 self.server_page(renderer, m);
                 None
             }
-            _ => {
-                self.settings_page(c, m);
-                None
-            }
         };
         if !self.pause.message.is_empty() {
             let msg = fit(c, &self.pause.message, 895., 17);
@@ -1696,7 +1121,7 @@ impl App {
                 Color::from_hex(0xff9a86),
             );
         }
-        if self.keys.ctrl_pressed(KeyCode::KeyD) {
+        if self.pause.tab != Tab::Browser && self.keys.ctrl_pressed(KeyCode::KeyD) {
             action = Some(MenuAction::Disconnect);
         }
         if let Some(cmd) = action.or(page_action) {
@@ -1826,30 +1251,6 @@ mod tests {
         a.disconnect();
         Ok(())
     }
-    #[test]
-    fn video_menu_applies_hud_switches_and_scale_through_console() -> Result<()> {
-        let mut a = App::new(vec2(800., 600.), Config::default(), None, true);
-        a.pause.tab = Tab::Video;
-        let rows = a.pause_rows();
-        assert!(rows.len() <= 11);
-        for key in [
-            "cl_showhud_player_speed",
-            "cl_showhud_player_angle",
-            "cl_showhud_dummy_actions",
-        ] {
-            let item = rows.iter().find(|r| r.key == key).unwrap();
-            a.command(&format!("{key} {}", item.next(1, false)))?;
-            assert_eq!(
-                a.pause_rows().iter().find(|r| r.key == key).unwrap().value,
-                1 - item.value
-            );
-        }
-        let scale = rows.iter().find(|r| r.key == "cl_hud_scale").unwrap();
-        assert_eq!(scale.next(1, false), scale.value + 5);
-        assert_eq!(scale.next(-1, true), scale.value - 1);
-        Ok(())
-    }
-
     #[test]
     fn pause_team_button_blocks_cover_lock_slots_and_cooldown() -> Result<()> {
         let rules = |team_lock, player_slots| {
@@ -2022,7 +1423,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
-    fn escape_returns_to_live_game_after_child_panels() -> Result<()> {
+    fn escape_returns_from_binding_to_settings_and_game() -> Result<()> {
         let (_server, addr) = crate::test_server::start()?;
         let mut a = App::new(
             vec2(1280., 800.),
@@ -2047,32 +1448,44 @@ mod tests {
         a.keys.press(KeyCode::Escape, false, None);
         a.pause_input();
         assert!(a.keys.game_menu);
-        for action in [
-            MenuAction::Controls,
-            MenuAction::Hud,
-            MenuAction::Sound,
-            MenuAction::Vote,
-            MenuAction::Server,
-        ] {
-            a.pause_action(action, false)?;
-            assert!(!a.keys.game_menu && a.keys.overlay_open());
-            a.keys.press(KeyCode::Escape, false, None);
-            match action {
-                MenuAction::Controls => a.controls_input(),
-                MenuAction::Hud => a.hud_input(),
-                MenuAction::Sound => a.volume_input(None),
-                _ => {
-                    assert!(a.keys.vote_open);
-                    a.keys.vote_open = false;
-                    a.keys.reset();
-                }
-            }
-            a.pause_input();
-            assert!(a.keys.game_menu && !a.pause.child);
-        }
+        a.pause_action(MenuAction::Settings, false)?;
+        assert!(a.start_settings && a.keys.game_menu);
+        a.edit_binding(Some(0), None);
+        assert!(a.keys.bind_open);
+        a.keys.press(KeyCode::Escape, false, None);
+        a.controls_input();
+        a.pause_input();
+        assert!(!a.keys.bind_open && a.start_settings && a.keys.game_menu);
+        a.close_settings();
+        assert!(a.keys.game_menu);
         a.keys.press(KeyCode::Escape, false, None);
         a.pause_input();
         assert!(!a.keys.overlay_open());
+        a.command("bind r sound_settings")?;
+        for (key, ctrl, page) in [
+            (KeyCode::F1, true, 5),
+            (KeyCode::F9, true, 4),
+            (KeyCode::F9, false, 7),
+            (KeyCode::KeyR, false, 7),
+        ] {
+            if ctrl {
+                a.keys.press(KeyCode::ControlLeft, false, None);
+            }
+            a.keys.press(key, false, None);
+            a.settings_shortcuts();
+            assert!(a.start_settings && a.keys.game_menu);
+            assert_eq!(a.options.ui_settings_page, page);
+            a.close_settings();
+            assert!(!a.keys.overlay_open());
+        }
+        for (key, tab) in [(KeyCode::KeyV, Tab::Vote), (KeyCode::KeyG, Tab::Ghosts)] {
+            a.keys.press(key, false, None);
+            a.pause_shortcuts();
+            assert!(a.keys.game_menu && a.pause.tab == tab);
+            a.keys.press(KeyCode::Escape, false, None);
+            a.pause_input();
+            assert!(!a.keys.overlay_open());
+        }
         assert_eq!(a.active_client().state(), State::Online);
         a.disconnect();
         Ok(())

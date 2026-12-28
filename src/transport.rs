@@ -1,15 +1,22 @@
-//! UDP connection for 0.6 (token trailer) and 0.7 (per-direction header tokens).
+//! DDNet connection for 0.6 (token trailer) and 0.7 (per-direction header tokens).
 //! Reliability and compression are shared. The 0.7 header is never compressed.
+mod datagrams;
+use datagrams::Datagrams;
+pub use datagrams::Endpoint;
+#[cfg(feature = "websockets")]
+mod websocket;
 use crate::{
     RetryReason,
     codec::{Message, Reader},
     huffman,
 };
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(test)]
+use std::net::UdpSocket;
 use std::{
     collections::VecDeque,
     io::ErrorKind,
-    net::{SocketAddr, UdpSocket},
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -22,7 +29,7 @@ const CONNECT: &[u8] = b"\x10\0\0\x01TKEN\xff\xff\xff\xff";
 
 #[derive(Debug)]
 pub enum Event {
-    Connected,
+    Connected(SocketAddr),
     ServerInfo(crate::server_info::ServerInfo),
     Message { vital: bool, data: Vec<u8> },
     Closed(String),
@@ -336,7 +343,7 @@ pub struct Transport {
     pub settings: ConnectionSettings,
     resend_requests: ResendRequests,
     stats: NetworkStats,
-    socket: UdpSocket,
+    socket: Datagrams,
     local_token: Option<[u8; 4]>,
     token: Option<[u8; 4]>,
     online: bool,
@@ -357,17 +364,45 @@ impl Transport {
     pub fn local_port(&self) -> Option<u16> {
         self.socket.local_addr().ok().map(|addr| addr.port())
     }
+    pub(crate) fn endpoint(&self) -> Endpoint {
+        self.socket.endpoint()
+    }
+    #[cfg(test)]
     pub fn connect(peer: SocketAddr, binding: &crate::UdpBinding, seven: bool) -> Result<Self> {
-        let socket = binding.take(peer)?;
-        socket.connect(peer)?;
-        socket.set_nonblocking(true)?;
+        Self::connect_many(&[peer], binding, seven)
+    }
+    #[cfg(test)]
+    pub(crate) fn connect_many(
+        peers: &[SocketAddr],
+        binding: &crate::UdpBinding,
+        seven: bool,
+    ) -> Result<Self> {
+        let peers = peers
+            .iter()
+            .map(|&addr| Endpoint::Udp(addr, seven))
+            .collect::<Vec<_>>();
+        Self::open(&peers, binding, seven)
+    }
+    pub(crate) fn open(
+        peers: &[Endpoint],
+        binding: &crate::UdpBinding,
+        seven: bool,
+    ) -> Result<Self> {
+        let mut socket = Datagrams::open(peers, binding, seven)?;
         let mut stats = NetworkStats::default();
         let local_token = seven.then(crate::seven::token);
-        stats.sent(if let Some(t) = local_token {
-            socket.send(&control7(t, None))?
+        if socket.racing {
+            socket.probe(&mut stats)?;
         } else {
-            socket.send(CONNECT)?
-        });
+            let n = if let Some(t) = local_token {
+                socket.send(&control7(t, None))?
+            } else {
+                socket.send(CONNECT)?
+            };
+            if n > 0 {
+                stats.sent(n);
+            }
+        }
         let now = Instant::now();
         Ok(Self {
             settings: Default::default(),
@@ -384,10 +419,15 @@ impl Transport {
         })
     }
     fn send_raw(&mut self, bytes: &[u8]) -> Result<()> {
+        self.send_datagram(bytes, true)
+    }
+    fn send_datagram(&mut self, bytes: &[u8], loggable: bool) -> Result<()> {
         let n = self.socket.send(bytes)?;
-        self.stats.sent(n);
-        if let Some(log) = &self.log {
-            log.log(true, &bytes[..n]);
+        if n != 0 {
+            self.stats.sent(n);
+            if loggable && let Some(log) = &self.log {
+                log.log(true, &bytes[..n]);
+            }
         }
         self.last_sent = Instant::now();
         Ok(())
@@ -436,6 +476,17 @@ impl Transport {
         self.send_wire(Message::game(26).int(2 + flag.team() as i32).int(-1), true)
     }
 
+    // Exclude credentials, RCON commands and chat (including timeout codes)
+    // before compression, on the initial send and every retransmission.
+    fn private(data: &[u8], seven: bool) -> bool {
+        let Ok(tag) = Reader(data).int() else {
+            return true;
+        };
+        matches!(
+            (seven, tag & 1, tag >> 1),
+            (false, 1, 1 | 17 | 18) | (true, 1, 1 | 21 | 22) | (false, 0, 17) | (true, 0, 24 | 39)
+        )
+    }
     fn send_wire(&mut self, msg: Message, vital: bool) -> Result<()> {
         let seven = self.local_token.is_some();
         ensure!(
@@ -448,7 +499,15 @@ impl Transport {
         } else {
             None
         };
-        self.send_packet(0, 1, chunk(&msg.0, seq, false, seven))?;
+        let wire = encode(
+            self.channel.ack,
+            0,
+            1,
+            chunk(&msg.0, seq, false, seven),
+            self.token,
+            seven,
+        );
+        self.send_datagram(&wire, !Self::private(&msg.0, seven))?;
         if let Some(seq) = seq {
             self.channel.seq = seq;
             self.channel.pending.push_back(Pending {
@@ -490,7 +549,9 @@ impl Transport {
             );
             let n = self.socket.send(&wire)?;
             self.stats.sent(n);
-            if let Some(log) = &self.log {
+            if let Some(log) = &self.log
+                && !Self::private(&p.data, self.local_token.is_some())
+            {
                 log.log(true, &wire[..n]);
             }
             self.stats.retransmits += 1;
@@ -537,10 +598,11 @@ impl Transport {
         let mut bytes = [0; 1401];
         let mut request = false;
         for _ in 0..128 {
-            let n = match self.socket.recv(&mut bytes) {
-                Ok(n) => n,
+            let (n, from) = match self.socket.recv_from(&mut bytes, &mut self.stats) {
+                Ok(Some(packet)) => packet,
+                Ok(None) => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(e) => return Err(e).context("UDP receive"),
+                Err(e) => return Err(e).context("network receive"),
             };
             if let Some(log) = &self.log {
                 log.log(false, &bytes[..n]);
@@ -569,6 +631,21 @@ impl Transport {
                 continue;
             }
             let ctrl = (p.flags & CONTROL != 0).then(|| p.body[0]);
+            if self.socket.racing {
+                if ctrl == Some(4) {
+                    if self.socket.reject(from) {
+                        continue;
+                    }
+                } else {
+                    if ctrl != Some(2)
+                        || !(p.body.len() == 1
+                            || (p.body.len() == 9 && p.body[1..].starts_with(b"TKEN")))
+                    {
+                        continue;
+                    }
+                    self.socket.pin(from)?;
+                }
+            }
             if ctrl == Some(4) {
                 let reason = p.body[1..].split(|&b| b == 0).next().unwrap_or_default();
                 self.online = false;
@@ -600,7 +677,7 @@ impl Transport {
                 if self.local_token.is_none() {
                     self.send_packet(CONTROL, 0, vec![3])?;
                 }
-                events.push(Event::Connected);
+                events.push(Event::Connected(from.address()));
             } else if self.local_token.is_none() && ctrl == Some(2) {
                 self.send_packet(CONTROL, 0, vec![3])?;
             }
@@ -643,7 +720,12 @@ impl Transport {
                 if let Some(local) = self.local_token {
                     self.send_raw(&control7(local, self.token))?;
                 } else {
-                    self.send_raw(CONNECT)?;
+                    if self.socket.racing {
+                        self.socket.probe(&mut self.stats)?;
+                        self.last_sent = Instant::now();
+                    } else {
+                        self.send_raw(CONNECT)?;
+                    }
                 }
             }
         } else {
@@ -677,6 +759,68 @@ mod tests {
         c.online = true;
         c.token = Some([20, 13, 42, 57]);
         Ok((peer, c))
+    }
+
+    #[test]
+    fn connect_race_filters_sources_retries_and_pins_first_accept() -> Result<()> {
+        let first = UdpSocket::bind("127.0.0.1:0")?;
+        let second = UdpSocket::bind("127.0.0.1:0")?;
+        let stranger = UdpSocket::bind("127.0.0.1:0")?;
+        let peers = [first.local_addr()?, second.local_addr()?];
+        let bind = crate::UdpBinding::new("127.0.0.1", 0)?;
+        let to = bind.reserve()?;
+        let mut c = Transport::connect_many(&peers, &bind, false)?;
+        let mut buf = [0; 1400];
+        let accept = b"\x10\0\0\x02TKENabcd";
+        for socket in [&first, &second] {
+            socket.set_read_timeout(Some(Duration::from_secs(1)))?;
+            assert_eq!(socket.recv_from(&mut buf)?, (CONNECT.len(), to));
+            assert_eq!(&buf[..CONNECT.len()], CONNECT);
+        }
+        stranger.send_to(accept, to)?;
+        first.send_to(&accept[..9], to)?;
+        c.last_sent -= Duration::from_secs(1);
+        assert!(c.poll()?.is_empty());
+        for socket in [&first, &second] {
+            assert_eq!(socket.recv_from(&mut buf)?, (CONNECT.len(), to));
+        }
+        second.send_to(accept, to)?;
+        first.send_to(accept, to)?;
+        first.send_to(b"\x10\0\0\x04abcd", to)?;
+        assert!(matches!(c.poll()?.as_slice(), [Event::Connected(peer)] if *peer == peers[1]));
+        assert!(c.online);
+        assert_eq!(c.socket.peer_addr()?, peers[1]);
+        assert_eq!(c.token, Some(*b"abcd"));
+        first.set_nonblocking(true)?;
+        assert_eq!(
+            first.recv_from(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        Ok(())
+    }
+    #[test]
+    fn mixed_families_and_seven_first_only() -> Result<()> {
+        let Ok(v6) = UdpSocket::bind("[::1]:0") else {
+            return Ok(());
+        };
+        let v4 = UdpSocket::bind("127.0.0.1:0")?;
+        let peers = [v6.local_addr()?, v4.local_addr()?];
+        let bind = crate::UdpBinding::default();
+        let mut buf = [0; 1400];
+        v6.set_read_timeout(Some(Duration::from_secs(1)))?;
+        v4.set_nonblocking(true)?;
+        let _seven = Transport::connect_many(&peers, &bind, true)?;
+        assert!(v6.recv_from(&mut buf)?.0 > 500);
+        assert_eq!(
+            v4.recv_from(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        let mut c = Transport::connect_many(&peers, &bind, false)?;
+        assert_eq!(v6.recv_from(&mut buf)?.0, CONNECT.len());
+        let (_, to) = v4.recv_from(&mut buf)?;
+        v4.send_to(b"\x10\0\0\x02", to)?;
+        assert!(matches!(c.poll()?.as_slice(), [Event::Connected(peer)] if *peer == peers[1]));
+        Ok(())
     }
 
     #[test]
@@ -958,7 +1102,19 @@ mod tests {
         let log = NetworkLog::open(&sent_path, &recv_path)?;
         let (peer, mut c) = pair(false)?;
         c.set_network_log(Some(log));
-        c.send(Message::system(17).string("ping"), true)?;
+        for seven in [false, true] {
+            let (_peer, mut other) = pair(seven)?;
+            other.set_network_log(c.log.clone());
+            other.send(
+                Message::system(18).string("").string("example").int(1),
+                true,
+            )?;
+            other.send(Message::system(17).string("status"), true)?;
+            other.resend(true)?;
+            other.set_network_log(None);
+        }
+        assert_eq!(std::fs::metadata(&sent_path)?.len(), 0);
+        c.send(Message::system(22), true)?;
         let wire = encode(0, CONTROL, 0, vec![0], c.token, false);
         peer.send_to(&wire, c.socket.local_addr()?)?;
         c.poll()?;

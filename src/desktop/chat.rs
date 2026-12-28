@@ -296,22 +296,13 @@ pub(super) fn contains_code(line: &str) -> bool {
     })
 }
 
-fn mask_input(line: &str, cursor: usize) -> Option<(String, usize)> {
-    let cursor = line.floor_char_boundary(cursor.min(line.len()));
+fn secret_start(line: &str) -> Option<usize> {
     let trimmed = line.trim_start();
     let (cmd, secret) = trimmed.split_once(char::is_whitespace)?;
     if !PRIVATE_COMMANDS.iter().any(|s| cmd.eq_ignore_ascii_case(s)) {
         return None;
     }
-    let start = line.len() - secret.len();
-    let mut display = line[..start].to_owned();
-    display.extend(secret.chars().map(|_| '*'));
-    let caret = if cursor <= start {
-        cursor
-    } else {
-        start + line[start..cursor].chars().count()
-    };
-    Some((display, caret))
+    Some(line.len() - secret.len())
 }
 
 fn input_lines(
@@ -371,23 +362,25 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
         };
         let x = margin + canvas.width(header, input_font);
         canvas.outlined(header, margin, baseline, input_font, WHITE);
-        let masked = if app.options.cl_streamer_mode != 0 {
-            mask_input(chat, editor.cursor)
-        } else {
-            None
-        };
-        let (input, caret) = masked
-            .as_ref()
-            .map_or((chat.as_str(), editor.cursor), |(s, pos)| {
-                (s.as_str(), *pos)
-            });
+        let mut display = app.keys.ime_line(chat, editor.cursor, editor.selected);
+        let private = app.options.cl_streamer_mode != 0
+            && (secret_start(chat).is_some() || secret_start(&display.text).is_some());
+        if private {
+            display.mask_from(secret_start(&display.text).unwrap_or(0));
+        }
+        let (input, caret) = (display.text.as_ref(), display.caret);
         let limit = (w - 190. * scale - x + margin).max(step * 2.);
         let (parts, row, offset) =
             input_lines(input, caret, limit, |s| canvas.width(s, input_font));
         let first = row.saturating_sub(1);
         for (i, part) in parts.iter().skip(first).take(2).enumerate() {
             let y = baseline + i as f32 * step;
-            if editor.selected {
+            if i + first == row {
+                app.keys
+                    .ime_area(canvas, x + offset, y, input_font, private);
+            }
+            display.decorate(canvas, part, x, y, input_font);
+            if editor.selected && !display.composing() {
                 canvas.draw_rectangle(
                     x,
                     y - step * 0.85,
@@ -395,7 +388,7 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
                     step,
                     BLUE,
                 );
-            } else if i + first == row && canvas.start.elapsed().as_millis() % 1000 < 650 {
+            } else if i + first == row && display.show_caret(canvas) {
                 canvas.draw_rectangle(x + offset, y - step * 0.85, scale * 0.6, step, WHITE);
             }
             canvas.outlined(part, x, y, input_font, WHITE);
@@ -421,7 +414,8 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
             );
             y -= line_height + pad;
         } else if caret == input.len()
-            && masked.is_none()
+            && !private
+            && !display.composing()
             && let Some(prefix) = input.strip_prefix('/').filter(|s| !s.is_empty())
             && let Some(rest) = c
                 .chat

@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
@@ -41,7 +42,8 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true;wait "$server" || true;rm -rf -- "$work"' EXIT
 for attempt in {1..75}; do test ! -p test.fifo || break; sleep .1; done
 test -p test.fifo
-timeout -k 3s 85s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 85s xvfb-run -n "${XVFB_SERVER:-287}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+source "$gui_ready"
 endpoint="tw-0.7+udp://127.0.0.1:$port"
 start_game() {
     "$1" "$endpoint" --name Runner --no-http --no-cache >game.log 2>&1 &
@@ -128,7 +130,12 @@ xdotool keydown ctrl
 press F1
 xdotool keyup ctrl
 sleep .3
-press Left
+# Ctrl+F1 opens Controls. Edit the numeric value above the slider's range.
+xdotool windowmove "$win" 0 0 windowsize "$win" 1280 800
+sleep .4
+menu_click 198 133
+xdotool type --delay 70 -- '99999'
+press Return
 press Escape
 press F1
 console 'inp_mousesens'

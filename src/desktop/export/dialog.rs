@@ -327,15 +327,17 @@ impl Dialog {
             k.edit(&mut self.name, 184, &mut self.select);
             self.error.clear();
         }
-        let (shown, x) = c.visible_input(&self.name, self.name.len(), 16, 424.);
-        if self.editing {
-            if self.select {
-                c.draw_rectangle(349., 285., x, 20., BLUE);
-            } else if c.start.elapsed().as_millis() % 1000 < 600 {
-                c.draw_rectangle(349. + x, 285., 1., 20., WHITE);
+        if !self.editing || !k.draw_ime_tail(c, &self.name, self.select, (349., 301., 424.), 16) {
+            let (shown, x) = c.visible_input(&self.name, self.name.len(), 16, 424.);
+            if self.editing {
+                if self.select {
+                    c.draw_rectangle(349., 285., x, 20., BLUE);
+                } else if c.start.elapsed().as_millis() % 1000 < 600 {
+                    c.draw_rectangle(349. + x, 285., 1., 20., WHITE);
+                }
             }
+            c.outlined(shown, 349., 301., 16, WHITE);
         }
-        c.outlined(shown, 349., 301., 16, WHITE);
         if !self.name.to_ascii_lowercase().ends_with(".mp4") {
             c.outlined(".mp4", 779., 301., 16, WHITE);
         }

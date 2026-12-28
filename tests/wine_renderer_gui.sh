@@ -5,9 +5,12 @@ bin=$(realpath "${1:?path to Linux rivive}")
 out=$(realpath -m "${2:?screenshot directory}")
 mkdir -p "$out"
 if [[ ${3:-} != isolated ]]; then
+    unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
     exec xvfb-run -a -n "${XVFB_SERVER:-218}" -s '-screen 0 1280x800x24' bash "$0" "$bin" "$out" isolated
 fi
+source "$(dirname "$0")/gui_ready.sh"
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 work=$(mktemp -d)
 cd "$work"
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" \
@@ -29,11 +32,12 @@ game=$!
 trap 'kill "$game" 2>/dev/null || true; wait "$game" || true; rm -rf "$work"' EXIT
 win=$(timeout 45 xdotool search --sync --onlyvisible --pid "$game" --name Rivive | head -1)
 xdotool windowfocus "$win" windowmove "$win" 0 0
-sleep 3
+wait_for_frame "$win" "$game"
+sleep .5
 xdotool key s
 sleep 1
 click() {
-    xdotool mousemove --window "$win" "$1" "$2"
+    menu_move "$1" "$2"
     sleep .2
     xdotool mousedown 1
     sleep .18

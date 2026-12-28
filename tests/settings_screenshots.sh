@@ -4,13 +4,15 @@
 set -euo pipefail
 kind=${1:?expected ddnet or rivive}
 index=$(realpath "$(dirname "$0")/../assets/languages/index.txt")
+source "$(dirname "$0")/gui_ready.sh"
 bin=$(realpath "${2:?client binary}")
 out=$(realpath -m "${3:?output directory}")
 mkdir -p "$out"
 if [[ ${4:-} != isolated ]]; then
+    unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
     display=(-a)
     if [[ -n ${XVFB_SERVER:-} ]]; then display=(-n "$XVFB_SERVER"); fi
-    exec xvfb-run "${display[@]}" -s '-screen 0 1280x800x24 -nolisten tcp' bash "$0" "$kind" "$bin" "$out" isolated
+    exec xvfb-run "${display[@]}" -s '-screen 0 1280x800x24 -noreset -nolisten tcp' bash "$0" "$kind" "$bin" "$out" isolated
 fi
 unset WAYLAND_DISPLAY WAYLAND_SOCKET SESSION_MANAGER
 for var in ${!XDG_@} ${!DBUS_@}; do unset "$var"; done
@@ -21,6 +23,9 @@ export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" \
     XDG_CONFIG_DIRS="$work/etc" XDG_DATA_DIRS="$work/data" XDG_SESSION_TYPE=x11 \
     LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 echo 'pcm.!default { type null }' >"$ALSA_CONFIG_PATH"
+mkdir -p "$work/bin"
+ln -s /bin/true "$work/bin/xdg-open"
+export PATH="$work/bin:$PATH"
 case $kind in
     ddnet)
         printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
@@ -49,28 +54,27 @@ game=$!
 trap 'kill "$game" 2>/dev/null || true; wait "$game" || true; rm -rf "$work"' EXIT
 win=$(timeout 60 xdotool search --sync --onlyvisible --name 'DDNet|Rivive' | head -1)
 xdotool windowfocus "$win" windowmove "$win" 0 0
-if [[ $kind == ddnet ]]; then sleep 35; else sleep 3; fi
+if [[ $kind == ddnet ]]; then
+    for _ in {1..300}; do
+        kill -0 "$game"
+        if grep -q 'client: version 20.4' "$out/$kind.log"; then break; fi
+        sleep .2
+    done
+    grep -q 'client: version 20.4' "$out/$kind.log"
+    sleep 2
+else
+    wait_for_frame "$win" "$game"
+    sleep .5
+fi
 shot() {
-    xdotool mousemove 3 400
+    menu_move 4 400
     sleep .65
     import -window "$win" "$out/$kind-$1.png"
 }
 visit() {
-        local x=$2 y=$3
-        if [[ $kind == ddnet ]]; then
-            # SDL captures relative input. Anchor at the top left before each click.
-            xdotool mousemove_relative -- -2000 -1200
-            sleep .2
-            xdotool mousemove_relative -- "$((x/2))" "$((y/2))"
-        else
-            xdotool mousemove --window "$win" "$x" "$y"
-        fi
-        sleep .2
-        xdotool mousedown "${4:-1}"
-        sleep .14
-        xdotool mouseup "${4:-1}"
-        sleep .5
-        import -window "$win" "$out/$kind-$1.png"
+    menu_click "$2" "$3" "${4:-1}"
+    sleep .35
+    import -window "$win" "$out/$kind-$1.png"
 }
 shot start
 if [[ $kind == ddnet && ${EDITOR_TOUR:-0} == 1 ]]; then
@@ -121,9 +125,24 @@ if [[ ${PAUSE_TOUR:-0} == 1 ]]; then
     visit players 194 29
     visit server 330 29
     visit servers 470 29
+    if [[ ${COUNTRY_TOUR:-0} == 1 ]]; then
+        visit flag 1206 504
+        xdotool key Home
+        shot flag-home
+        visit flag-scroll 725 400 5
+        xdotool key Escape
+        shot flag-cancel
+        visit pause-lan 160 60
+        visit pause-favorites 263 60
+        visit pause-internet 62 60
+        exit
+    fi
     visit ghosts 608 29
     visit vote 738 29
     visit return 75 29
+    if [[ ${PAGE_TOUR:-0} == 1 ]]; then
+        visit settings 1187 29
+    else
     visit pause 330 75
     sleep 1
     xdotool key Escape
@@ -134,6 +153,84 @@ if [[ ${PAUSE_TOUR:-0} == 1 ]]; then
     xdotool key Escape
     sleep .5
     visit resumed 75 29
+    exit
+    fi
+fi
+if [[ ${COUNTRY_TOUR:-0} == 1 ]]; then
+    xdotool key p
+    sleep 7
+    visit internet 114 28
+    visit flag 1206 472
+    xdotool key Home
+    shot flag-home
+    visit flag-scroll 724 620 5
+    xdotool key Page_Down
+    shot flag-page
+    xdotool key Escape
+    shot flag-cancel
+    visit flag-reopen 1206 472
+    visit flag-outside 1184 30
+    visit flag-again 1206 472
+    xdotool key Home
+    sleep .7
+    visit flag-picked 554 514
+    if [[ $kind == rivive ]]; then
+        command_line() {
+            xdotool type --delay 35 -- "$1"
+            xdotool key Return
+            sleep .35
+        }
+        xdotool key F1
+        sleep .5
+        command_line br_filter_country_index
+        command_line 'ui_mousesens 50'
+        command_line 'ui_smooth_scroll_time 0'
+        xdotool key F1
+        sleep .5
+        menu_click 1206 472 1 50
+        xdotool key End
+        sleep .3
+        menu_move 724 620 50
+        xdotool keydown Alt_L click 4 sleep .25 keyup Alt_L
+        sleep .4
+        import -window "$win" "$out/$kind-flag-alt.png"
+        # Four rows up from the end, the first visible flag is Romania.
+        menu_click 554 514 1 50
+        xdotool key F1
+        sleep .5
+        command_line br_filter_country_index
+        xdotool key F1
+        sleep .5
+        menu_click 1206 472 1 50
+        # Home and Right must land in separate updates; Home has priority.
+        xdotool key Home
+        sleep .3
+        xdotool key Right
+        sleep .3
+        xdotool key Return
+        sleep .4
+        menu_click 300 759 1 50
+        xdotool type --delay 50 -- 'localhost:8314'
+        xdotool key ctrl+r
+        sleep 2
+        xdotool key F1
+        sleep .5
+        command_line 'br_location as:cn'
+        command_line ui_server_address
+        command_line dump_local_console
+        command_line quit
+        wait "$game"
+        grep -E 'br_filter_country_index +20$' share/rivive/dumps/local_*.txt
+        grep -E 'br_filter_country_index +642$' share/rivive/dumps/local_*.txt
+        grep -E 'ui_server_address +localhost:8314$' share/rivive/dumps/local_*.txt
+        python3 - <<'PY'
+import json
+prefs = json.load(open("cfg/rivive/settings.json"))
+for k, expected in {"br_filter_country": 1, "br_filter_country_index": 784,
+                    "br_location": "as:cn", "ui_mousesens": 50, "ui_smooth_scroll_time": 0}.items():
+    assert prefs[k] == expected, (k, prefs[k], expected)
+PY
+    fi
     exit
 fi
 if [[ ${SEARCH_TOUR:-0} == 1 ]]; then
@@ -160,12 +257,7 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     sleep 7
     shot internet
     offset=0
-    if [[ $kind == rivive ]]; then
-        visit regions 1100 576
-        xdotool key Escape
-        sleep .5
-        offset=24
-    fi
+    if [[ $kind == rivive ]]; then offset=-24; fi
     visit types 1186 "$((579+offset))"
     visit type 1050 "$((617+offset))"
     visit reset 1050 "$((617+offset))" 2
@@ -185,20 +277,39 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     visit offline 1020 345
     visit info 1120 195
     visit selected 280 96
-    if [[ $kind == rivive ]]; then
-        xdotool mousemove 1100 490 click 5
-        shot players-scrolled
-        xdotool key F6
-        shot player-details
-        xdotool key Escape
-        sleep .5
-    fi
+    visit players-scrolled 1100 490 5
+    xdotool key F6
+    shot after-f6
     visit copy 1100 321
     visit filters 1020 200
+    for pair in tab:Tab friends-tab:Tab shift-tab:shift+Tab focus:ctrl+f exclude:ctrl+shift+x; do
+        xdotool key "${pair#*:}"
+        shot "${pair%:*}"
+    done
     exit
 fi
-xdotool key s
+if [[ ${PAUSE_TOUR:-0} != 1 ]]; then xdotool key s; fi
 sleep 1
+if [[ ${PAGE_TOUR:-0} == 1 ]]; then
+    # PageDown in DDNet's resolution list can change the window to 320x240.
+    # Exercise graphics last so the next tab is never clicked at the old scale.
+    for pair in general:1 tee:3 controls:5 ddnet:8 graphics:6; do
+        tab=${pair%:*}
+        visit "$tab" 1180 "$((140 + ${pair#*:} * 48))"
+        for key in Page_Down Page_Up; do
+            menu_move 730 440
+            sleep .15
+            xdotool key "$key"
+            sleep .55
+            shot "$tab-$key"
+        done
+        visit "$tab-down" 730 440 5
+        visit "$tab-up" 730 440 4
+    done
+    xdotool key Escape
+    shot back
+    exit
+fi
 if [[ ${LANGUAGE_TOUR:-0} == 1 ]]; then
     mapfile -t languages < <(python3 - "$index" <<'PY'
 import sys
@@ -255,41 +366,34 @@ settings_ru() {
             keyshot general-down Page_Down
             pages general-down 7 ;;
         player)
+            menu_move 420 340
             keyshot player-down Page_Down
-            pages player-down 3
-            keyshot player-profile ctrl+j
-            visit country-picker 470 580
-            pages country-picker 5
-            dismiss
-            keyshot player-back ctrl+j
+            visit country-search 140 748
+            xdotool type --delay 35 UA
+            shot country-ua
+            keyshot player-ua Return
             keyshot player-dummy-tab F7
-            keyshot player-dummy-profile ctrl+j
             visit country-dummy 470 580
-            dismiss
-            keyshot player-dummy-back ctrl+j ;;
+            keyshot player-main-tab F7 ;;
         tee)
             keyshot tee-down Page_Down
             pages tee-down 2
             keyshot tee-up Page_Up
             keyshot tee-back Page_Up
             visit tee-colors 56 220
-            keyshot skins F6
-            keyshot skins-favorites Tab
-            keyshot skins-all Tab
-            pages skins 6
-            dismiss
+            keyshot tee-after-f6 F6
+            visit skins-favorites 426 748
+            visit skins-all 426 748
             keyshot tee7 F4
             visit tee7-dummy 390 86
             visit tee7-main 160 86
-            keyshot skins7 F6
-            pages skins7 4
-            keyshot skins7-edit Tab
-            for n in {1..5}; do visit "skins7-part-$n" 540 "$((218+43*n))"; done
+            keyshot tee7-after-f6 F6
+            visit skins7-edit 390 120
+            for n in {0..5}; do visit "skins7-part-$n" "$((126+173*n))" 164; done
             keyshot skins7-save ctrl+s
             xdotool type --delay 40 TourSkin
             keyshot skins7-saved Return
             keyshot skins7-delete Delete
-            dismiss
             dismiss
             keyshot tee-back6 F4 ;;
         appearance)
@@ -299,7 +403,8 @@ settings_ru() {
         controls)
             visit bindings-reset 900 745
             dismiss
-            xdotool mousemove 240 515 click --repeat 12 --delay 55 5
+            menu_move 240 515
+            xdotool click --repeat 12 --delay 55 5
             shot controls-scroll
             keyshot controls-down Page_Down
             visit bindings 400 150
@@ -314,7 +419,7 @@ settings_ru() {
         graphics)
             colors graphics 390 254
             keyshot graphics-down Page_Down
-            pages graphics-down 3
+            keyshot graphics-up Page_Up
             visit graphics-back 1180 428 ;;
         sound) keyshot sound-down Page_Down ;;
         ddnet)

@@ -95,88 +95,8 @@ impl App {
             _ => directory(demos::directory()?.with_file_name("skins")),
         }
     }
-    pub(super) fn file_buttons(&mut self, c: &Canvas, m: Vec2, skins: bool) {
-        let tr = language(self.locale);
-        if skins {
-            if button(
-                &self.keys,
-                c,
-                Rect::new(54., 606., 204., 40.),
-                tr("Random skin", "Случайный скин"),
-                m,
-                false,
-            ) {
-                self.settings.error = self
-                    .random_skin(*uuid::Uuid::new_v4().as_bytes())
-                    .err()
-                    .map(|e| e.to_string())
-                    .unwrap_or_default();
-            }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(438., 606., 164., 40.),
-                tr("Skin Database", "База скинов"),
-                m,
-                false,
-            ) {
-                self.settings.error = open("https://ddnet.org/skins/")
-                    .err()
-                    .map(|e| e.to_string())
-                    .unwrap_or_default();
-            }
-            if button(
-                &self.keys,
-                c,
-                Rect::new(609., 606., 164., 40.),
-                tr("Refresh  F5", "Обновить  F5"),
-                m,
-                false,
-            ) || self.keys.pressed(KeyCode::F5)
-            {
-                self.reload_skins = true;
-            }
-        } else {
-            let saving = (1..=480).contains(&self.options.cl_refresh_rate);
-            if button(
-                &self.keys,
-                c,
-                Rect::new(526., 51., 250., 40.),
-                tr("Save power (480 Hz)", "Энергосбережение (480 Гц)"),
-                m,
-                saving,
-            ) {
-                self.set_row("cl_refresh_rate", if saving { 0 } else { 480 });
-            }
-        }
-        let labels = [
-            tr("Settings file", "Файл настроек"),
-            tr("Saves file", "Сохранения"),
-            tr("Config directory", "Папка настроек"),
-            tr("Skins directory", "Папка скинов"),
-        ];
-        for (i, label) in labels
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| (*i == 3) == skins)
-        {
-            if button(
-                &self.keys,
-                c,
-                Rect::new(267. + (i % 3) as f32 * 171., 606., 164., 40.),
-                label,
-                m,
-                false,
-            ) {
-                self.settings.error = self
-                    .open_file(i)
-                    .err()
-                    .map(|e| e.to_string())
-                    .unwrap_or_default();
-            }
-        }
-    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -79,6 +79,26 @@ we don't bother with that combination.
 
 */
 
+// Rivive: wgpu exposes only GLES versions in GlBackendOptions. Instance
+// initialization is synchronous; scope the desktop request to this thread.
+#[cfg(any(target_os = "linux", windows))]
+std::thread_local! {
+    static DESKTOP_VERSION: core::cell::Cell<Option<(i32, i32)>> = const { core::cell::Cell::new(None) };
+}
+
+/// Request a desktop OpenGL version during synchronous instance creation.
+#[cfg(any(target_os = "linux", windows))]
+pub fn with_desktop_version<T>(version: (i32, i32), create: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(i32, i32)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DESKTOP_VERSION.set(self.0);
+        }
+    }
+    let _restore = Restore(DESKTOP_VERSION.replace(Some(version)));
+    create()
+}
+
 ///cbindgen:ignore
 #[cfg(not(any(windows, webgl)))]
 mod egl;

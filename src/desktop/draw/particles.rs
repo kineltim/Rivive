@@ -4,8 +4,9 @@ use super::*;
 use rivive::{Effect, Projectile};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const LIMIT: usize = 4096;
-const DT: f32 = 0.01;
+const LIMIT: usize = 8192;
+const DAMAGE_LIMIT: usize = 1024;
+const EMISSION_INTERVAL: f32 = 0.01;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Layer {
     Trail,
@@ -13,6 +14,32 @@ pub(super) enum Layer {
     Explosion,
     Extra,
     General,
+    Damage,
+}
+
+// The first five groups share capacity. Damage indicators have their own
+// budget and are drawn in creation order, after the freeze bars.
+#[derive(Default)]
+struct Pool {
+    groups: [std::collections::VecDeque<Particle>; Layer::Damage as usize + 1],
+}
+impl Pool {
+    fn len(&self) -> usize {
+        self.groups[..Layer::Damage as usize]
+            .iter()
+            .map(|g| g.len())
+            .sum()
+    }
+    fn emit(&mut self, layer: Layer, p: Particle) {
+        if layer == Layer::Damage {
+            let damage = &mut self.groups[layer as usize];
+            if damage.len() < DAMAGE_LIMIT {
+                damage.push_back(p);
+            }
+        } else if self.len() < LIMIT {
+            self.groups[layer as usize].push_front(p);
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sprite {
@@ -62,7 +89,7 @@ struct Particle {
     spin: f32,
     gravity: f32,
     drag: f32,
-    ticks: u16,
+    age: f32,
     life: f32,
 }
 fn solid(map: &Map, pos: Vec2) -> bool {
@@ -98,45 +125,41 @@ impl Particle {
             spin: 0.,
             gravity: 0.,
             drag: 1.,
-            ticks: 0,
+            age: 0.,
             end: 0.,
             vel: Vec2::ZERO,
         }
     }
-    fn step(&mut self, map: Option<&Map>, rng: &mut Random) -> bool {
-        self.ticks += 1;
-        if self.ticks as f32 * DT >= self.life {
-            return false;
-        }
+    fn step(&mut self, map: Option<&Map>, rng: &mut Random, dt: f32, friction: u32) -> bool {
+        self.age += dt;
         if self.sprite == Sprite::Star {
-            return true;
+            return self.age < self.life;
         }
-        self.angle += self.spin * DT;
-        self.vel.y += self.gravity * DT;
-        if self.ticks.is_multiple_of(5) {
+        self.vel.y += self.gravity * dt;
+        for _ in 0..friction {
             self.vel *= self.drag;
         }
-        if self.vel == Vec2::ZERO {
-            return true;
-        }
-        let target = self.pos + self.vel * DT;
-        if let Some(m) = map
-            && !matches!(self.sprite, Sprite::Snow | Sprite::Sparkle)
+        let mut delta = self.vel * dt;
+        let target = self.pos + delta;
+        let collides = !matches!(self.sprite, Sprite::Snow | Sprite::Sparkle);
+        let bounce = collides.then(|| -rng.range(0.1, 1.));
+        if let (Some(m), Some(bounce)) = (map, bounce)
             && solid(m, target)
         {
             let hit_x = solid(m, vec2(target.x, self.pos.y));
             let hit_y = solid(m, vec2(self.pos.x, target.y));
-            let bounce = -rng.range(0.1, 1.);
             if hit_x || !hit_y {
-                self.vel.x *= bounce
+                delta.x *= bounce
             }
             if hit_y || !hit_x {
-                self.vel.y *= bounce
+                delta.y *= bounce
             }
         } else {
             self.pos = target;
         }
-        true
+        self.vel = delta * dt.recip();
+        self.angle += self.spin * dt;
+        self.age <= self.life
     }
 }
 struct Random(u32);
@@ -173,8 +196,9 @@ pub(super) struct System {
     remainder: std::time::Duration,
     tick: u64,
     steps: u64,
-    foreground: Vec<Particle>,
-    trails: Vec<Particle>,
+    pool: Pool,
+    friction_fraction: f32,
+    paused: bool,
     seen: std::collections::BTreeMap<i32, (i32, u64)>,
     rng: Random,
     bounces: Random,
@@ -183,41 +207,44 @@ impl System {
     fn begin(&mut self, now: Instant, epoch: Instant, map: Option<&Map>, paused: bool) {
         let last = self.last.unwrap_or(now);
         if self.epoch != Some(epoch) || now < last {
-            self.foreground.clear();
-            self.trails.clear();
-            self.seen.clear();
-            self.serial = 0;
-            self.epoch = Some(epoch);
-            self.tick = 0;
-            self.remainder = Default::default();
-            self.rng = Default::default();
-            self.bounces = Default::default();
-            self.last = Some(now);
-            self.steps = 0;
+            *self = Self {
+                epoch: Some(epoch),
+                last: Some(now),
+                paused,
+                ..Self::default()
+            };
             return;
         }
         self.last = Some(now);
         self.steps = 0;
-        if paused {
+        self.paused = paused;
+        if paused || now == last {
             return;
         }
-        self.remainder += now - last;
+        let elapsed = now - last;
+        let dt = elapsed.as_secs_f32();
+        self.friction_fraction += dt;
+        if self.friction_fraction > 2. {
+            self.friction_fraction = 0.;
+        }
+        let mut friction = 0;
+        while self.friction_fraction > 0.05 {
+            self.friction_fraction -= 0.05;
+            friction += 1;
+        }
+        for group in &mut self.pool.groups {
+            group.retain_mut(|p| p.step(map, &mut self.bounces, dt, friction));
+        }
+
+        // Only the emission clock uses 10 ms intervals, independent of integration.
+        self.remainder += elapsed;
         let n = self.remainder.as_millis() / 10;
-        if n == 0 {
-            return;
-        }
-        self.remainder =
-            std::time::Duration::from_nanos((self.remainder.as_nanos() % 10_000_000) as u64);
-        self.tick += n as u64;
-        self.seen.retain(|_, (_, last)| self.tick - *last <= 150);
-        // Limit continuous emissions after a stall, never extend old particle lifetimes.
-        self.steps = n.min(10) as u64;
-        for list in [&mut self.foreground, &mut self.trails] {
-            if n >= 150 {
-                list.clear();
-                continue;
-            }
-            list.retain_mut(|p| (0..n).all(|_| p.step(map, &mut self.bounces)));
+        if n > 0 {
+            self.remainder =
+                std::time::Duration::from_nanos((self.remainder.as_nanos() % 10_000_000) as u64);
+            self.tick += n as u64;
+            self.seen.retain(|_, (_, last)| self.tick - *last <= 150);
+            self.steps = n.min(10) as u64;
         }
     }
     pub(super) fn stepped(&self) -> bool {
@@ -228,14 +255,20 @@ impl System {
     }
     fn event(&mut self, event: &Effect, age: f32, map: Option<&Map>, color: Color) {
         let pos = Vec2::from_array(event.position);
-        let items = &mut self.foreground;
+        if self.paused {
+            return;
+        }
         let mut add = |mut p: Particle| {
-            if items.len() < LIMIT
-                && age < p.life
-                && (0..(age / DT) as u16).all(|_| p.step(map, &mut self.bounces))
-            {
-                items.push(p)
+            if age > p.life {
+                return;
             }
+            p.age = age;
+            let layer = match p.sprite {
+                Sprite::Hammer | Sprite::Explosion => Layer::Explosion,
+                Sprite::Star => Layer::Damage,
+                _ => Layer::General,
+            };
+            self.pool.emit(layer, p);
         };
         let r = &mut self.rng;
         match event.kind {
@@ -359,16 +392,6 @@ impl System {
             _ => {}
         }
     }
-    fn emit(&mut self, p: Particle) {
-        let items = if matches!(p.sprite, Sprite::Ball | Sprite::Sparkle | Sprite::Smoke) {
-            &mut self.trails
-        } else {
-            &mut self.foreground
-        };
-        if items.len() < LIMIT {
-            items.push(p)
-        }
-    }
     pub(super) fn snow(&mut self, pos: Vec2, alpha: f32) {
         for _ in 0..self.count(20) {
             let r = &mut self.rng;
@@ -384,7 +407,7 @@ impl System {
             p.spin = PI;
             p.gravity = r.range(0., 250.);
             p.drag = 0.9;
-            self.emit(p);
+            self.pool.emit(Layer::Extra, p);
         }
     }
     pub(super) fn sparkle(&mut self, pos: Vec2, alpha: f32) {
@@ -398,7 +421,7 @@ impl System {
                 WHITE.with_alpha(alpha),
             );
             p.end = r.range(20., 30.);
-            self.emit(p);
+            self.pool.emit(Layer::TrailExtra, p);
         }
     }
     pub(super) fn shine(&mut self, pos: Vec2, size: Vec2, alpha: f32) {
@@ -415,31 +438,35 @@ impl System {
             p.spin = TAU;
             p.gravity = 500.;
             p.drag = 0.9;
-            self.emit(p);
+            self.pool.emit(Layer::General, p);
         }
     }
-    fn smoke(&mut self, pos: Vec2, v: Vec2, size: f32, color: Color, ticks: u16) {
+    fn smoke(&mut self, layer: Layer, pos: Vec2, v: Vec2, size: f32, color: Color, age: f32) {
         let r = &mut self.rng;
         let mut p = Particle::new(Sprite::Smoke, pos, size, r.range(0.5, 1.), color);
         p.vel = v + r.dir() * 50.;
         p.gravity = r.range(-500., 0.);
         p.drag = 0.7;
-        p.ticks = ticks;
-        self.emit(p);
+        p.age = age;
+        self.pool.emit(layer, p);
     }
     pub(super) fn skid(&mut self, pos: Vec2, dir: f32, speed: f32, alpha: f32) {
         for _ in 0..self.steps {
             let size = self.rng.range(24., 36.);
             self.smoke(
+                Layer::General,
                 pos + vec2(-dir * 6., 12.),
                 vec2(-dir * 100. * speed, -50.),
                 size,
                 Color([0.75, 0.75, 0.75, alpha]),
-                0,
+                0.,
             );
         }
     }
     pub(super) fn trail(&mut self, shot: &Projectile, tint: Color) {
+        if self.paused {
+            return;
+        }
         let smoke = shot.weapon == 3;
         let period = if smoke { 2 } else { 1 };
         let end = Vec2::from_array(shot.position);
@@ -450,11 +477,20 @@ impl System {
                 count = count.max(u64::from(gap) / period);
             }
         }
-        for i in 0..count {
-            // A projectile's history is truncated at portals and at its creation.
-            let age = (i * period + self.tick % period) as f32 + self.remainder.as_secs_f32() / DT;
+        if count == 0 {
+            return;
+        }
+        // Reconstruct from oldest to newest without crossing the first missing
+        // sample (a portal or the start of this projectile's ballistic leg).
+        let history = shot.trail.iter().take_while(|p| p.is_some()).count();
+        for i in (0..count).rev() {
+            let age = (i * period + self.tick % period) as f32
+                + self.remainder.as_secs_f32() / EMISSION_INTERVAL;
             let t = age / if smoke { 3. } else { 0.7 };
             let k = t.floor() as usize;
+            if k > history {
+                continue;
+            }
             let point = |j: usize| {
                 if j == 0 {
                     Some(end)
@@ -466,43 +502,32 @@ impl System {
                         .map(Vec2::from_array)
                 }
             };
-            let Some(a) = point(k) else { break };
+            let Some(a) = point(k) else { continue };
             let pos = a.lerp(point(k + 1).unwrap_or(a), t.fract());
+            let age = age * EMISSION_INTERVAL;
             if smoke {
                 let size = self.rng.range(12., 20.);
-                self.smoke(pos, shot.smoke_velocity.into(), size, tint, age as u16);
+                self.smoke(
+                    Layer::Trail,
+                    pos,
+                    shot.smoke_velocity.into(),
+                    size,
+                    tint,
+                    age,
+                );
             } else {
                 let life = self.rng.range(0.25, 0.5);
                 let mut p = Particle::new(Sprite::Ball, pos, 8., life, tint);
-                p.ticks = age as u16;
-                self.emit(p);
+                p.age = age;
+                self.pool.emit(Layer::Trail, p);
             }
         }
     }
     pub(super) fn draw(&self, r: &Renderer, view: View, layer: Layer) {
-        let sub = self.remainder.as_secs_f32();
-        let behind = matches!(layer, Layer::Trail | Layer::TrailExtra);
-        for p in if behind {
-            &self.trails
-        } else {
-            &self.foreground
-        } {
-            let group = match p.sprite {
-                Sprite::Sparkle => Layer::TrailExtra,
-                _ if behind => Layer::Trail,
-                Sprite::Hammer | Sprite::Explosion => Layer::Explosion,
-                Sprite::Snow => Layer::Extra,
-                _ => Layer::General,
-            };
-            if layer != group {
-                continue;
-            }
-            let age = p.ticks as f32 * DT + sub;
+        for p in &self.pool.groups[layer as usize] {
+            let age = p.age;
             let t = age / p.life;
-            if t >= 1. {
-                continue;
-            }
-            let mut angle = p.angle + p.spin * sub;
+            let mut angle = p.angle;
             let mut color = p.color;
             let pos = if p.sprite == Sprite::Star {
                 angle += (p.life - age) * 2.;
@@ -515,7 +540,7 @@ impl System {
                 if p.sprite == Sprite::Sparkle {
                     color.0[3] -= (color.0[3] - 0.2).max(0.) * t;
                 }
-                p.pos + p.vel * sub
+                p.pos
             };
             let screen = view.screen(pos);
             let size = (p.size + (p.end - p.size) * t) * view.scale;
@@ -600,6 +625,79 @@ mod tests {
         }
     }
     #[test]
+    fn all_groups_share_slots_and_draw_newest_first() {
+        let t = Instant::now();
+        let mut sys = System::default();
+        sys.begin(t, t, None, false);
+        for i in 0..LIMIT - 1 {
+            let p = Particle::new(Sprite::Ball, vec2(i as f32, 0.), 8., 0.125, WHITE);
+            sys.pool.emit(Layer::Trail, p);
+        }
+        sys.event(&event(14), 0., None, WHITE);
+        sys.event(&event(20), 0., None, WHITE);
+        assert_eq!(sys.pool.len(), 8192);
+        let trails = &sys.pool.groups[Layer::Trail as usize];
+        assert_eq!(trails.front().unwrap().pos.x, 8190.);
+        assert_eq!(trails.back().unwrap().pos.x, 0.);
+        assert_eq!(sys.pool.groups[Layer::Explosion as usize].len(), 1);
+        assert!(sys.pool.groups[Layer::General as usize].is_empty());
+        assert_eq!(sys.pool.groups[Layer::Damage as usize].len(), 1);
+        sys.begin(t + Duration::from_millis(125), t, None, false);
+        assert_eq!(sys.pool.len(), LIMIT);
+        sys.begin(t + Duration::from_millis(126), t, None, false);
+        assert_eq!(sys.pool.len(), 1);
+        sys.event(&event(17), 0., None, WHITE);
+        assert_eq!(sys.pool.len(), 65);
+    }
+
+    #[test]
+    fn frame_delta_and_shared_friction_phase() {
+        let t = Instant::now();
+        let mut sys = System::default();
+        let mut p = Particle::new(Sprite::Smoke, Vec2::ZERO, 10., 5., WHITE);
+        p.vel.x = 100.;
+        p.drag = 0.5;
+        p.gravity = 100.;
+        p.spin = 4.;
+        let layer = Layer::General as usize;
+        sys.begin(t, t, None, false);
+        sys.pool.emit(Layer::General, p);
+        sys.begin(t + Duration::from_millis(50), t, None, false);
+        let first = sys.pool.groups[layer][0];
+        assert_eq!(first.pos, vec2(5., 0.25));
+        assert_eq!(first.angle, 0.2);
+        sys.pool.emit(Layer::General, p);
+        sys.begin(t + Duration::from_millis(53), t, None, false);
+        let second = sys.pool.groups[layer][0];
+        assert!((second.pos.x - 0.15).abs() < 1e-6);
+        assert!((second.vel.y - 0.15).abs() < 1e-6);
+        assert_eq!(second.age, 0.003);
+        sys.begin(t + Duration::from_millis(156), t, None, false);
+        for p in &sys.pool.groups[layer] {
+            assert!((p.vel.x - 12.5).abs() < 1e-5);
+        }
+        sys.begin(t + Duration::from_millis(2256), t, None, false);
+        assert_eq!(sys.friction_fraction, 0.);
+        assert!((sys.pool.groups[layer][0].vel.x - 12.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn skid_is_general_and_paused_events_are_skipped() {
+        let t = Instant::now();
+        let mut sys = System::default();
+        sys.begin(t, t, None, true);
+        sys.event(&event(14), 0., None, WHITE);
+        assert_eq!(sys.pool.len(), 0);
+        sys.begin(t + Duration::from_millis(10), t, None, false);
+        sys.skid(Vec2::ZERO, 1., 1., 1.);
+        assert_eq!(
+            sys.pool.groups[Layer::General as usize][0].sprite,
+            Sprite::Smoke
+        );
+        assert!(sys.pool.groups[Layer::Trail as usize].is_empty());
+    }
+
+    #[test]
     fn emission_frequency_is_game_clock_based() {
         for fps in [30, 60, 144, 237, 2000] {
             let mut sys = System::default();
@@ -624,15 +722,15 @@ mod tests {
         let later = t + Duration::from_secs(1);
         sys.begin(later, t, None, true);
         sys.begin(later, t, None, false);
-        assert_eq!(sys.foreground[0].ticks, 0);
+        assert_eq!(sys.pool.groups[Layer::General as usize][0].age, 0.);
         sys.begin(later + Duration::from_millis(20), t, None, false);
-        assert!(sys.foreground[0].pos.y < 116.);
+        assert!(sys.pool.groups[Layer::General as usize][0].pos.y < 116.);
         sys.begin(t, t, None, false);
-        assert!(sys.foreground.is_empty());
+        assert_eq!(sys.pool.len(), 0);
         sys.event(&event(14), 0., None, WHITE);
         sys.serial = 9;
         sys.begin(later, later, None, false);
-        assert!(sys.foreground.is_empty());
+        assert_eq!(sys.pool.len(), 0);
         assert_eq!(sys.serial, 0);
     }
     #[test]
@@ -651,18 +749,24 @@ mod tests {
             (Effect::AIR_JUMP, 2),
             (Effect::FREEZE_STARS, 4),
         ] {
-            sys.foreground.clear();
+            sys.pool = Pool::default();
             sys.event(&event(kind), 0., None, WHITE);
-            assert_eq!(sys.foreground.len(), count);
+            assert_eq!(
+                sys.pool.groups.iter().map(|g| g.len()).sum::<usize>(),
+                count
+            );
             sys.event(&event(kind), 1.4, None, WHITE);
-            assert_eq!(sys.foreground.len(), count);
+            assert_eq!(
+                sys.pool.groups.iter().map(|g| g.len()).sum::<usize>(),
+                count
+            );
         }
-        for _ in 0..100 {
+        for _ in 0..130 {
             sys.event(&event(17), 0., None, WHITE);
         }
-        assert_eq!(sys.foreground.len(), LIMIT);
+        assert_eq!(sys.pool.len(), LIMIT);
         sys.begin(t + Duration::from_secs(2), t, None, false);
-        assert!(sys.foreground.is_empty());
+        assert_eq!(sys.pool.len(), 0);
     }
     #[test]
     fn rebound_and_wall_smoke() -> Result<()> {
@@ -673,18 +777,16 @@ mod tests {
         p.vel.x = -500.;
         p.gravity = 500.;
         p.drag = 0.7;
-        assert!(p.step(Some(&map), &mut rng));
+        assert!(p.step(Some(&map), &mut rng, 0.01, 0));
         assert!(p.vel.x > 0. && p.vel.y > 0.);
         assert_eq!(p.pos.x, 35.);
         let speed = p.vel.x;
-        for _ in 0..4 {
-            p.step(Some(&map), &mut rng);
-        }
-        assert_eq!(p.vel.x, speed * 0.7);
+        p.step(Some(&map), &mut rng, 0.04, 1);
+        assert!((p.vel.x - speed * 0.7).abs() < 0.001);
         p.sprite = Sprite::Snow;
         p.pos.x = 35.;
         p.vel.x = -500.;
-        p.step(Some(&map), &mut rng);
+        p.step(Some(&map), &mut rng, 0.01, 0);
         assert!(p.pos.x < 32.);
         Ok(())
     }
@@ -704,24 +806,35 @@ mod tests {
             smoke_velocity: [-1., 0.],
             trail_gap: None,
         };
+        shot.trail[1] = Some([10., 10.]); // before the portal
         sys.trail(&shot, WHITE);
-        assert_eq!(sys.trails.len(), 1);
-        assert_eq!(sys.trails[0].pos, vec2(500., 200.));
+        assert_eq!(sys.pool.groups[Layer::Trail as usize].len(), 1);
+        assert_eq!(
+            sys.pool.groups[Layer::Trail as usize][0].pos,
+            vec2(500., 200.)
+        );
         shot.weapon = 3;
         shot.trail = [Some([470., 200.]); 6];
         sys.trail(&shot, WHITE);
-        assert_eq!(sys.trails.len(), 3);
+        assert_eq!(sys.pool.groups[Layer::Trail as usize].len(), 3);
         assert!(
-            sys.trails[1..]
+            sys.pool.groups[Layer::Trail as usize]
                 .iter()
+                .take(2)
                 .all(|p| p.sprite == Sprite::Smoke && p.pos.x >= 470. && p.pos.x <= 500.)
         );
-        sys.steps = 0;
+        sys.begin(t + Duration::from_micros(53_500), t, None, false);
         shot.trail_gap = Some((5, 23, 12));
         sys.trail(&shot, WHITE);
-        assert_eq!(sys.trails.len(), 9);
-        assert!(sys.trails.last().unwrap().ticks >= 10);
+        assert_eq!(sys.pool.groups[Layer::Trail as usize].len(), 9);
+        let trails = &sys.pool.groups[Layer::Trail as usize];
+        assert!((trails[0].age - 0.0135).abs() < 1e-6);
+        assert!((trails[5].age - 0.1135).abs() < 1e-6);
         sys.trail(&shot, WHITE);
-        assert_eq!(sys.trails.len(), 9, "duplicate reconstruction");
+        assert_eq!(
+            sys.pool.groups[Layer::Trail as usize].len(),
+            9,
+            "duplicate reconstruction"
+        );
     }
 }

@@ -13,8 +13,13 @@ pub(super) struct Dialog {
     focused: usize,
     cursor: usize,
     selected: bool,
-    discard: bool,
     error: String,
+}
+
+pub(super) enum Outcome {
+    Continue,
+    Done,
+    Create(Box<Editor>),
 }
 
 impl Dialog {
@@ -43,7 +48,6 @@ impl Dialog {
             fields: [title, "36".into(), "16".into()],
             focused: 0,
             selected: true,
-            discard: false,
             error: String::new(),
         }
     }
@@ -54,12 +58,13 @@ impl Dialog {
         self.cursor = self.fields[field].len();
     }
 
-    fn submit(&mut self, e: &mut Editor, reload: Option<&mut Client>) -> Result<bool> {
+    fn submit(&self, e: &mut Editor, tabs: &Tabs, reload: Option<&mut Client>) -> Result<Outcome> {
         let title = self.fields[0].trim();
         ensure!(!title.is_empty(), "enter a map name");
+        ensure!(!tabs.contains(name(title)?), "map already open");
         if self.mode != Mode::New {
             e.write_map(Some(title), self.mode == Mode::Copy, reload)?;
-            return Ok(false);
+            return Ok(Outcome::Done);
         }
         let title = name(title)?;
         ensure!(!path(title)?.try_exists()?, "map already exists");
@@ -69,12 +74,12 @@ impl Dialog {
             (16..=2048).contains(&w) && (8..=2048).contains(&h),
             "16–2048 × 8–2048"
         );
-        if e.dirty && !self.discard {
-            self.discard = true;
-            return Ok(true);
-        }
-        *e = Editor::new(Document::new(w, h)?, title.to_owned(), None);
-        Ok(false)
+        ensure!(e.name != title, "map already open");
+        Ok(Outcome::Create(Box::new(Editor::new(
+            Document::new(w, h)?,
+            title.to_owned(),
+            None,
+        ))))
     }
 
     pub(super) fn show(
@@ -83,9 +88,9 @@ impl Dialog {
         k: &Keys,
         mouse: Vec2,
         e: &mut Editor,
-        locale: crate::desktop::Locale,
+        (locale, tabs): (crate::desktop::Locale, &Tabs),
         reload: Option<&mut Client>,
-    ) -> bool {
+    ) -> Outcome {
         let tr = language(locale);
         c.draw_rectangle(0., 0., 1024., 720., BLACK.with_alpha(0.65));
         c.rounded(Rect::new(227., 172., 570., 376.), 14., INK);
@@ -130,10 +135,22 @@ impl Dialog {
                 );
                 if self.fields[i] != old {
                     self.error.clear();
-                    self.discard = false;
                 }
             }
             let value = &self.fields[i];
+            if active
+                && k.draw_ime(
+                    c,
+                    value,
+                    self.cursor,
+                    self.selected,
+                    false,
+                    (x + 11., y + 28., w - 22.),
+                    19,
+                )
+            {
+                continue;
+            }
             let (line, offset) = c.visible_input(
                 value,
                 if active { self.cursor } else { value.len() },
@@ -166,17 +183,7 @@ impl Dialog {
                 MUTED,
             );
         }
-        let hint = if !self.error.is_empty() {
-            &self.error
-        } else if self.discard {
-            tr(
-                "Discard unsaved changes and create a map?",
-                "Сбросить изменения и создать карту?",
-            )
-        } else {
-            ""
-        };
-        text(c, &fit(c, hint, 506., 17), 259., 432., 17, PINK);
+        text(c, &fit(c, &self.error, 506., 17), 259., 432., 17, PINK);
         if button(
             k,
             c,
@@ -186,21 +193,19 @@ impl Dialog {
             false,
         ) || k.pressed(KeyCode::Escape)
         {
-            return false;
+            return Outcome::Done;
         }
-        let confirm = if self.discard {
-            tr("Discard and create", "Сбросить и создать")
-        } else if self.mode == Mode::New {
+        let confirm = if self.mode == Mode::New {
             tr("Create   Enter", "Создать   Enter")
         } else {
             tr("Save   Enter", "Сохранить   Enter")
         };
         if button(k, c, Rect::new(471., 469., 294., 46.), confirm, mouse, true) || k.enter() {
-            match self.submit(e, reload) {
-                Ok(keep) => return keep,
+            match self.submit(e, tabs, reload) {
+                Ok(outcome) => return outcome,
                 Err(err) => self.error = format!("{err:#}"),
             }
         }
-        true
+        Outcome::Continue
     }
 }

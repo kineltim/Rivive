@@ -23,6 +23,8 @@ pub(super) fn sensitive(line: &str) -> bool {
     }
     let lower = line.to_ascii_lowercase();
     [
+        "ws://",
+        "wss://",
         "rcon_auth",
         "rcon_login",
         "rcon_password",
@@ -70,52 +72,26 @@ fn named_login(arg: &str) -> Result<(String, String)> {
     ))
 }
 
-// One outstanding manual login. Forward it once to the other already
-// connected tee only after the original server confirms authentication.
-pub(super) struct Mirror {
-    dummy: bool,
-    user: String,
-    password: String,
-    since: Instant,
-}
-impl Mirror {
-    pub(super) fn new(dummy: bool, user: String, password: String) -> Self {
-        Self {
-            dummy,
-            user,
-            password,
-            since: Instant::now(),
+impl App {
+    pub(in crate::desktop) fn forget_pair(&mut self) {
+        if let Some(main) = &mut self.client {
+            main.forget_rcon_login();
+        }
+        if let Some(d) = &mut self.dummy {
+            d.client.forget_rcon_login();
         }
     }
-}
-
-impl Remote {
-    pub(in crate::desktop) fn forget_pair(&mut self) {
-        self.mirror = None;
-    }
-}
-impl App {
     pub(in crate::desktop) fn sync_rcon(&mut self) {
         self.chat_lines();
-        let Some(mirror) = &self.remote.mirror else {
-            return;
-        };
-        let (Some(main), Some(d)) = (&mut self.client, &mut self.dummy) else {
-            self.remote.mirror = None;
-            return;
-        };
-        let (source, other) = if mirror.dummy {
-            (&mut d.client, main)
+        let Some(main) = &mut self.client else { return };
+        let result = if let Some(d) = &mut self.dummy {
+            main.sync_rcon_login(Some(&mut d.client))
+                .and_then(|_| d.client.sync_rcon_login(Some(main)))
         } else {
-            (main, &mut d.client)
+            main.sync_rcon_login(None)
         };
-        if mirror.since.elapsed() >= Duration::from_secs(5) || other.rcon.authenticated {
-            self.remote.mirror = None;
-        } else if source.rcon.authenticated && other.state() == State::Online {
-            let pending = self.remote.mirror.take().unwrap();
-            if let Err(e) = other.rcon_auth(&pending.user, &pending.password) {
-                self.remote.console.error(e.to_string());
-            }
+        if let Err(e) = result {
+            self.remote.console.error(e.to_string());
         }
     }
     pub(super) fn rcon_line(&mut self, name: &str, arg: &str) -> Result<()> {
@@ -138,10 +114,7 @@ impl App {
                 "Протокол 0.7 передаёт только пароль",
             ));
         }
-        main.rcon_auth(&user, &password)?;
-        if self.dummy.is_some() {
-            self.remote.mirror = Some(Mirror::new(false, user, password));
-        }
+        main.rcon_pair_login(user, password)?;
         self.console.print(language(self.locale)(
             "RCON login sent · F2 for replies",
             "Запрос RCON отправлен · ответы в F2",
@@ -176,6 +149,7 @@ mod tests {
         a.keys.console_open = true;
         for text in [
             "rcOn_AuTh private_test",
+            "bind g rcon_auth private_test",
             "WhIsPeR 3 private_test",
             "status; whisper 5 private_test",
             r#"status; rcon_login "my admin" private_test"#,

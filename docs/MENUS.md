@@ -20,7 +20,7 @@
 | [menus_settings_credits](#menus_settings_credits) | 1 | 0 | 0 |
 | [menus_settings_ddnet](#menus_settings_ddnet) | 35 | 26 | 1 |
 | [menus_settings_general](#menus_settings_general) | 19 | 17 | 0 |
-| [menus_settings_graphics](#menus_settings_graphics) | 10 | 10 | 9 |
+| [menus_settings_graphics](#menus_settings_graphics) | 10 | 7 | 12 |
 | [menus_settings_language](#menus_settings_language) | 0 | 0 | 1 |
 | [menus_settings_player](#menus_settings_player) | 6 | 6 | 0 |
 | [menus_settings_sound](#menus_settings_sound) | 15 | 15 | 0 |
@@ -628,11 +628,11 @@
 
 **Имена с совпадением**
 
-`cl_showfps`, `gfx_borderless`, `gfx_display_all_video_modes`, `gfx_fsaa_samples`, `gfx_fullscreen`, `gfx_high_detail`, `gfx_refresh_rate`, `gfx_screen`, `gfx_vsync`, `ui_color`
+`cl_showfps`, `gfx_display_all_video_modes`, `gfx_high_detail`, `gfx_refresh_rate`, `gfx_screen`, `gfx_vsync`, `ui_color`
 
 **Прочие имена**
 
-`gfx_backend`, `gfx_driver_is_blocked`, `gfx_gl_major`, `gfx_gl_minor`, `gfx_gl_patch`, `gfx_gpu_name`, `gfx_screen_height`, `gfx_screen_refresh_rate`, `gfx_screen_width`
+`gfx_backend`, `gfx_borderless`, `gfx_driver_is_blocked`, `gfx_fsaa_samples`, `gfx_fullscreen`, `gfx_gl_major`, `gfx_gl_minor`, `gfx_gl_patch`, `gfx_gpu_name`, `gfx_screen_height`, `gfx_screen_refresh_rate`, `gfx_screen_width`
 
 | Строка | Элемент | Подпись | Имена в строке |
 | ---: | --- | --- | --- |

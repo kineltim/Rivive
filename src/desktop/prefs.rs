@@ -123,7 +123,7 @@ impl Preferences {
         app.display.backend = self.backend();
         app.display.preferred = serde_json::from_value::<(u32, u32)>(v["window_size"].clone())
             .ok()
-            .filter(|&(w, h)| (480..=16384).contains(&w) && (320..=16384).contains(&h));
+            .filter(|&(w, h)| (320..=16384).contains(&w) && (240..=16384).contains(&h));
         app.browser.filters = browser::Filters::initial();
         app.browser.filters.load(v);
         app.browser.groups.load(v);
@@ -481,6 +481,7 @@ impl Preferences {
                 .unwrap()
                 .0
         );
+        v["zoom"] = json!(super::camera::level(app.zoom).round() as i32);
         v["snd_enable"] = json!(!app.muted);
         v["inp_mousesens"] = json!((app.keys.sensitivity * 100.).round() as i32);
 

@@ -189,7 +189,7 @@ impl Filters {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Browser, Filter, Sort, local, parse};
+    use super::super::{Browser, Sort, local, parse};
     use super::*;
     use rivive::server_info::{LanServer, ServerInfo};
     fn sample() -> Browser {
@@ -262,7 +262,6 @@ mod tests {
         assert!(names(&mut b).is_empty());
         b.filters.br_filter_serveraddress = ":8303".into();
         assert_eq!(names(&mut b), ["Test Race"]);
-        b.category = Filter::Friends;
         b.favorites_only = true;
         b.filters.br_filter_string = "x".into();
         b.reset_filters();

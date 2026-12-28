@@ -213,6 +213,10 @@ impl App {
         cfg.maps = Some(local.dir.join("maps"));
         cfg.cache = None;
         self.client = Some(Client::connect(local.peer, cfg)?);
+        if self.editor.is_some() {
+            self.tabs.playtesting = true;
+            self.hide_editor();
+        }
         self.controls = Controls::default();
         self.keys.reset();
         self.notice = None;

@@ -59,8 +59,8 @@ impl UdpBinding {
     pub fn port(&self) -> u16 {
         self.port
     }
-    fn open(&self, v4: bool) -> Result<UdpSocket> {
-        let ip = if self.ips.is_empty() {
+    pub(crate) fn local_ip(&self, v4: bool) -> Result<IpAddr> {
+        Ok(if self.ips.is_empty() {
             if v4 {
                 IpAddr::from([0; 4])
             } else {
@@ -72,7 +72,10 @@ impl UdpBinding {
                 .find(|ip| ip.is_ipv4() == v4)
                 .copied()
                 .context("bindaddr and destination use different IP versions")?
-        };
+        })
+    }
+    fn open(&self, v4: bool) -> Result<UdpSocket> {
+        let ip = self.local_ip(v4)?;
         let bind = |p| UdpSocket::bind(SocketAddr::new(ip, p));
         let socket = if self.port == 0 {
             bind(0)

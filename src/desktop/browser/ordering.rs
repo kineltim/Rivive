@@ -121,10 +121,6 @@ impl Ping {
     }
 }
 impl Browser {
-    pub fn location_code(&self) -> &'static str {
-        self.location.code()
-    }
-
     pub fn load_order(&mut self, v: &Value) {
         self.sort = v["br_sort"]
             .as_u64()
@@ -325,10 +321,10 @@ mod tests {
         let ip = b.entries[i].address;
         assert!(matches!(b.entries[i].ping, Ping::Estimated(199)));
         assert_eq!(b.entries[i].ping_label(), "CHN");
-        b.selected = 2;
+        b.selected = Some(2);
         b.record_ping(ip, Ping::Measured(18));
         assert_eq!(names(&b), ["Remote", "Nearby", "Local", "Empty"]);
-        assert_eq!(b.selected, 0);
+        assert_eq!(b.selected, Some(0));
         b.order_command("br_location", "as:cn")?;
         assert!(matches!(b.entries[i].ping, Ping::Measured(18)));
         assert_eq!(b.entries[i].ping_label(), "18");

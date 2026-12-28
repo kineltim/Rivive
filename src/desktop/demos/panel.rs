@@ -426,19 +426,29 @@ impl Panel {
         );
         text(c, &fit(c, &range, w - 40., 16), x + 20., y + 63., 16, MUTED);
         c.rounded(d.input, 6., Color::from_hex(0x28374b));
-        let (shown, offset) = c.visible_input(&cut.name, cut.cursor, 17, d.input.w - 22.);
-        if cut.selected {
-            c.draw_rectangle(
-                d.input.x + 10.,
-                d.input.y + 7.,
-                c.width(shown, 17),
-                24.,
-                Color::from_hex(0x326699),
-            );
-        } else if c.start.elapsed().as_millis() % 1000 < 650 {
-            c.draw_rectangle(d.input.x + 10. + offset, d.input.y + 7., 2., 24., MINT);
+        if !app.keys.draw_ime(
+            c,
+            &cut.name,
+            cut.cursor,
+            cut.selected,
+            false,
+            (d.input.x + 10., d.input.y + 25., d.input.w - 22.),
+            17,
+        ) {
+            let (shown, offset) = c.visible_input(&cut.name, cut.cursor, 17, d.input.w - 22.);
+            if cut.selected {
+                c.draw_rectangle(
+                    d.input.x + 10.,
+                    d.input.y + 7.,
+                    c.width(shown, 17),
+                    24.,
+                    Color::from_hex(0x326699),
+                );
+            } else if c.start.elapsed().as_millis() % 1000 < 650 {
+                c.draw_rectangle(d.input.x + 10. + offset, d.input.y + 7., 2., 24., MINT);
+            }
+            text(c, shown, d.input.x + 10., d.input.y + 25., 17, WHITE);
         }
-        text(c, shown, d.input.x + 10., d.input.y + 25., 17, WHITE);
         let legacy = cut
             .legacy
             .map(|on| (d.legacy, tr("Save as 0.6", "В формате 0.6"), on));

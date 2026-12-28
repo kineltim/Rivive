@@ -7,6 +7,8 @@ use crate::map_art::{
     SoundSource, TileLayer,
 };
 use std::collections::BTreeMap;
+mod groups;
+pub use groups::{Decoration, GroupLayer};
 
 const BEZIER_UUID: uuid::Uuid = uuid::uuid!("3ab4f84d-d9cc-3c78-b585-0d6ccdb2e25c");
 
@@ -647,7 +649,6 @@ impl ArtState {
         for group in &mut self.groups {
             group.layers.retain(|r| !predicate(r));
         }
-        self.groups.retain(|g| g.is_game || !g.layers.is_empty());
     }
 }
 
@@ -672,6 +673,7 @@ impl Document {
     pub fn swap_art_snapshot(&mut self, mut snapshot: MapArtSnapshot) -> MapArtSnapshot {
         std::mem::swap(&mut self.art, &mut snapshot.state);
         std::mem::swap(&mut self.art_dirty, &mut snapshot.dirty);
+        self.sync_group_physics();
         self.rebuild_zone_settings();
         snapshot
     }
@@ -688,6 +690,17 @@ impl Document {
         width: usize,
         height: usize,
         placement: LayerPlacement,
+    ) -> Result<usize> {
+        self.add_tiles_at(name, width, height, placement, None)
+    }
+
+    fn add_tiles_at(
+        &mut self,
+        name: &str,
+        width: usize,
+        height: usize,
+        placement: LayerPlacement,
+        group: Option<usize>,
     ) -> Result<usize> {
         validate_name(name, 11)?;
         ensure!(
@@ -712,7 +725,7 @@ impl Document {
             placement,
         });
         self.art.tile_ids.push(id);
-        self.art.insert_layer_ref(placement, LayerRef::Tile(id));
+        self.art.insert_at(group, placement, LayerRef::Tile(id));
         self.art_dirty = true;
         Ok(idx)
     }
@@ -820,6 +833,16 @@ impl Document {
         image: i32,
         placement: LayerPlacement,
     ) -> Result<usize> {
+        self.add_quads_at(name, image, placement, None)
+    }
+
+    fn add_quads_at(
+        &mut self,
+        name: &str,
+        image: i32,
+        placement: LayerPlacement,
+        group: Option<usize>,
+    ) -> Result<usize> {
         validate_name(name, 11)?;
         ensure!(
             image == -1 || (image >= 0 && (image as usize) < self.art.images.len()),
@@ -836,7 +859,7 @@ impl Document {
             placement,
         });
         self.art.quad_ids.push(id);
-        self.art.insert_layer_ref(placement, LayerRef::Quad(id));
+        self.art.insert_at(group, placement, LayerRef::Quad(id));
         self.art_dirty = true;
         Ok(idx)
     }
@@ -1109,6 +1132,16 @@ impl Document {
         sound_track: i32,
         placement: LayerPlacement,
     ) -> Result<usize> {
+        self.add_sounds_at(name, sound_track, placement, None)
+    }
+
+    fn add_sounds_at(
+        &mut self,
+        name: &str,
+        sound_track: i32,
+        placement: LayerPlacement,
+        group: Option<usize>,
+    ) -> Result<usize> {
         validate_name(name, 11)?;
         ensure!(
             sound_track == -1
@@ -1126,7 +1159,7 @@ impl Document {
             placement,
         });
         self.art.sound_ids.push(id);
-        self.art.insert_layer_ref(placement, LayerRef::Sound(id));
+        self.art.insert_at(group, placement, LayerRef::Sound(id));
         self.art_dirty = true;
         Ok(idx)
     }
@@ -1370,27 +1403,6 @@ impl Document {
         }
 
         // kind 4: Groups & kind 5: Layers
-        let existing_physics: std::collections::BTreeSet<PhysicsLayer> = self
-            .art
-            .groups
-            .iter()
-            .flat_map(|g| g.layers.iter())
-            .filter_map(|r| match r {
-                LayerRef::Physics(pl) => Some(*pl),
-                _ => None,
-            })
-            .collect();
-        let new_physics: Vec<PhysicsLayer> = self
-            .edited
-            .iter()
-            .copied()
-            .filter(|&pl| {
-                pl != PhysicsLayer::Game
-                    && !existing_physics.contains(&pl)
-                    && pl.read(&self.map).iter().any(|&b| b != 0)
-            })
-            .collect();
-
         let mut emitted_groups: Vec<(usize, Vec<i32>)> = Vec::new();
         let mut emitted_layers: Vec<(usize, Vec<i32>)> = Vec::new();
         let emit_physics =
@@ -1429,7 +1441,9 @@ impl Document {
                     ])
                 } else {
                     let raw = pl.read(&self.map);
-                    if raw.is_empty() {
+                    if raw.is_empty()
+                        || self.allocated_layers.contains(&pl) && raw.iter().all(|&b| b == 0)
+                    {
                         return None;
                     }
                     let blank_block = add_block(vec![0; 4 * self.map.tiles.len()]);
@@ -1472,14 +1486,6 @@ impl Document {
                         if let Some(words) = emit_physics(*pl, &mut add_block) {
                             let id = emitted_layers.len();
                             emitted_layers.push((id, words));
-                        }
-                        if *pl == PhysicsLayer::Game {
-                            for &extra in &new_physics {
-                                if let Some(words) = emit_physics(extra, &mut add_block) {
-                                    let id = emitted_layers.len();
-                                    emitted_layers.push((id, words));
-                                }
-                            }
                         }
                     }
                     LayerRef::Tile(tid) => {
@@ -1525,8 +1531,10 @@ impl Document {
                     LayerRef::Quad(qid) => {
                         if let Some(pos) = self.art.quad_ids.iter().position(|id| id == qid) {
                             let ql = &self.art.quad_layers[pos];
+                            // DDNet writes one dummy record for older readers
+                            // even when the layer's advertised count is zero.
                             let data_block = if ql.quads.is_empty() {
-                                -1
+                                add_block(vec![0; 152])
                             } else {
                                 add_block(encode_quads(&ql.quads))
                             };
@@ -1553,7 +1561,7 @@ impl Document {
                         if let Some(pos) = self.art.sound_ids.iter().position(|id| id == sid) {
                             let sl = &self.art.sound_layers[pos];
                             let data_block = if sl.sources.is_empty() {
-                                -1
+                                add_block(vec![0; 52])
                             } else {
                                 add_block(encode_sound_sources(&sl.sources))
                             };

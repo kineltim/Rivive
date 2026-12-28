@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export RIVIVE_VANILLA="${RIVIVE_VANILLA:-0}"
+export MANUAL_ADDRESS="${MANUAL_ADDRESS:-0}"
 if test "$RIVIVE_VANILLA" = 1; then
     server=$(realpath "${TEEWORLDS_SERVER:?set TEEWORLDS_SERVER}")
     map=$(realpath "${TEEWORLDS_MAPS:?set TEEWORLDS_MAPS}/ctf1.map")
@@ -15,6 +17,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
@@ -61,23 +64,41 @@ for attempt in {1..100}; do
     sleep .1
 done
 test -n "$win" || { cat game.log; exit 1; }
-xdotool windowfocus "$win"
+xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
+source "$gui_ready"
+wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
 press() { xdotool key "$1"; sleep .32; }
 console() { xdotool type --delay 30 -- "$1"; press Return; }
 sleep 1
-press F2
+press p
 sleep 1.4
-press ctrl+a
-xdotool type --delay 60 -- "RiviveLAN$port"
-press ctrl+p
-press F7
-sleep .5
-press ctrl+d
-press F5
-sleep 1.4
+if test "$MANUAL_ADDRESS" = 1; then
+    menu_click 300 759
+    press ctrl+a
+    xdotool type --delay 50 -- "tw-0.7+udp://127.0.0.1:$port"
+    press ctrl+f
+    press ctrl+a
+    xdotool type --delay 50 -- "NoMatchesRivive"
+    press ctrl+r
+    sleep 1.5
+    press F1
+    console ui_server_address
+    press F1
+else
+    press ctrl+f
+    press ctrl+a
+    xdotool type --delay 60 -- "RiviveLAN$port"
+    press Down
+    press ctrl+p
+    press F7
+    sleep .5
+    press ctrl+d
+    press F5
+    sleep 1.4
+fi
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
 press Return
-press Return
+if test "$MANUAL_ADDRESS" = 0; then press Return; fi
 sleep 2
 press F1
 console status
@@ -93,13 +114,18 @@ else
 fi
 console exit
 wait "$game"
-python3 -c 'import json, os; assert json.load(open("cfg/rivive/settings.json"))["br_filter_string"] == "RiviveLAN" + os.environ["port"]'
-grep -F "tw-0.7+udp://127.0.0.1:$port" "$XDG_CONFIG_HOME/rivive/settings.json" >/dev/null
+if test "$MANUAL_ADDRESS" = 1; then
+    grep -F "ui_server_address  tw-0.7+udp://127.0.0.1:$port" output.txt
+    python3 -c 'import json; assert json.load(open("cfg/rivive/settings.json"))["br_filter_string"] == "NoMatchesRivive"'
+else
+    python3 -c 'import json, os; assert json.load(open("cfg/rivive/settings.json"))["br_filter_string"] == "RiviveLAN" + os.environ["port"]'
+    grep -F "tw-0.7+udp://127.0.0.1:$port" "$XDG_CONFIG_HOME/rivive/settings.json" >/dev/null
+fi
 touch passed
 GUI
 if test "${RIVIVE_GAMESCOPE:-0}" = 1; then
     timeout -k 3s 70s gamescope --backend headless -W 1440 -H 900 -w 1440 -h 900 -r 120 -- bash window.sh "$binary"
 else
-    timeout -k 3s 70s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash window.sh "$binary"
+    timeout -k 3s 70s xvfb-run -n "${XVFB_SERVER:-284}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash window.sh "$binary"
 fi
 test -f passed

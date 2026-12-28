@@ -77,27 +77,72 @@ const HUD_RIGHT: &[(&str, &str)] = &[
 ];
 
 impl App {
+    fn number_label(&self, c: &Canvas, label: &str, (x, y, width): (f32, f32, f32), size: u16) {
+        let draft = &self.settings.draft;
+        let remaining = width - c.width(": ", size) - c.width(draft, size).max(64.);
+        let prefix = format!("{}: ", fit(c, label, remaining.max(0.), size));
+        let start = c.width(&prefix, size);
+        c.outlined(&prefix, x, y, size, MINT);
+        if !self
+            .keys
+            .draw_ime_tail(c, draft, self.selected, (x + start, y, width - start), size)
+        {
+            c.outlined(draft, x + start, y, size, MINT);
+        }
+    }
+
     pub(super) fn sound_page(&mut self, c: &Canvas, m: Vec2, left: f32, right: f32) {
-        if self.muted || self.keys.pressed(KeyCode::PageUp) {
-            self.settings.page = 0;
-        } else if self.keys.pressed(KeyCode::PageDown) {
-            self.settings.page = 1;
+        let editing = self.settings.number.is_some();
+        if !editing {
+            if self.keys.pressed(KeyCode::KeyM) {
+                self.set_row("snd_enable", i32::from(self.muted));
+            }
+            if self.keys.pressed(KeyCode::Tab) || self.keys.pressed(KeyCode::ArrowDown) {
+                self.settings.volume_row = (self.settings.volume_row + 1) % 5;
+            } else if self.keys.pressed(KeyCode::ArrowUp) {
+                self.settings.volume_row = (self.settings.volume_row + 4) % 5;
+            }
         }
         let mut y = 64.;
+        let mut index = 0;
         for row in rows(self, 7, 0) {
-            let extra = matches!(
-                row.key,
-                "cl_threadsoundloading" | "snd_rate" | "snd_buffer_size"
-            );
-            if extra != (self.settings.page == 1) {
-                continue;
-            }
             if row.max > 1 {
                 y += 6.;
             }
-            self.sound_row(c, m, &row, Rect::new(left, y, right - left, 24.));
+            let rect = Rect::new(left, y, right - left, 24.);
+            if row.key.ends_with("_volume") {
+                let hot = rect.contains(m);
+                if hot && (self.keys.clicked() || self.keys.wheel != 0.) {
+                    self.settings.volume_row = index;
+                }
+                if !editing && self.settings.volume_row == index {
+                    c.rounded(rect, 4., WHITE.with_alpha(0.08));
+                    let delta = i32::from(self.keys.pressed(KeyCode::ArrowRight))
+                        - i32::from(self.keys.pressed(KeyCode::ArrowLeft))
+                        + if hot && self.keys.wheel != 0. {
+                            5 * self.keys.wheel.signum() as i32
+                        } else {
+                            0
+                        };
+                    if delta != 0 {
+                        let value =
+                            prefs::Preferences::panel(self)[row.key].as_i64().unwrap() as i32;
+                        self.set_row(row.key, (value + delta).clamp(0, 100));
+                    }
+                }
+                index += 1;
+                let preview = Rect::new(left + rect.w * 0.5 - 90., y, 72., 24.);
+                if index <= 3
+                    && small_button(c, preview, language(self.locale)("Test", "Тест"), m)
+                    && self.keys.clicked()
+                {
+                    self.settings.preview_sound = Some(if index == 3 { 33 } else { 10 });
+                    y += 24.;
+                    continue;
+                }
+            }
+            self.sound_row(c, m, &row, rect);
             if self.muted {
-                self.settings.page = 0;
                 break;
             }
             y += 24.;
@@ -133,14 +178,17 @@ impl App {
             let suffix = if row.max == 100 { "%" } else { "" };
             format!("{}: {value}{suffix}", row.label)
         };
-        let half = w * 0.5 - 6.;
-        c.outlined(
-            &fit(c, &title, half, 15),
-            x,
-            y + 17.,
-            15,
-            if editing { MINT } else { WHITE },
-        );
+        let half = w * 0.5
+            - if row.key.ends_with("_volume") {
+                96.
+            } else {
+                6.
+            };
+        if editing {
+            self.number_label(c, row.label, (x, y + 17., half), 15);
+        } else {
+            c.outlined(&fit(c, &title, half, 15), x, y + 17., 15, WHITE);
+        }
         self.option_slider(c, m, row, rect, value);
     }
 
@@ -167,7 +215,11 @@ impl App {
                 }
             }
         }
-        c.outlined(&fit(c, label, w - 30., 15), x + 30., y + 17., 15, WHITE);
+        let size = (11..=15)
+            .rev()
+            .find(|&n| c.width(label, n) <= w - 30.)
+            .unwrap_or(11);
+        c.outlined(&fit(c, label, w - 30., size), x + 30., y + 17., size, WHITE);
         hot && self.keys.clicked()
     }
 
@@ -192,6 +244,7 @@ impl App {
                 self.settings.slider_grab_offset = offset;
                 self.settings.drag = Some((row.key, 0));
             } else if rect.contains(m) && (m.y < y || m.x < rail.x - 12.) {
+                self.keys.ime_prompt_changed();
                 self.settings.number = Some((row.key, row.min, row.max));
                 self.settings.draft = value.to_string();
                 self.selected = true;
@@ -321,23 +374,23 @@ impl App {
             // Keep the value visible even when the translated label needs shortening.
             let label = percent_label.unwrap_or(label);
             let title = format!("{label}: {number}");
-            let size = (13..=if appearance { 15 } else { 16 })
+            let min = if appearance { 10 } else { 13 };
+            let size = (min..=if appearance { 15 } else { 16 })
                 .rev()
                 .find(|&size| c.width(&title, size) <= width)
-                .unwrap_or(13);
+                .unwrap_or(min);
             let label = fit(
                 c,
                 label,
                 width - c.width(&format!(": {number}"), size),
                 size,
             );
-            c.outlined(
-                &format!("{label}: {number}"),
-                if appearance { x + 1. } else { x },
-                y + 18.,
-                size,
-                if editing { MINT } else { WHITE },
-            );
+            let label_x = if appearance { x + 1. } else { x };
+            if editing {
+                self.number_label(c, &label, (label_x, y + 18., width), size);
+            } else {
+                c.outlined(&format!("{label}: {number}"), label_x, y + 18., size, WHITE);
+            }
             if appearance {
                 self.option_slider(c, m, row, rect, value);
                 return;
@@ -366,6 +419,7 @@ impl App {
                 if track.contains(m) {
                     self.settings.drag = Some((row.key, 0));
                 } else {
+                    self.keys.ime_prompt_changed();
                     self.settings.number = Some((row.key, row.min, row.max));
                     self.settings.draft = value.to_string();
                     self.selected = true;
@@ -399,7 +453,6 @@ impl App {
             let hot = rect.contains(m);
             if hot && self.keys.clicked() {
                 self.settings.sub = i;
-                self.settings.page = 0;
                 self.settings.drag = None;
             }
             let background = if self.settings.sub == i {
@@ -424,7 +477,7 @@ impl App {
             );
         }
         let sub = self.settings.sub;
-        let mut items = rows(self, 4, sub);
+        let items = rows(self, 4, sub);
         let w = (right - left - 24.) / 2.;
         let mid = right - w;
         let title = |x, y, label: &str| c.outlined(label, x, y, 24, WHITE);
@@ -436,79 +489,82 @@ impl App {
                 || row.max >= 0xffffff
         };
         if sub == 0 {
-            if self.settings.page != 0 || m.y >= 620. {
-                paginate(c, &self.keys, m, &mut self.settings.page, 2, left, 640.);
-            } else if self.keys.pressed(KeyCode::PageDown) || self.keys.wheel < 0. {
-                self.settings.page = 1;
-            }
-            if self.settings.page == 0 {
-                title(left, 128., "HUD");
-                title(mid, 128., "DDRace HUD");
-                title(left, 338., tr("Scoreboard", "Таблица счёта"));
-                for (x, list) in [(left, HUD_LEFT), (mid, HUD_RIGHT)] {
-                    for (i, &(key, en)) in list.iter().enumerate() {
-                        // Keep the reserved line when a parent option is off.
-                        if (key == "cl_showhud_jumps_indicator" && self.hud.cl_showhud_ddrace == 0)
-                            || (key == "cl_freezebars_alpha_inside_freeze"
-                                && self.hud.cl_show_freeze_bars == 0)
-                        {
-                            continue;
-                        }
-                        if let Some(row) = items.iter().find(|r| r.key == key) {
-                            self.appearance_row(
-                                c,
-                                m,
-                                row,
-                                Rect::new(
-                                    x,
-                                    142.8 + 24. * i as f32,
-                                    w,
-                                    if row.max > 1 { 48. } else { 24. },
-                                ),
-                                if !self.locale.is_english() {
-                                    row.label
-                                } else {
-                                    en
-                                },
-                            );
-                        }
+            title(left, 128., "HUD");
+            title(mid, 128., "DDRace HUD");
+            title(left, 338., tr("Scoreboard", "Таблица счёта"));
+            for (x, list) in [(left, HUD_LEFT), (mid, HUD_RIGHT)] {
+                for (i, &(key, en)) in list.iter().enumerate() {
+                    // Keep the reserved line when a parent option is off.
+                    if (key == "cl_showhud_jumps_indicator" && self.hud.cl_showhud_ddrace == 0)
+                        || (key == "cl_freezebars_alpha_inside_freeze"
+                            && self.hud.cl_show_freeze_bars == 0)
+                    {
+                        continue;
+                    }
+                    if let Some(row) = items.iter().find(|r| r.key == key) {
+                        self.appearance_row(
+                            c,
+                            m,
+                            row,
+                            Rect::new(
+                                x,
+                                142.8 + 24. * i as f32,
+                                w,
+                                if row.max > 1 { 48. } else { 24. },
+                            ),
+                            if !self.locale.is_english() {
+                                row.label
+                            } else {
+                                en
+                            },
+                        );
                     }
                 }
-                for (i, row) in items.iter().filter(|row| row.max >= 0xffffff).enumerate() {
-                    let en = if row.key == "cl_authed_player_color" {
-                        "Authed name color in scoreboard"
+            }
+            for (i, row) in items.iter().filter(|row| row.max >= 0xffffff).enumerate() {
+                let en = if row.key == "cl_authed_player_color" {
+                    "Authed name color in scoreboard"
+                } else {
+                    "Same clan color in scoreboard"
+                };
+                self.appearance_row(
+                    c,
+                    m,
+                    row,
+                    Rect::new(left, 352.8 + 36. * i as f32, w, 30.),
+                    if !self.locale.is_english() {
+                        row.label
                     } else {
-                        "Same clan color in scoreboard"
-                    };
-                    self.appearance_row(
-                        c,
-                        m,
-                        row,
-                        Rect::new(left, 352.8 + 36. * i as f32, w, 30.),
-                        if !self.locale.is_english() {
-                            row.label
-                        } else {
-                            en
-                        },
-                    );
-                }
-                return;
+                        en
+                    },
+                );
             }
-            for page in 1..=4 {
-                items.extend(rows(self, 4, page).into_iter().filter(|row| {
-                    matches!(
-                        row.key,
-                        "cl_video_showchat"
-                            | "cl_video_show_direction"
-                            | "cl_video_show_hook_coll_other"
-                            | "cl_nameplates_always"
-                            | "cl_show_broadcasts"
-                            | "cl_motd_time"
-                            | "cl_print_motd"
-                            | "cl_print_broadcasts"
-                    )
-                }));
+            let extra: Vec<_> = items.iter().filter(|row| !main_hud(row)).collect();
+            let lines = extra.len().div_ceil(2);
+            let mut area = Rect::new(left, 430., right - left, 254.);
+            let offset =
+                self.settings
+                    .content
+                    .update(c, &self.keys, m, &mut area, lines as f32 * 24., 72.);
+            let m = if area.contains(m) {
+                m
+            } else {
+                Vec2::splat(-2000.)
+            };
+            c.menu_clip(Some(area));
+            for (i, row) in extra.into_iter().enumerate() {
+                let x = if i < lines { left } else { mid };
+                let width = if i < lines { w } else { area.x + area.w - mid };
+                self.appearance_row(
+                    c,
+                    m,
+                    row,
+                    Rect::new(x, area.y + (i % lines) as f32 * 24. - offset, width, 24.),
+                    row.label,
+                );
             }
+            c.menu_clip(None);
+            return;
         }
         if sub == 3 {
             title(left, 128., tr("Hook collision line", "Линия хука"));
@@ -517,7 +573,6 @@ impl App {
             return;
         }
         let heading = match sub {
-            0 => tr("Additional HUD settings", "Дополнительно"),
             1 => tr("Chat", "Чат"),
             2 => tr("Name Plate", "Имена"),
             4 => tr("Info Messages", "События"),
@@ -528,8 +583,6 @@ impl App {
             self.appearance_details(r, m, &items, Rect::new(left, 142.8, w, 540.));
             return;
         }
-        let mut x = left;
-        let mut y = 142.;
         if sub == 5 {
             title(left, 326., tr("Entities", "Объекты"));
             let names = [
@@ -557,20 +610,6 @@ impl App {
                     );
                 }
             }
-        }
-        for row in items
-            .iter()
-            .filter(|row| sub != 5 && (sub != 0 || !main_hud(row)))
-        {
-            let h = 24.;
-            if y + h > 620. && x == left {
-                x = mid;
-                y = 142.;
-            }
-            self.appearance_row(c, m, row, Rect::new(x, y, w, h), row.label);
-            y += h;
-        }
-        if sub == 5 {
             title(mid, 128., tr("Preview", "Предпросмотр"));
             let tick = c.start.elapsed().as_secs_f64() * 50.;
             for i in 0..5 {
@@ -673,7 +712,7 @@ impl App {
         let Rect { x, y, w, .. } = area;
         let mid = x + w + 24.;
         let sub = self.settings.sub;
-        let field = |a: &mut App, key: &str, en: &str, x: f32, y: f32| {
+        let field = |a: &mut App, key: &str, en: &'static str, x: f32, y: f32| {
             if let Some(row) = items.iter().find(|r| r.key == key) {
                 a.appearance_row(
                     c,
@@ -691,15 +730,26 @@ impl App {
                             24.
                         },
                     ),
-                    if !a.locale.is_english() || en.is_empty() {
+                    if en.is_empty() {
                         row.label
                     } else {
-                        en
+                        tr(en, row.label)
                     },
                 );
             }
         };
         if sub == 4 {
+            for (i, key) in [
+                "cl_show_broadcasts",
+                "cl_motd_time",
+                "cl_print_motd",
+                "cl_print_broadcasts",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                field(self, key, "", x, y + 120. + 24. * i as f32);
+            }
             field(self, "cl_showkillmessages", "Show kill messages", x, y);
             field(
                 self,
@@ -866,6 +916,7 @@ impl App {
                 );
             }
         }
+        field(self, "cl_nameplates_always", "", x, plates_top + 10. * 24.);
         let strength = self.hud.plates.cl_nameplates_strong;
         for (i, label) in [
             tr(
@@ -904,20 +955,29 @@ impl App {
                 strength_top + 48.,
             );
         }
-        for (top, label, mode) in [
+        for (top, context, ru, mode) in [
             (
                 plates_top,
-                tr("Show name plates", "Показывать имена"),
+                "Show name plates",
+                "Показывать имена",
                 self.hud.cl_nameplates * 2 + self.hud.cl_nameplates_own,
             ),
             (
                 keys_top,
-                tr("Show players' key presses", "Нажатия игроков"),
+                "Show players' key presses",
+                "Нажатия игроков",
                 [0, 2, 3, 1][self.hud.plates.cl_show_direction as usize],
             ),
         ] {
-            c.outlined(label, x + 1., top + 18., 15, WHITE);
+            let title = tr(context, ru);
+            let width = w * 0.5 - 6.;
+            let font = (9..=15)
+                .rev()
+                .find(|&n| c.width(title, n) <= width)
+                .unwrap_or(9);
+            c.outlined(&fit(c, title, width, font), x + 1., top + 17., font, WHITE);
             let segment = (w * 0.5 - 6.) / 4.;
+            let tr = self.locale.in_context(context);
             for (i, label) in [
                 tr("None", "Нет"),
                 tr("Own", "Свои"),
@@ -945,11 +1005,16 @@ impl App {
                     }),
                     [i == 0, i == 3, i == 0, i == 3],
                 );
+                let font = (9..=13)
+                    .rev()
+                    .find(|&n| c.width(label, n) <= rect.w - 3.)
+                    .unwrap_or(9);
+                let label = fit(c, label, rect.w - 3., font);
                 c.outlined(
-                    label,
-                    rect.x + (rect.w - c.width(label, 13)) * 0.5,
+                    &label,
+                    rect.x + (rect.w - c.width(&label, font)) * 0.5,
                     top + 17.,
-                    13,
+                    font,
                     WHITE,
                 );
                 if rect.contains(m) && self.keys.clicked() {
@@ -1066,7 +1131,9 @@ impl App {
                 m,
                 row,
                 Rect::new(x, top, w, h),
-                if !self.locale.is_english() {
+                if row.max >= 0xffffff {
+                    self.locale.in_context("Hook collision line color")(label, row.label)
+                } else if !self.locale.is_english() {
                     row.label
                 } else {
                     label

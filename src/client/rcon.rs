@@ -6,8 +6,18 @@ const MAP_END: Uuid = uuid!("43fd0a8b-8b23-350d-b3f6-0de549246a70");
 const CMD_START: Uuid = uuid!("85f67ffe-f1b1-3af3-98c4-26dbf77111b7");
 const CMD_END: Uuid = uuid!("5e02c980-6ca1-3c99-a9af-4650ae956252");
 
+// Owned solely by the live source client. Never copied to Config, Resume,
+// demos, or an automatically reconnected client.
+struct Login {
+    user: String,
+    password: String,
+    session: Uuid,
+    peer: SocketAddr,
+    since: Instant,
+}
 #[derive(Default)]
 pub struct Rcon {
+    login: Option<Login>,
     pub authenticated: bool,
     // A vote can start and finish within one network update on small servers.
     pub latest_vote: Option<(Instant, String)>,
@@ -71,6 +81,7 @@ impl Rcon {
             10 => {
                 self.authenticated = r.int()? != 0;
                 if !self.authenticated {
+                    self.login = None;
                     self.latest_vote = None;
                 }
                 let list = !r.0.is_empty() && r.int()? != 0;
@@ -83,6 +94,10 @@ impl Rcon {
             }
             11 => {
                 let text = r.string()?;
+                // DDNet reports failed logins as a line, without AUTH_OFF.
+                if !self.authenticated && text.starts_with("Wrong password") {
+                    self.login = None;
+                }
                 if self.lines.len() == 256 {
                     self.lines.pop_front();
                 }
@@ -112,6 +127,55 @@ impl Rcon {
     }
 }
 impl Client {
+    /// Explicit local login with one optional partner authentication.
+    pub fn rcon_pair_login(&mut self, user: String, password: String) -> Result<()> {
+        ensure!(self.rcon.login.is_none(), "RCON login already pending");
+        self.rcon_auth(&user, &password)?;
+        self.rcon.login = Some(Login {
+            user,
+            password,
+            session: self.connection_id,
+            peer: self.peer,
+            since: Instant::now(),
+        });
+        Ok(())
+    }
+    pub fn forget_rcon_login(&mut self) {
+        self.rcon.login = None;
+    }
+    pub fn sync_rcon_login(&mut self, partner: Option<&mut Client>) -> Result<()> {
+        let Some(login) = &self.rcon.login else {
+            return Ok(());
+        };
+        if login.session != self.connection_id
+            || login.peer != self.peer
+            || self.net.0.is_none()
+            || (!self.rcon.authenticated && login.since.elapsed() >= Duration::from_secs(5))
+        {
+            self.forget_rcon_login();
+            return Ok(());
+        }
+        let Some(other) = partner else { return Ok(()) };
+        if other.connection_id != login.session
+            || other.peer != login.peer
+            || other.is_dummy == self.is_dummy
+            || other.config.sixup != self.config.sixup
+            || other.net.0.is_none()
+            || other.rcon.authenticated
+            || other.rcon.login.is_some()
+        {
+            self.forget_rcon_login();
+        } else if self.rcon.authenticated
+            && matches!(
+                other.state,
+                State::Entering | State::AwaitingSnapshot | State::Online
+            )
+        {
+            let login = self.rcon.login.take().unwrap();
+            other.send_rcon_login(&login.user, &login.password)?;
+        }
+        Ok(())
+    }
     pub fn rcon_auth(&mut self, user: &str, password: &str) -> Result<()> {
         ensure!(
             self.state == State::Online && !self.rcon.authenticated && self.playback.is_none(),
@@ -125,6 +189,10 @@ impl Client {
                 && !password.contains('\0'),
             "invalid RCON credentials"
         );
+        self.forget_rcon_login();
+        self.send_rcon_login(user, password)
+    }
+    fn send_rcon_login(&mut self, user: &str, password: &str) -> Result<()> {
         self.net.send(
             Message::system(18).string(user).string(password).int(1),
             true,
@@ -139,12 +207,81 @@ impl Client {
             !line.is_empty() && line.len() < 512 && !line.chars().any(char::is_control),
             "invalid RCON command"
         );
+        if line.split(';').any(|cmd| {
+            cmd.split_whitespace()
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("logout"))
+        }) {
+            self.forget_rcon_login();
+        }
         self.net.send(Message::system(17).string(line), true)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pair_requires_confirmation_same_session_and_peer() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let addr = socket.local_addr()?;
+        let mut main = Client::connect(addr, Config::default())?;
+        let mut dummy = Client::connect(addr, Config::default())?;
+        dummy.state = State::Entering;
+        dummy.is_dummy = true;
+        let session = main.connection_id;
+        let login = || Login {
+            user: String::new(),
+            password: String::from("example"),
+            session,
+            peer: addr,
+            since: Instant::now(),
+        };
+        main.rcon.login = Some(login());
+        main.rcon.receive(10, Reader(&[1, 1]))?;
+        main.rcon.login.as_mut().unwrap().since -= Duration::from_secs(10);
+        main.sync_rcon_login(None)?;
+        assert!(main.rcon.login.is_some());
+        main.sync_rcon_login(Some(&mut dummy))?;
+        assert!(main.rcon.login.is_none());
+        dummy.connection_id = main.connection_id;
+        dummy.peer.set_port(1);
+        main.rcon.login = Some(login());
+        main.sync_rcon_login(Some(&mut dummy))?;
+        assert!(main.rcon.login.is_none());
+        dummy.peer = addr;
+        main.rcon.login = Some(login());
+        main.rcon.receive(10, Reader(&[0]))?;
+        assert!(main.rcon.login.is_none());
+        main.rcon.login = Some(login());
+        main.rcon.login.as_mut().unwrap().since -= Duration::from_secs(6);
+        main.sync_rcon_login(Some(&mut dummy))?;
+        assert!(main.rcon.login.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn redirect_drops_confirmed_login_before_replacing_socket() -> Result<()> {
+        let from = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let to = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let mut c = Client::connect(from.local_addr()?, Config::default())?;
+        let redirect = Message::system(0)
+            .bytes(uuid!("4efe406a-7774-33f1-bfde-1806ff6d1528").as_bytes())
+            .int(to.local_addr()?.port().into());
+        c.net
+            .0
+            .as_mut()
+            .unwrap()
+            .loopback_messages(&from, &[(Some(1), redirect)])?;
+        c.state = State::Online;
+        c.rcon_pair_login(String::new(), uuid::Uuid::new_v4().simple().to_string())?;
+        c.rcon.receive(10, Reader(&[1, 1]))?;
+        assert!(c.rcon.login.is_some());
+        c.update(&Input::default())?;
+        assert_eq!(c.server_address(), Some(to.local_addr()?));
+        assert!(c.rcon.login.is_none() && !c.rcon.authenticated);
+        Ok(())
+    }
+
     #[test]
     fn native_map_list_is_guarded_and_removes_only_the_named_entry() -> Result<()> {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;

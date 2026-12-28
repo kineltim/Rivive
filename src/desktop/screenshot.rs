@@ -8,6 +8,9 @@ pub(super) struct Screenshot {
     job: Option<JoinHandle<Result<PathBuf>>>,
 }
 impl Screenshot {
+    pub fn needs_frame(&self) -> bool {
+        self.requested.is_some()
+    }
     pub fn busy(&self) -> bool {
         self.requested.is_some() || self.job.is_some()
     }

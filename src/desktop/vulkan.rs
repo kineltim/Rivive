@@ -2,11 +2,11 @@
 use super::settings::Options;
 use anyhow::{Context, Result, bail, ensure};
 use glam::Vec2;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{ops::Range, sync::Arc};
 use wgpu::{self as gpu, util::DeviceExt};
 use winit::window::Window;
 mod analysis;
+mod gl;
 mod mipmap;
 
 fn gl_version(driver: &str) -> Option<[i32; 3]> {
@@ -152,17 +152,20 @@ struct Swapchain {
     surface: gpu::Surface<'static>,
     config: gpu::SurfaceConfiguration,
     dirty: bool,
-    fast: gpu::PresentMode,
 }
 pub struct Gpu {
     render_threads: usize,
     quad_as_triangle: bool,
-    outstanding: Arc<AtomicUsize>,
+    format: gpu::TextureFormat,
+    fast: Option<gpu::PresentMode>,
+    mode: Option<gpu::PresentMode>,
     pub(super) backend: Backend,
     pub adapter_name: String,
     pub adapters: Vec<String>,
     pub device: gpu::Device,
     pub queue: gpu::Queue,
+    // wgpu requires queue submissions to stop while the surface is reconfigured.
+    submit_lock: Arc<std::sync::Mutex<()>>,
     surface: Option<Swapchain>,
     pub samples: u32,
     multisampled: Option<gpu::TextureView>,
@@ -177,6 +180,18 @@ pub struct Gpu {
 }
 
 mod prepare;
+
+mod presenter;
+pub(super) use presenter::Presenter;
+
+fn tile_buffer(device: &gpu::Device) -> gpu::Buffer {
+    device.create_buffer(&gpu::BufferDescriptor {
+        label: Some("Tile layer transforms"),
+        size: (8192 * size_of::<TileInstance>()) as u64,
+        usage: gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
 
 fn vertex_buffer(device: &gpu::Device, size: u64) -> gpu::Buffer {
     device.create_buffer(&gpu::BufferDescriptor {
@@ -212,7 +227,7 @@ impl Gpu {
     }
     pub(super) fn with_adapter(
         window: Option<Arc<Window>>,
-        selected: Backend,
+        configured: Backend,
         preferred: &str,
         options: &mut Options,
         cache: &mut [String; 2],
@@ -220,7 +235,7 @@ impl Gpu {
         let requested = options.gfx_fsaa_samples as u32;
         let selected = match std::env::var("RIVIVE_BACKEND") {
             Ok(value) => Backend::parse(&value).context("invalid RIVIVE_BACKEND")?,
-            Err(_) => selected,
+            Err(_) => configured,
         };
         let strict = std::env::var("RIVIVE_REQUIRE_BACKEND").as_deref() == Ok("1");
         let mut errors = Vec::new();
@@ -230,19 +245,38 @@ impl Gpu {
                 .copied()
                 .filter(|&b| !strict && b != selected),
         ) {
-            let mut attempt = |name, samples| {
-                Self::open(window.clone(), backend, name, samples, options, cache).map_err(|e| {
-                    let message = format!("{}: {e:#}", backend.name);
-                    eprintln!("{message}");
-                    errors.push(message);
-                })
-            };
-            if let Ok(gpu) = attempt(preferred, requested) {
-                return Ok(gpu);
-            }
-            if (preferred != "auto" || requested > 1)
-                && let Ok(gpu) = attempt("auto", 0)
-            {
+            let configured_version = gl::version(options);
+            if let Ok(gpu) = gl::try_versions(backend, options, |options| {
+                let mut attempt = |name, samples| {
+                    Self::open(window.clone(), backend, name, samples, options, cache).inspect_err(
+                        |e| {
+                            let message = format!("{}: {e:#}", backend.name);
+                            eprintln!("{message}");
+                            errors.push(message);
+                        },
+                    )
+                };
+                match attempt(preferred, requested) {
+                    Err(e)
+                        if !e.is::<gl::RejectDriver>()
+                            && (preferred != "auto" || requested > 1) =>
+                    {
+                        attempt("auto", 0)
+                    }
+                    result => result,
+                }
+            }) {
+                // A temporary GLES fallback or environment override must not
+                // replace the requested desktop GL version on the next launch.
+                if backend != configured {
+                    gl::set_version(options, configured_version);
+                }
+                if backend != selected {
+                    eprintln!(
+                        "Rivive: {} unavailable, using {}",
+                        selected.name, backend.name
+                    );
+                }
                 return Ok(gpu);
             }
         }
@@ -266,11 +300,7 @@ impl Gpu {
                     gpu::InstanceDescriptor::new_with_display_handle(Box::new(w.clone()))
                 })
         };
-        let version = [
-            options.gfx_gl_major,
-            options.gfx_gl_minor,
-            options.gfx_gl_patch,
-        ];
+        let version = gl::version(options);
         if matches!(label, "OpenGL ES" | "DirectX 11") {
             descriptor.backend_options.gl.gles_minor_version = match (label, version) {
                 ("OpenGL ES", [3, 1, _]) => gpu::Gles3MinorVersion::Version1,
@@ -278,7 +308,7 @@ impl Gpu {
                 _ => gpu::Gles3MinorVersion::Version0,
             };
         }
-        let instance = gpu::Instance::new(descriptor);
+        let instance = gl::instance(label, version, descriptor);
         let surface = window
             .as_ref()
             .map(|w| instance.create_surface(w.clone()))
@@ -314,17 +344,13 @@ impl Gpu {
         let info = adapter.get_info();
         let gl = matches!(label, "OpenGL" | "OpenGL ES");
         if gl {
-            if analysis::blocked(&info) {
-                options.gfx_driver_is_blocked = 1;
-                bail!("blocked OpenGL driver: {}", info.driver_info);
-            }
-            options.gfx_driver_is_blocked = 0;
-            if let Some(actual) = gl_version(&info.driver_info) {
-                ensure!(
-                    actual >= version,
-                    "requested GL {version:?}, available {actual:?}"
-                );
-            }
+            gl::check_driver(options, analysis::blocked(&info), &info.driver_info)?;
+            let actual = gl_version(&info.driver_info)
+                .with_context(|| format!("unrecognized GL version: {}", info.driver_info))?;
+            ensure!(
+                actual >= version,
+                "requested GL {version:?}, available {actual:?}"
+            );
         }
         #[cfg(windows)]
         match label {
@@ -369,13 +395,7 @@ impl Gpu {
         .context("device initialization failed")?;
         if gl {
             let key = [identifier(&info.name), identifier(&info.driver_info)];
-            if options.gfx_3d_texture_analysis_ran == 0 || *cache != key {
-                options.gfx_3d_texture_analysis_ran = 0;
-                analysis::analyze(&device, &queue).context("GL array sampling failed")?;
-                *cache = key;
-                options.gfx_3d_texture_analysis_ran = 1;
-                eprintln!("Rivive {label}: texture array analysis passed");
-            }
+            gl::verify_sampling(options, cache, key, || analysis::analyze(&device, &queue))?;
         }
         let mut format = gpu::TextureFormat::Rgba8Unorm;
         let surface = if let Some((surface, window)) = surface.zip(window) {
@@ -404,7 +424,6 @@ impl Gpu {
                 gpu::PresentMode::Fifo
             };
             Some(Swapchain {
-                fast: config.present_mode,
                 instance,
                 window,
                 surface,
@@ -494,12 +513,7 @@ impl Gpu {
         if let Some(error) = internal.or(pollster::block_on(validation.pop())) {
             bail!("2D pipeline unavailable: {error}");
         }
-        let tile_instances = device.create_buffer(&gpu::BufferDescriptor {
-            label: Some("Tile layer transforms"),
-            size: (8192 * size_of::<TileInstance>()) as u64,
-            usage: gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let tile_instances = tile_buffer(&device);
         let layout = pipeline.get_bind_group_layout(0);
         let sampler = |mode| {
             device.create_sampler(&gpu::SamplerDescriptor {
@@ -520,7 +534,9 @@ impl Gpu {
                 std::thread::available_parallelism().map_or(1, usize::from),
             ),
             quad_as_triangle: options.gfx_quad_as_triangle != 0,
-            outstanding: Arc::default(),
+            format,
+            fast: surface.as_ref().map(|s| s.config.present_mode),
+            mode: surface.as_ref().map(|s| s.config.present_mode),
             backend,
             adapter_name: info.name,
             samples,
@@ -528,6 +544,7 @@ impl Gpu {
             adapters,
             device,
             queue,
+            submit_lock: Default::default(),
             surface,
             pipeline,
             tile_pipeline,
@@ -652,36 +669,25 @@ impl Gpu {
         }))
     }
     pub fn set_vsync(&mut self, vsync: bool) {
-        if let Some(s) = &mut self.surface {
-            let mode = if vsync {
-                gpu::PresentMode::Fifo
-            } else {
-                s.fast
-            };
-            if mode != s.config.present_mode {
-                s.config.present_mode = mode;
-                s.dirty = true;
-            }
+        self.mode = self
+            .fast
+            .map(|fast| if vsync { gpu::PresentMode::Fifo } else { fast });
+        if let (Some(s), Some(mode)) = (&mut self.surface, self.mode)
+            && mode != s.config.present_mode
+        {
+            s.config.present_mode = mode;
+            s.dirty = true;
         }
     }
     pub fn presentation(&self) -> &'static str {
-        match self.surface.as_ref().map(|s| s.config.present_mode) {
+        match self.mode {
             Some(gpu::PresentMode::Immediate) => "Immediate",
             Some(gpu::PresentMode::Mailbox) => "Mailbox",
             Some(_) => "FIFO",
             None => "Offscreen",
         }
     }
-    // Keep input, networking and immediate-mode UI running while the GPU drains.
-    pub(super) fn ready(&self, asynchronous: bool) -> Result<bool> {
-        if !asynchronous || self.outstanding.load(Ordering::Acquire) < 2 {
-            return Ok(true);
-        }
-        self.device.poll(gpu::PollType::Poll)?;
-        Ok(self.outstanding.load(Ordering::Acquire) < 2)
-    }
-
-    pub fn present(&mut self, frame: &Frame, size: Vec2) -> Result<()> {
+    pub(super) fn present(&mut self, frame: &Frame, size: Vec2) -> Result<bool> {
         use gpu::CurrentSurfaceTexture as Status;
         let surface = self.surface.as_mut().context("missing window")?;
         let (width, height) = (size.x as u32, size.y as u32);
@@ -694,6 +700,7 @@ impl Gpu {
             }
             surface.config.width = width;
             surface.config.height = height;
+            let _guard = self.submit_lock.lock().unwrap();
             surface.surface.configure(&self.device, &surface.config);
             surface.dirty = false;
         }
@@ -703,15 +710,15 @@ impl Gpu {
                 surface.dirty = true;
                 t
             }
-            Status::Timeout | Status::Occluded => return Ok(()),
+            Status::Timeout | Status::Occluded => return Ok(false),
             Status::Lost => {
                 surface.surface = surface.instance.create_surface(surface.window.clone())?;
                 surface.dirty = true;
-                return Ok(());
+                return Ok(false);
             }
             Status::Outdated => {
                 surface.dirty = true;
-                return Ok(());
+                return Ok(false);
             }
             Status::Validation => bail!("{} surface validation failed", self.backend.name),
         };
@@ -722,12 +729,7 @@ impl Gpu {
             surface.window.pre_present_notify();
         }
         self.queue.present(target);
-        let pending = self.outstanding.clone();
-        pending.fetch_add(1, Ordering::Relaxed);
-        self.queue.on_submitted_work_done(move || {
-            pending.fetch_sub(1, Ordering::Release);
-        });
-        Ok(())
+        Ok(true)
     }
     pub fn render(&mut self, view: &gpu::TextureView, frame: &Frame) {
         if self.samples > 1 {
@@ -836,7 +838,11 @@ impl Gpu {
                 }
             }
         }
-        self.queue.submit([encoder.finish()]);
+        self.submit(encoder.finish());
+    }
+    fn submit(&self, commands: gpu::CommandBuffer) {
+        let _guard = self.submit_lock.lock().unwrap();
+        self.queue.submit([commands]);
     }
 }
 
@@ -851,7 +857,7 @@ pub struct Capture {
 impl Capture {
     pub fn new(gpu: &Gpu, width: u32, height: u32) -> Result<Self> {
         use wgpu::TextureFormat::*;
-        let format = gpu.surface.as_ref().map_or(Rgba8Unorm, |s| s.config.format);
+        let format = gpu.format;
         ensure!(
             matches!(
                 format,
@@ -919,7 +925,7 @@ impl Capture {
             },
             self.target.size(),
         );
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit(encoder.finish());
         let (tx, rx) = std::sync::mpsc::channel();
         self.pixels.map_async(gpu::MapMode::Read, .., move |r| {
             let _ = tx.send(r);
@@ -1095,7 +1101,7 @@ fn benchmark_demo_frames() -> Result<()> {
             for _ in 0..count {
                 let t = Instant::now();
                 renderer.canvas.begin(size);
-                app.play(&mut renderer, None)?;
+                app.play(&mut renderer, None, Some(Duration::ZERO))?;
                 cpu += t.elapsed();
                 let c = &mut renderer.canvas;
                 c.gpu.render(&target.view, c.frame.get_mut());

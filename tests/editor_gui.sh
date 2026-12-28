@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
@@ -11,14 +12,17 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 
-timeout -k 3s 60s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 92s xvfb-run -n "${XVFB_SERVER:-266}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+source "$gui_ready"
 "$1" --name Runner >game.log 2>&1 &
 game=$!
-trap 'kill "$game" 2>/dev/null || true' EXIT
+trap 'if [[ $? != 0 ]]; then tail -30 game.log; fi; kill "$game" 2>/dev/null || true' EXIT
+trap 'echo "Failed at GUI line $LINENO: $BASH_COMMAND" >&2' ERR
 for attempt in {1..100}; do
     win=$(xdotool search --onlyvisible --name 'Rivive - DDNet Rust' | head -1)
     if test -n "$win"; then break; fi
@@ -26,9 +30,10 @@ for attempt in {1..100}; do
 done
 test -n "$win"
 xdotool windowfocus "$win"
+wait_for_frame "$win" "$game"
 sleep .7
 press() { xdotool key "$1"; sleep .22; }
-click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
+click() { menu_click "$@"; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
 xdotool keydown Shift_L
 click 118 707
@@ -69,13 +74,13 @@ test -s data/rivive/maps/Portal.map
 cp data/rivive/maps/Portal.map tiles.map
 press q
 click 81 321
-xdotool mousemove --window "$win" 600 420
+menu_move 600 420
 press Insert
-xdotool mousemove --window "$win" 815 463
+menu_move 815 463
 press Insert
 xdotool mousedown 1
 sleep .2
-xdotool mousemove --window "$win" 772 424
+xdotool mousemove_relative -- -21 -19
 sleep .3
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-align.png"; fi
 xdotool mouseup 1
@@ -102,7 +107,7 @@ console 'editor_add_image bg_cloud1 2048 1024'
 press F1
 click 89 490
 press ctrl+s
-press Escape
+press ctrl+F4
 press F1
 console 'editor Portal'
 press q

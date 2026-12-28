@@ -1,3 +1,4 @@
+use super::input::Capture;
 use super::*;
 use std::sync::Arc;
 use winit::{
@@ -12,7 +13,11 @@ use winit::{
 // still sends at most one input per tick, independent of this poll interval.
 const NETWORK_INTERVAL: Duration = Duration::from_millis(4);
 
+mod pacing;
+use pacing::Pacing;
+
 struct Session {
+    presenter: Option<vulkan::Presenter>,
     window: Arc<Window>,
     renderer: Renderer,
     controller: controller::Driver,
@@ -20,7 +25,9 @@ struct Session {
     app: App,
     prefs: Option<prefs::Preferences>,
     last_frame: Instant,
-    next_frame: Instant,
+    pacing: Pacing,
+    last_input: Instant,
+    last_tick: Instant,
     next_network: Instant,
     fps_start: Instant,
     frames: u32,
@@ -30,17 +37,14 @@ struct Session {
     discord: discord::Presence,
 
     zero_size: bool,
-    demo_cursor_hidden: bool,
 }
 impl App {
     fn confirm_exit(&mut self) -> bool {
-        if self.editor.as_mut().is_none_or(|e| e.confirm_close()) {
+        if self.confirm_documents() {
             return true;
         }
-        self.disconnect();
+        self.keys.confirmation = None;
         self.keys.bind_open = false;
-        self.keys.hud_open = false;
-        self.keys.sound_open = false;
         self.keys.console_open = false;
         self.keys.reset();
         false
@@ -59,7 +63,7 @@ impl Session {
                 Window::default_attributes()
                     .with_title("Rivive - DDNet Rust - Alpha")
                     .with_inner_size(LogicalSize::new(1280, 800))
-                    .with_min_inner_size(LogicalSize::new(480, 320)),
+                    .with_min_inner_size(winit::dpi::PhysicalSize::new(320, 240)),
             )?,
         );
         let size = window.inner_size();
@@ -118,13 +122,22 @@ impl Session {
         let now = Instant::now();
         Ok(Self {
             window,
+            // DXGI may send synchronous window messages during present/resize.
+            // winit also requires the GUI thread to reacquire a lost HWND.
+            presenter: if cfg!(windows) {
+                None
+            } else {
+                Some(vulkan::Presenter::new(&mut renderer.canvas.gpu)?)
+            },
             renderer,
             controller: Default::default(),
             audio: Default::default(),
             app,
             prefs: Some(prefs),
             last_frame: now,
-            next_frame: now,
+            pacing: Pacing::new(now),
+            last_input: now,
+            last_tick: now,
             next_network: now,
             fps_start: now,
             frames: 0,
@@ -134,7 +147,6 @@ impl Session {
             discord: Default::default(),
 
             zero_size: false,
-            demo_cursor_hidden: false,
         })
     }
     fn live(&self) -> bool {
@@ -143,18 +155,65 @@ impl Session {
             .as_ref()
             .is_some_and(|c| c.playback().is_none())
     }
-    fn tick(&mut self) -> Result<bool> {
-        let now = Instant::now();
+    fn active(&self) -> bool {
+        !self.hidden && !self.zero_size && self.app.keys.focused
+    }
+    fn poll_network(&mut self) {
+        if self.live()
+            && let Err(e) = self.app.update_network(None)
+        {
+            self.app.connection_failed(e);
+        }
+    }
+    fn run_due(&mut self, now: Instant) -> Result<bool> {
+        let active = self.active();
+        let app = &self.app;
+        let visible =
+            !self.hidden && !self.zero_size && (active || app.options.gfx_backgroundrender != 0);
+        let recording = app.recorder.active();
+        let rate = app.options.update_rate(active);
+        let graphics = if recording || !visible {
+            0
+        } else {
+            app.keys.camera.gfx_refresh_rate
+        };
+        let update = self.pacing.update(now, rate, graphics);
+        if let Some(presenter) = &mut self.presenter {
+            self.frames += presenter.completed()?;
+        }
+        let elapsed = now - self.fps_start;
+        if elapsed >= Duration::from_millis(500) {
+            self.renderer.canvas.fps = (self.frames as f32 / elapsed.as_secs_f32()).round() as u32;
+            self.fps_start = now;
+            self.frames = 0;
+        }
+        let present = visible
+            && self.presenter.as_ref().is_none_or(|presenter| {
+                presenter.ready(!recording && app.options.gfx_asyncrender_old != 0)
+            })
+            && self.pacing.render(now, update);
+        if update {
+            self.update(now);
+        }
+        if update || present {
+            self.next_network = now + NETWORK_INTERVAL;
+            return self.tick(now, present);
+        }
+        if now >= self.next_network && self.network_wakeup() {
+            self.next_network = now + NETWORK_INTERVAL;
+            self.poll_network();
+        }
+        Ok(true)
+    }
+    fn network_wakeup(&self) -> bool {
+        (self.active() || self.app.options.cl_refresh_rate_inactive == 0) && self.live()
+    }
+    fn update(&mut self, now: Instant) {
         let app = &mut self.app;
         #[cfg(target_os = "linux")]
         app.poll_input_fifo();
         app.poll_replay();
         app.poll_video();
-        self.renderer.update_packs(app);
-        if app.reload_skins {
-            self.renderer.load_custom(app);
-        }
-        self.renderer.update_skins(app, now);
         if let Err(e) = app.poll_menu_server() {
             app.menu_server = None;
             app.error = e.to_string();
@@ -166,42 +225,104 @@ impl Session {
                 editor.status = e.to_string();
             }
         }
-        let frame_time = now.duration_since(self.last_frame);
-        app.keys.dt = frame_time.as_secs_f32();
+        app.keys.dt = (now - self.last_input).as_secs_f32();
+        self.last_input = now;
         app.keys.sub_tick_aiming = app.options.cl_sub_tick_aiming != 0;
-        self.last_frame = now;
-        app.step_benchmark(now, frame_time);
-        app.sync_network_log();
         let cursor = app.keys.cursor;
-        app.update_touch();
+        if app.editor.is_none() {
+            app.update_touch();
+        }
         self.controller.poll(app);
-        if app.keys.cursor != cursor {
+        if app.keys.cursor != cursor && !app.keys.menu_cursor() {
             let p = app.keys.cursor;
             let _ = self
                 .window
                 .set_cursor_position(winit::dpi::PhysicalPosition::new(p.x as f64, p.y as f64));
         }
-        if app.confirm_input() {
+        self.audio.update(
+            now,
+            app.options.snd_rate as u32,
+            app.options.snd_buffer_size as u32,
+            app.options.cl_threadsoundloading != 0,
+        );
+        if let Some(audio) = self.audio.as_ref() {
+            let mut levels = app.levels;
+            if app.options.snd_game == 0 {
+                levels.game = 0;
+            }
+            if app.options.snd_enable_music == 0 {
+                levels.music = 0;
+            }
+            if let Some(id) = app.settings.preview_sound.take() {
+                audio.play(rivive::SoundEvent::global(id));
+            }
+            audio.set_levels(
+                levels,
+                app.muted || (app.options.snd_nonactive_mute != 0 && !app.keys.focused),
+                app.client.is_none(),
+            );
+        }
+    }
+    fn tick(&mut self, now: Instant, present: bool) -> Result<bool> {
+        let app = &mut self.app;
+        if app.client.is_some() {
+            app.round_report(now);
+        }
+        // Menus, overlays and the editor consume input while building their
+        // geometry. Keep pending edges until that pass. Gameplay samples the
+        // controls on every update, even while the presenter is busy.
+        let draw = present || app.recorder.active() || app.screenshot.needs_frame();
+        if !draw
+            && !app.console.quit
+            && !app.console.minimize
+            && (app.client.is_none() || app.editor.is_some() || app.keys.overlay_open())
+        {
+            self.poll_network();
+            return Ok(true);
+        }
+        app.keys.dt = (now - self.last_tick).as_secs_f32();
+        self.last_tick = now;
+        let frame_time = now - self.last_frame;
+        if draw {
+            self.renderer.update_packs(app);
+            if app.reload_skins {
+                self.renderer.load_custom(app);
+            }
+            self.renderer.update_skins(app, now);
+            app.step_benchmark(now, frame_time);
+            self.last_frame = now;
+        }
+        app.sync_network_log();
+        if app.confirm_input() && app.confirm_exit() {
             self.restart = std::mem::take(&mut app.console.restart);
             return Ok(false);
         }
         app.keys.demo_keys =
             app.client.as_ref().and_then(Client::playback).is_some() && !app.keys.overlay_open();
-        if app.keys.confirmation.is_none() && !app.demo_dialog_input() {
-            app.scoreboard_input();
-            app.pause_input();
-            if !app.keys.game_menu {
+        if app.keys.ctrl_pressed(KeyCode::KeyE)
+            && app.keys.shift_pressed(KeyCode::KeyE)
+            && !app.keys.overlay_open()
+            && app.controls.chat.is_none()
+        {
+            if app.editor.is_some() {
+                app.hide_editor();
+            } else if let Err(err) = app.editor_command("editor", "") {
+                app.error = err.to_string();
+            }
+        }
+        if app.editor.is_some() {
+            app.console_input();
+        } else if app.keys.confirmation.is_none() && !app.demo_dialog_input() {
+            if app.keys.bind_open {
                 app.controls_input();
-                app.hud_input();
-                if !app.keys.hud_open && !app.keys.bind_open {
-                    app.ghosts_input();
-                    app.voting_input();
-                    if !app.keys.vote_open && !app.keys.ghost_open {
-                        if !app.keys.sound_open {
-                            app.console_input();
-                        }
-                        app.volume_input(self.audio.as_ref());
-                    }
+            } else {
+                app.scoreboard_input();
+                app.pause_input();
+                app.settings_shortcuts();
+                app.pause_shortcuts();
+                if !app.keys.game_menu {
+                    app.console_input();
+                    app.volume_input();
                 }
             }
         }
@@ -219,36 +340,15 @@ impl Session {
         if std::mem::take(&mut app.console.minimize) {
             self.window.set_minimized(true);
         }
-        self.audio.update(
-            now,
-            app.options.snd_rate as u32,
-            app.options.snd_buffer_size as u32,
-        );
-        if let Some(audio) = self.audio.as_ref() {
-            let mut levels = app.levels;
-            if app.options.snd_game == 0 {
-                levels.game = 0;
-            }
-            if app.options.snd_enable_music == 0 {
-                levels.music = 0;
-            }
-            audio.set_levels(
-                levels,
-                app.muted || (app.options.snd_nonactive_mute != 0 && !app.keys.focused),
-                app.client.is_none(),
-            );
-        }
-        if app.keys.pressed(KeyCode::F8) {
-            app.locale = Locale::legacy(!app.locale.is_russian());
-        }
         if app.keys.pressed(KeyCode::F11) {
             app.toggle_fullscreen();
         }
         app.sync_display(&self.window, now);
-        let online = app
-            .client
-            .as_ref()
-            .is_some_and(|c| c.state() == State::Online && c.playback().is_none());
+        let online = app.editor.is_none()
+            && app
+                .client
+                .as_ref()
+                .is_some_and(|c| c.state() == State::Online && c.playback().is_none());
         if app.start_settings && app.keys.overlay_open() && !app.keys.game_menu {
             app.settings.values = serde_json::Value::Null;
         }
@@ -302,16 +402,37 @@ impl Session {
         }
         // Winit delivers the physical pixel size to Keys::event before
         // drawing. Avoid two synchronous X11 geometry queries per frame.
-        self.renderer.canvas.begin(app.keys.size);
-        if app.client.is_some() {
-            if let Err(e) = app.play(&mut self.renderer, self.audio.as_ref()) {
+        if draw {
+            self.renderer.canvas.begin(app.keys.size);
+        }
+        if app.editor.is_some() {
+            if app.client.as_ref().is_some_and(|c| c.playback().is_none()) {
+                if let Err(err) = app.update_network(None) {
+                    app.connection_failed(err);
+                } else {
+                    app.process_server_text();
+                    app.store_team_saves();
+                }
+            }
+            if draw {
+                self.renderer.edit_map(app);
+            }
+        } else if app.client.is_some() {
+            if let Err(e) = app.play(
+                &mut self.renderer,
+                self.audio.as_ref(),
+                draw.then_some(frame_time),
+            ) {
                 app.connection_failed(e);
             }
-        } else if app.editor.is_some() {
-            self.renderer.edit_map(app);
+        } else if !draw {
+            return Ok(true);
         } else {
             let previous = app.menu_hover.take();
-            if !self.renderer.menu(app) && !app.ask_to_leave(confirmation::Request::Quit) {
+            if !self.renderer.menu(app)
+                && !app.ask_to_leave(confirmation::Request::Quit)
+                && app.confirm_exit()
+            {
                 return Ok(false);
             }
             if let Some(old) = previous
@@ -321,10 +442,11 @@ impl Session {
             }
             self.renderer.menu_hint(app);
         }
-        let online = app
-            .client
-            .as_ref()
-            .is_some_and(|c| c.state() == State::Online && c.playback().is_none());
+        let online = app.editor.is_none()
+            && app
+                .client
+                .as_ref()
+                .is_some_and(|c| c.state() == State::Online && c.playback().is_none());
         if let Some(c) = &mut app.client {
             if let Some((addr, latency)) = c.take_server_latency() {
                 app.browser
@@ -357,105 +479,86 @@ impl Session {
         {
             app.notice = Some((e.to_string(), now));
         }
-        let status = match app.screenshot.tick(&mut self.renderer.canvas) {
-            Ok(None) => None,
-            Ok(Some(path)) => Some(format!(
-                "{}  {}",
-                language(app.locale)("Screenshot", "Снимок"),
-                path.display()
-            )),
-            Err(e) => Some(format!(
-                "{}  {e:#}",
-                language(app.locale)("Screenshot failed", "Ошибка снимка")
-            )),
-        };
-        if let Some(line) = status {
-            app.console.print(&line);
-            app.notice = Some((line, now));
-        }
-        if app.keys.confirmation.is_some() {
-            app.draw_confirmation(&self.renderer.canvas);
-        } else if app.keys.game_menu {
-            app.draw_pause(&self.renderer);
-        } else if app.keys.bind_open {
-            app.draw_controls(&self.renderer.canvas);
-        } else if app.keys.hud_open {
-            app.draw_hud_panel(&self.renderer.canvas);
-        } else if app.keys.ghost_open {
-            app.ghosts_menu(&self.renderer.canvas);
-        } else if app.keys.vote_open {
-            app.voting_menu(&self.renderer);
-        } else if app.keys.sound_open {
-            app.draw_sound_panel(&self.renderer.canvas, self.audio.as_ref().is_some());
-        } else if app.keys.console_open {
-            let console = if app.remote.open {
-                &mut app.remote.console
-            } else {
-                &mut app.console
+        if draw {
+            let status = match app.screenshot.tick(&mut self.renderer.canvas) {
+                Ok(None) => None,
+                Ok(Some(path)) => Some(format!(
+                    "{}  {}",
+                    language(app.locale)("Screenshot", "Снимок"),
+                    path.display()
+                )),
+                Err(e) => Some(format!(
+                    "{}  {e:#}",
+                    language(app.locale)("Screenshot failed", "Ошибка снимка")
+                )),
             };
-            console.draw(
-                &self.renderer.canvas,
-                app.locale,
-                app.keys.cursor,
-                &app.options,
+            if let Some(line) = status {
+                app.console.print(&line);
+                app.notice = Some((line, now));
+            }
+            if app.keys.confirmation.is_some() {
+                app.draw_confirmation(&self.renderer.canvas);
+            } else if app.keys.bind_open {
+                app.draw_controls(&self.renderer.canvas);
+            } else if app.keys.game_menu {
+                app.draw_pause(&self.renderer);
+            } else if app.keys.console_open {
+                let console = if app.remote.open {
+                    &mut app.remote.console
+                } else {
+                    &mut app.console
+                };
+                console.draw(&self.renderer.canvas, app.locale, &app.keys, &app.options);
+            }
+            app.draw_back(&self.renderer.canvas);
+        }
+        let capture = if self.hidden || self.zero_size {
+            Capture::Free
+        } else if !online || app.keys.overlay_open() || app.editor.is_some() {
+            Capture::Menu
+        } else if app.controls.chat.is_some() {
+            Capture::Chat
+        } else {
+            Capture::Game
+        };
+        app.keys.capture(&self.window, capture);
+        if draw && app.keys.menu_cursor() && (!app.demo_panel.hidden || app.keys.overlay_open()) {
+            let c = &self.renderer.canvas;
+            c.screen_layout();
+            let size = Vec2::splat(c.size.y * (24. / 600.));
+            c.sprite(
+                &self.renderer.gui_cursor,
+                Rect::new(0., 0., 64., 64.),
+                app.keys.cursor + size * 0.5,
+                size,
+                0.,
+                false,
+                WHITE,
             );
         }
-        app.draw_back(&self.renderer.canvas);
-        let hidden = app.demo_panel.hidden && app.keys.focused && !app.keys.overlay_open();
-        if hidden != self.demo_cursor_hidden {
-            self.window.set_cursor_visible(!hidden);
-            self.demo_cursor_hidden = hidden;
-        }
-        app.keys.capture(
-            &self.window,
-            online && !app.keys.overlay_open() && app.controls.chat.is_none() && !self.hidden,
-            online && app.controls.chat.is_some() && !app.keys.overlay_open() && !self.hidden,
-        );
         app.keys.update_ime(
             &self.window,
-            app.options.inp_ime_native_ui != 0 && !self.hidden && !self.zero_size,
+            !self.hidden && !self.zero_size,
             (online && !app.keys.overlay_open()).then_some(app.controls.chat.is_some()),
+            app.options.inp_ime_native_ui != 0,
         );
         app.keys.finish();
-        if !self.hidden
-            && !self.zero_size
-            && (app.keys.focused || app.options.gfx_backgroundrender != 0)
-            && self
-                .renderer
-                .canvas
-                .gpu
-                .ready(app.options.gfx_asyncrender_old != 0)?
-        {
-            self.renderer
-                .canvas
-                .gpu
-                .set_vsync(app.keys.camera.gfx_vsync != 0);
-            self.renderer.canvas.present()?;
-            self.frames += 1;
-            let elapsed = now - self.fps_start;
-            if elapsed >= Duration::from_millis(500) {
-                self.renderer.canvas.fps =
-                    (self.frames as f32 / elapsed.as_secs_f32()).round() as u32;
-                self.fps_start = now;
-                self.frames = 0;
+        if present {
+            let canvas = &mut self.renderer.canvas;
+            let vsync = app.keys.camera.gfx_vsync != 0;
+            canvas.gpu.set_vsync(vsync);
+            if let Some(presenter) = &mut self.presenter {
+                presenter.submit(canvas.frame.get_mut(), canvas.size, vsync)?;
+            } else {
+                self.frames += u32::from(canvas.gpu.present(canvas.frame.get_mut(), canvas.size)?);
             }
         }
-        let rate = app.options.rate(
-            !self.hidden && !self.zero_size && app.keys.focused,
-            app.client.is_some(),
-            app.keys.camera.gfx_refresh_rate,
-        );
-        self.next_frame = if rate == 0 {
-            now
-        } else {
-            now + Duration::from_secs_f64(1. / rate as f64)
-        };
         Ok(true)
     }
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        self.app.keys.capture(&self.window, false, false);
+        self.app.keys.capture(&self.window, Capture::Free);
         self.app.settings_input(false);
         if let Some(prefs) = self.prefs.take()
             && let Err(e) = prefs.save(&self.app)
@@ -490,15 +593,20 @@ impl ApplicationHandler for Runtime {
         if s.window.id() != id {
             return;
         }
-        if s.app.keys.composing()
-            && matches!(&event, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
+        if let WindowEvent::KeyboardInput { event, .. } = &event
+            && event.state.is_pressed()
+            && s.app.keys.ime_press(event.physical_key)
         {
             return;
         }
-        if s.app.alert_input(&event) || s.app.welcome_input(&event) || s.app.back_input(&event) {
+        if s.app.editor.is_none() && (s.app.alert_input(&event) || s.app.welcome_input(&event))
+            || s.app.back_input(&event)
+        {
             return;
         }
-        if let WindowEvent::Touch(t) = &event {
+        if s.app.editor.is_none()
+            && let WindowEvent::Touch(t) = &event
+        {
             s.app.touch_event(t);
         }
         s.app.keys.keyboard.configure(&s.app.options);
@@ -507,7 +615,7 @@ impl ApplicationHandler for Runtime {
             event,
             WindowEvent::Focused(false) | WindowEvent::Occluded(true)
         ) {
-            s.app.keys.update_ime(&s.window, false, None);
+            s.app.keys.update_ime(&s.window, false, None, false);
         }
         if let WindowEvent::Ime(winit::event::Ime::Commit(_)) = &event
             && s.app.keys.focused
@@ -534,26 +642,39 @@ impl ApplicationHandler for Runtime {
                 }
             }
             WindowEvent::Destroyed => el.exit(),
-            WindowEvent::Focused(false) => s.app.keys.capture(&s.window, false, false),
+            WindowEvent::Focused(false) => s.app.keys.capture(&s.window, Capture::Free),
             WindowEvent::Occluded(hidden) => {
                 s.hidden = hidden;
+                s.pacing = Pacing::new(Instant::now());
                 if hidden {
-                    s.app.keys.capture(&s.window, false, false);
+                    s.app.keys.capture(&s.window, Capture::Free);
                 }
             }
             WindowEvent::Resized(size) => {
                 s.zero_size = size.width == 0 || size.height == 0;
-                s.next_frame = Instant::now();
+                s.pacing = Pacing::new(Instant::now());
             }
-            WindowEvent::Focused(true) => s.next_frame = Instant::now(),
+            WindowEvent::Focused(true) => s.pacing = Pacing::new(Instant::now()),
             _ => {}
         }
     }
-    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if let Some(s) = &mut self.session
-            && let DeviceEvent::MouseMotion { delta } = event
-        {
-            s.app.keys.motion(delta);
+    fn device_event(&mut self, _: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        let x11 = !s.app.display.wayland;
+        #[cfg(not(target_os = "linux"))]
+        let x11 = false;
+        match event {
+            DeviceEvent::MouseMotion { delta } => {
+                s.app.keys.raw_motion(id, delta, x11);
+                s.app.back_motion();
+            }
+            DeviceEvent::Button { button, state } if x11 && s.app.keys.focused => {
+                s.app.keys.x11_button(id, button, state.is_pressed());
+            }
+            _ => {}
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -563,28 +684,18 @@ impl ApplicationHandler for Runtime {
         if el.exiting() {
             return;
         }
-        let now = Instant::now();
-        if now >= s.next_frame {
-            s.next_network = now + NETWORK_INTERVAL;
-            match s.tick() {
-                Ok(true) => {}
-                Ok(false) => el.exit(),
-                Err(e) => {
-                    self.error = Some(e);
-                    el.exit();
-                }
-            }
-        } else if now >= s.next_network && s.live() {
-            s.next_network = now + NETWORK_INTERVAL;
-            if let Err(e) = s.app.update_network(None) {
-                s.app.connection_failed(e);
+        match s.run_due(Instant::now()) {
+            Ok(true) => {}
+            Ok(false) => el.exit(),
+            Err(e) => {
+                self.error = Some(e);
+                el.exit();
             }
         }
-        let wake = if s.live() {
-            s.next_frame.min(s.next_network)
-        } else {
-            s.next_frame
-        };
+        let mut wake = s.pacing.wake();
+        if s.network_wakeup() {
+            wake = wake.min(s.next_network);
+        }
         el.set_control_flow(if wake <= Instant::now() {
             ControlFlow::Poll
         } else {

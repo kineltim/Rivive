@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 export layout="$(realpath assets/touch_controls.json)"
@@ -12,24 +13,26 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 
-timeout -k 3s 60s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 60s xvfb-run -n "${XVFB_SERVER:-283}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 "$1" --name Runner >game.log 2>&1 &
 game=$!
-trap 'kill "$game" 2>/dev/null || true' EXIT
+trap 'pkill -P "$game" -x DDNet-Server || true; kill "$game" 2>/dev/null || true' EXIT
 for attempt in {1..100}; do
     win=$(xdotool search --onlyvisible --name 'Rivive - DDNet Rust' | head -1)
     if test -n "$win"; then break; fi
     sleep .1
 done
 test -n "$win" || { cat game.log; exit 1; }
-xdotool windowfocus "$win"
+xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
+source "$gui_ready"
+wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
 sleep .7
 press() { xdotool key "$1"; sleep .22; }
-click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
 press F1
 console 'cl_touch_controls 1'
@@ -62,13 +65,17 @@ grep -F 'Touch buttons · 18' dump
 grep -F 'invalid direct-touch-ingame' dump
 grep -F 'Touch buttons · 19' dump
 grep -E '[1-9][0-9]* snapshots .* 0 resyncs' dump
-grep -F 'Rivive Vulkan:' game.log
+case "${RIVIVE_BACKEND:-}" in
+    gles|opengles) grep -F 'Rivive OpenGL ES:' game.log ;;
+    *) grep -F 'Rivive Vulkan:' game.log ;;
+esac
 # Exiting via SIGTERM would skip Local::drop and leave the practice server running.
 server=$(pgrep -P "$game" -x DDNet-Server | head -1)
 dir=$(readlink "/proc/$server/cwd")
 test -n "$server" && test -d "$dir"
 console exit
 wait "$game"
+trap - EXIT
 test ! -d "$dir"
 test ! -e "/proc/$server"
 GUI

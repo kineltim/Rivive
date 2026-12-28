@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
@@ -13,11 +14,12 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 
-timeout -k 3s 85s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 85s xvfb-run -n "${XVFB_SERVER:-275}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 "$1" --name Runner --maps "$maps" >game.log 2>&1 &
 game=$!
 trap 'kill "$game" 2>/dev/null || true' EXIT
@@ -27,10 +29,12 @@ for attempt in {1..100}; do
     sleep .1
 done
 test -n "$win" || { cat game.log; exit 1; }
-xdotool windowfocus "$win"
+xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
+source "$gui_ready"
+wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
 sleep .7
 press() { xdotool key "$1"; sleep .22; }
-click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
+click() { menu_click "$1" "$2"; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
 press F1
 console 'editor_new DemoTest 36 16'
@@ -45,6 +49,7 @@ press F1
 press Escape
 press ctrl+d
 sleep .5
+# Disconnect returns to the playtested tab. Keep it open for the exit check.
 press Escape
 press F1
 console 'play sample'
@@ -61,10 +66,8 @@ press F1
 press Escape
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
 # Clear both marks and create a second interval via the timeline buttons.
-xdotool mousemove --window "$win" 660 753 click 3
-sleep .2
-xdotool mousemove --window "$win" 693 753 click 3
-sleep .2
+menu_click 660 753 3
+menu_click 693 753 3
 click 193 723
 click 660 753
 click 652 723
@@ -95,12 +98,7 @@ press comma
 press period
 press Home
 press Escape
-xdotool mousemove --window "$win" 100 723 mousedown 1
-sleep .25
-xdotool mousemove --window "$win" 467 723
-sleep .25
-xdotool mouseup 1
-sleep .25
+menu_drag 100 723 467 723
 press F1
 console demo_status
 console dump_local_console
@@ -112,6 +110,8 @@ press F1
 console 'editor_new Unsaved 36 16'
 press 2
 click 524 524
+# Quit from the clean DemoTest tab with changes pending in Unsaved.
+press ctrl+Tab
 press F1
 console quit
 kill -0 "$game"

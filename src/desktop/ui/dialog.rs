@@ -196,7 +196,6 @@ impl App {
             self.config.password.clear();
             self.selected = false;
         }
-        let masked = "•".repeat(self.config.password.chars().count());
         c.outlined(tr("Password", "Пароль"), 200., 430., 22, WHITE);
         c.rounded(Rect::new(344., 408., 480., 29.), 4., WHITE.with_alpha(0.5));
         c.rounded(
@@ -205,13 +204,24 @@ impl App {
             BLACK.with_alpha(if clear.contains(m) { 0.25 } else { 0.1 }),
         );
         c.outlined("×", 802., 429., 18, WHITE);
-        let (shown, x) = c.visible_input(&masked, masked.len(), 14, 440.);
-        if self.selected {
-            c.draw_rectangle(349., 412., x, 21., BLUE);
-        } else if c.start.elapsed().as_millis() % 1000 < 650 {
-            c.draw_rectangle(349. + x, 412., 1., 21., WHITE);
+        if !k.draw_ime(
+            c,
+            &self.config.password,
+            self.config.password.len(),
+            self.selected,
+            true,
+            (349., 428., 440.),
+            14,
+        ) {
+            let masked = "•".repeat(self.config.password.chars().count());
+            let (shown, x) = c.visible_input(&masked, masked.len(), 14, 440.);
+            if self.selected {
+                c.draw_rectangle(349., 412., x, 21., BLUE);
+            } else if c.start.elapsed().as_millis() % 1000 < 650 {
+                c.draw_rectangle(349. + x, 412., 1., 21., WHITE);
+            }
+            c.outlined(shown, 349., 428., 14, WHITE);
         }
-        c.outlined(shown, 349., 428., 14, WHITE);
         let cancel = action(c, LEFT, m, tr("Abort", "Отмена"));
         let join = action(
             c,

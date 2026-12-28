@@ -24,7 +24,13 @@ impl Editor {
     pub(super) fn edit_art<T>(&mut self, f: impl FnOnce(&mut Document) -> Result<T>) -> Result<T> {
         self.commit();
         let before = self.doc.art_snapshot();
-        let out = f(&mut self.doc)?;
+        let out = match f(&mut self.doc) {
+            Ok(value) => value,
+            Err(error) => {
+                self.doc.swap_art_snapshot(before);
+                return Err(error);
+            }
+        };
         self.art_undo.push_back(before);
         self.undo_kind.push_back(true);
         self.redo.clear();

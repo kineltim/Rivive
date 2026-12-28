@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 parts_root="$PWD/assets/skins7"
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
@@ -12,6 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
@@ -35,7 +37,7 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true;wait "$server" || true;rm -rf -- "$work"' EXIT
 for attempt in {1..75}; do test ! -p test.fifo || break; sleep .1; done
 test -p test.fifo
-timeout -k 3s 100s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 100s xvfb-run -n "${XVFB_SERVER:-282}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 endpoint="tw-0.7+udp://127.0.0.1:$port"
 "$1" --info "$endpoint" | grep -F Tutorial
 "$1" "$endpoint" --name Runner --skin brownbear --skin7 LocalFox --dummy-skin7 bluekitty --no-http --no-cache >game.log 2>&1 &
@@ -47,7 +49,9 @@ for attempt in {1..100}; do
     sleep .1
 done
 test -n "$win" || { cat game.log; exit 1; }
-xdotool windowfocus "$win"
+xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
+source "$gui_ready"
+wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
 sleep .7
 press() { xdotool key "$1"; sleep .32; }
 console() { xdotool type --delay 36 -- "$1"; press Return; }
@@ -100,7 +104,7 @@ if test "${DDNET_EXPORT_GUI:-0}" = 1; then
     console 'cl_video_recorder_fps 2'
     console disconnect
     press F1
-    press F3
+    press d
     sleep .6
     xdotool type --delay 35 sixup
     sleep .4
@@ -139,16 +143,16 @@ PY
 fi
 console exit
 wait "$game"
+trap - EXIT
 test -s data/rivive/demos/sixup.demo
 "$1" --demo-info data/rivive/demos/sixup.demo | grep -F Tutorial | grep -F "0.7 802f1be60a05665f"
-GUI
 
 if test "${DDNET_VIDEO_CHECK:-0}" = 1; then
     common=(--video-size 640x360 --video-fps 2 --video-crf 0 --no-video-hud --no-video-chat --no-video-sound)
     for mode in original missing restored; do
         if test "$mode" = missing; then mv data/rivive/skins7/body/riverfox.png saved.png; fi
         if test "$mode" = restored; then mv saved.png data/rivive/skins7/body/riverfox.png; fi
-        "$binary" --render-demo data/rivive/demos/sixup.demo "$mode.mp4" "${common[@]}"
+        "$1" --render-demo data/rivive/demos/sixup.demo "$mode.mp4" "${common[@]}"
         # A spawn effect or the Dummy may completely obscure the main tee
         # in a single frame. Compare all samples of the first five seconds.
         ffmpeg -v error -i "$mode.mp4" -frames:v 10 -pix_fmt rgb24 -f rawvideo "$mode.rgb"
@@ -166,3 +170,4 @@ print("Changed RGB channels after removal and restoration",missing,restored)
 assert missing>restored+200
 VIDEO
 fi
+GUI

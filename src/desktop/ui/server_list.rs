@@ -1,13 +1,71 @@
 use super::*;
-use crate::desktop::browser::{Filters, PlayerSkin};
+use crate::desktop::browser::{Browser, Field, Filters, PlayerSkin};
 
-fn input_field<'a>(i: usize, f: &'a mut Filters, host: &'a mut String) -> &'a mut String {
-    match i {
-        0 => &mut f.br_filter_string,
-        1 => &mut f.br_exclude_string,
-        2 => host,
-        3 => &mut f.br_filter_gametype,
-        _ => &mut f.br_filter_serveraddress,
+pub(super) fn keyboard(b: &mut Browser, k: &Keys, selected: &mut bool) {
+    if k.clicked() {
+        b.input = None;
+        *selected = false;
+    }
+    if k.pressed(KeyCode::Tab) && !k.alt_pressed(KeyCode::Tab) {
+        let step = if k.shift_pressed(KeyCode::Tab) { 2 } else { 1 };
+        b.select_toolbox((b.pages.toolbox + step) % 3);
+        *selected = false;
+    }
+    if k.ctrl_pressed(KeyCode::KeyF) {
+        b.input = Some(Field::Search);
+        *selected = true;
+    } else if k.ctrl_pressed(KeyCode::KeyX) && k.shift_pressed(KeyCode::KeyX) {
+        b.input = Some(Field::Exclude);
+        *selected = true;
+    }
+}
+
+#[test]
+fn toolbox_shortcuts_keep_the_server_and_focus_quick_search() {
+    let mut keys = Keys::new(vec2(1280., 800.));
+    let mut b = Browser::default();
+    b.selected = Some(9);
+    b.input = Some(Field::GameType);
+    b.pages.side_scroll.jump(8.);
+    let mut selected = true;
+    for tab in [1, 2, 0] {
+        keys.press(KeyCode::Tab, false, None);
+        keyboard(&mut b, &keys, &mut selected);
+        assert_eq!((b.pages.toolbox, b.pages.side_scroll.offset), (tab, 0.));
+        assert_eq!(b.selected, Some(9));
+        assert!(b.input.is_none() && !selected);
+        keys.release_key(KeyCode::Tab);
+        keys.finish();
+    }
+    keys.press(KeyCode::ShiftLeft, false, None);
+    keys.press(KeyCode::Tab, false, None);
+    keyboard(&mut b, &keys, &mut selected);
+    assert_eq!(b.pages.toolbox, 2);
+    keys.release_key(KeyCode::Tab);
+    keys.finish();
+    keys.press(KeyCode::ControlLeft, false, None);
+    keys.press(KeyCode::KeyX, false, Some("x"));
+    keyboard(&mut b, &keys, &mut selected);
+    assert_eq!(b.input, Some(Field::Exclude));
+    assert!(selected);
+    keys.release_key(KeyCode::KeyX);
+    keys.release_key(KeyCode::ShiftLeft);
+    keys.finish();
+    keys.press(KeyCode::KeyF, false, Some("f"));
+    keyboard(&mut b, &keys, &mut selected);
+    assert_eq!(b.input, Some(Field::Search));
+    assert!(selected);
+    assert_eq!(b.pages.toolbox, 2);
+}
+
+fn input_field<'a>(id: Field, f: &'a mut Filters, host: &'a mut String) -> &'a mut String {
+    match id {
+        Field::Search => &mut f.br_filter_string,
+        Field::Exclude => &mut f.br_exclude_string,
+        Field::Address => host,
+        Field::GameType => &mut f.br_filter_gametype,
+        Field::AddressFilter => &mut f.br_filter_serveraddress,
+        Field::FriendName | Field::FriendClan => unreachable!("friends use their own inputs"),
     }
 }
 
@@ -16,14 +74,14 @@ fn search_field_shares_command_and_profile_value() -> anyhow::Result<()> {
     let mut f = Filters::default();
     let mut host = String::new();
     f.command("br_filter_string", "Novice")?;
-    let search = input_field(0, &mut f, &mut host);
+    let search = input_field(Field::Search, &mut f, &mut host);
     assert_eq!(search, "Novice");
     *search = r#"Novice;"Tutorial""#.into();
     let mut profile = serde_json::json!({});
     f.save(&mut profile);
     let mut restored = Filters::default();
     restored.load(&profile);
-    let search = input_field(0, &mut restored, &mut host);
+    let search = input_field(Field::Search, &mut restored, &mut host);
     assert_eq!(search, r#"Novice;"Tutorial""#);
     search.clear();
     assert_eq!(
@@ -32,7 +90,7 @@ fn search_field_shares_command_and_profile_value() -> anyhow::Result<()> {
     );
     restored.save(&mut profile);
     f.load(&profile);
-    assert!(input_field(0, &mut f, &mut host).is_empty());
+    assert!(input_field(Field::Search, &mut f, &mut host).is_empty());
     Ok(())
 }
 
@@ -48,14 +106,14 @@ pub(super) struct Columns {
 }
 
 impl Columns {
-    pub fn new(left: f32, right: f32) -> Self {
+    pub fn new(left: f32, right: f32, tabs: f32) -> Self {
         // Keep the original text widths at the minimum 1024-unit menu width.
         let extra = (right - left - 724.).max(0.);
         let mode_width = 74. + (extra * 0.5).min(76.);
         let map_width = 176. + (extra * 0.3).min(200.);
         let map = right - 178. - map_width;
         let mode = map - mode_width;
-        let header = |x, w| Rect::new(x, 53., w, 20.);
+        let header = |x, w| Rect::new(x, 53. + tabs, w, 20.);
         Self {
             star: header(left + 24., 24.),
             country: header(left + 48., 43.),
@@ -78,44 +136,33 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
     let c = &renderer.canvas;
     let tr = language(app.locale);
     let side = right + 6.;
-    let shift = if matches!(app.browser.page(), 6 | 8) {
-        if communities::compact(renderer, app, m, 0, Rect::new(side, 52., 246., 104.4)) {
-            return true;
-        }
-        114.
-    } else {
-        0.
-    };
+    let tabs = app.browser.tab_height;
+    let shift = tabs
+        + if matches!(app.browser.page(), 6 | 8) {
+            if communities::compact(
+                renderer,
+                app,
+                m,
+                0,
+                Rect::new(side, 52. + tabs, 246., 104.4),
+            ) {
+                return true;
+            }
+            114.
+        } else {
+            0.
+        };
     let b = &mut app.browser;
     let k = &app.keys;
-    let category = match b.category {
-        browser::Filter::All => "",
-        browser::Filter::Available => tr("Open  F4", "Доступные  F4"),
-        browser::Filter::Playing => tr("Playing  F4", "С игроками  F4"),
-        browser::Filter::Friends => tr("Friends  F4", "Друзья  F4"),
-    };
-    if !category.is_empty() {
-        c.outlined(category, left + 424., 659., 14, WHITE);
-    }
     c.rounded(
         Rect::new(side, 79. + shift, 246., 617. - shift),
         6.,
         BLACK.with_alpha(0.3),
     );
-    let tabs = [
-        (Icon::List, tr("Filters", "Фильтры")),
-        (Icon::Info, tr("Players", "Игроки")),
-        (Icon::Friends, tr("Friends", "Друзья")),
-    ];
-    let size = if tabs
-        .iter()
-        .all(|(_, label)| c.width(label, 13) + 24. <= 82.)
+    for (i, glyph) in [Icon::List, Icon::Info, Icon::Friends]
+        .into_iter()
+        .enumerate()
     {
-        13
-    } else {
-        12
-    };
-    for (i, (glyph, label)) in tabs.into_iter().enumerate() {
         let r = Rect::new(side + i as f32 * 82., 52. + shift, 82., 28.8);
         let hot = r.contains(m);
         c.rounded(
@@ -127,14 +174,9 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 0.12
             }),
         );
-        let label = fit(c, label, r.w - 20., size);
-        let start = midpoint(r) - (16. + c.width(&label, size)) * 0.5;
-        glyph.draw(c, vec2(start + 6., r.y + 14.), 12, WHITE);
-        text(c, &label, start + 16., r.y + 19., size, WHITE);
+        glyph.draw(c, vec2(midpoint(r), r.y + 14.), 16, WHITE);
         if hot && k.clicked() {
-            b.pages.toolbox = i as u8;
-            b.pages.side_scroll = 0;
-            b.input = 0;
+            b.select_toolbox(i as u8);
             app.selected = false;
         }
     }
@@ -153,33 +195,33 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         for (y, label, value) in [
             (
                 98.,
-                tr("Has people playing", "Есть игроки"),
+                tr("Has people playing", "Не пустой сервер"),
                 &mut f.br_filter_empty,
             ),
             (
                 119.6,
-                tr("Count players only", "Только игроки"),
+                tr("Count players only", "Считать только игроков"),
                 &mut f.br_filter_spectators,
             ),
             (
                 141.2,
-                tr("Server not full", "Есть места"),
+                tr("Server not full", "Сервер не заполнен"),
                 &mut f.br_filter_full,
             ),
             (
                 162.8,
-                tr("Friends only", "Только друзья"),
+                tr("Show friends only", "Только с друзьями"),
                 &mut f.br_filter_friends,
             ),
             (184.4, tr("No password", "Без пароля"), &mut f.br_filter_pw),
             (
                 206.,
-                tr("No login required", "Без авторизации"),
+                tr("No login required", "Без логина"),
                 &mut f.br_filter_login,
             ),
             (
                 227.6,
-                tr("Strict gametype filter", "Точный тип игры"),
+                tr("Strict gametype filter", "Строгий фильтр р-мов"),
                 &mut f.br_filter_gametype_strict,
             ),
             (
@@ -189,12 +231,11 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             ),
             (
                 332.6,
-                tr("Filter connecting players", "Без подключающихся"),
+                tr("Filter connecting players", "Только подключившиеся"),
                 &mut f.br_filter_connecting_players,
             ),
         ] {
             let width = match y {
-                162.8 => 137.,
                 311. => 175.,
                 _ => 232.,
             };
@@ -225,63 +266,49 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 WHITE,
             );
         }
-        if button(
-            k,
-            c,
-            Rect::new(x + 139., 152.8 + shift, 93., 20.),
-            tr("Add friend", "Добавить"),
-            m,
-            false,
-        ) {
-            b.tool(2);
-            b.pages.contacts.field = Some(0);
-            app.selected = true;
-            return true;
-        }
         let code = f.br_filter_country_index;
-        let flag = Rect::new(x + 175., 299. + shift, 42., 24.);
+        let flag = Rect::new(x + 174.4, 300.2 + shift, 43.2, 21.6);
         renderer.flags.draw_alpha(
             c,
             code,
             vec2(x + 196., 311. + shift),
-            42.,
-            if flag.contains(m) || f.br_filter_country {
+            flag.w,
+            if flag.contains(m) {
                 1.
+            } else if f.br_filter_country {
+                0.9
             } else {
                 0.5
             },
         );
         if k.clicked() && flag.contains(m) {
-            app.flag_picker = Some(country::Picker::browser(&renderer.flags, code));
-            return true;
+            app.flag_picker = Some(country::Picker::browser(&renderer.flags, code, flag));
         }
     }
-    let endpoint = b
-        .filtered
-        .get(b.selected)
-        .map(|&id| b.entries[id].endpoint())
-        .unwrap_or_default();
-    if b.input != 2 {
-        b.host.clone_from(&endpoint);
-    }
-    for (i, (label, rect)) in [
+    let mut address_changed = false;
+    for (i, (id, label, rect)) in [
         (
+            Field::Search,
             tr("Search:", "Поиск:"),
             Rect::new(left + 189., 626., 229., 19.),
         ),
         (
+            Field::Exclude,
             tr("Exclude:", "Исключить:"),
             Rect::new(left + 189., 650., 229., 19.),
         ),
         (
+            Field::Address,
             tr("Server address:", "Адрес сервера:"),
             Rect::new(left + 189., 674., 229., 19.),
         ),
         (
+            Field::GameType,
             tr("Game types:", "Типы игры:"),
             Rect::new(x + 160., 242. + shift, 72., 22.),
         ),
         (
+            Field::AddressFilter,
             tr("Server address:", "Адрес сервера:"),
             Rect::new(x + 160., 271. + shift, 72., 22.),
         ),
@@ -294,21 +321,29 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         }
         let hot = rect.contains(m);
         let clear = i < 3 && hot && m.x >= rect.x + rect.w - 20.;
-        let field = input_field(i, f, &mut b.host);
+        let field = input_field(id, f, &mut b.host);
         if hot && k.clicked() {
-            b.input = i;
+            b.input = Some(id);
             app.selected = true;
             if clear {
                 field.clear();
-                changed |= i != 2;
+                changed |= id != Field::Address;
+                address_changed |= id == Field::Address;
                 app.selected = false;
             }
         }
-        let active = b.input == i;
+        let active = b.input == Some(id);
         if active {
             let before = field.clone();
-            k.edit(field, if i == 2 { 160 } else { 127 }, &mut app.selected);
-            changed |= i != 2 && before != *field;
+            k.edit(
+                field,
+                if id == Field::Address { 2048 } else { 127 },
+                &mut app.selected,
+            );
+            if before != *field {
+                changed |= id != Field::Address;
+                address_changed |= id == Field::Address;
+            }
         }
         let font = if i < 3 { 16 } else { 14 };
         let label_x = if i < 2 {
@@ -327,29 +362,39 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         );
         c.rounded(rect, 3., WHITE.with_alpha(if hot { 0.65 } else { 0.5 }));
         let width = rect.w - if i < 3 { 28. } else { 8. };
-        let shown = if active {
-            edit_tail(c, field, width, font).to_owned()
-        } else {
-            fit(c, field, width, font)
-        };
-        if active && app.selected {
-            c.draw_rectangle(
-                rect.x + 3.,
-                rect.y + 1.,
-                c.width(&shown, font),
-                rect.h - 2.,
-                BLUE,
-            );
-        }
-        c.outlined(&shown, rect.x + 4., rect.y + 15., font, WHITE);
-        if active {
-            c.draw_rectangle(
-                rect.x + 5. + c.width(&shown, font),
-                rect.y + 2.,
-                1.,
-                rect.h - 4.,
-                WHITE,
-            );
+        if !active
+            || !k.draw_ime_tail(
+                c,
+                field,
+                app.selected,
+                (rect.x + 4., rect.y + 15., width),
+                font,
+            )
+        {
+            let shown = if active {
+                edit_tail(c, field, width, font).to_owned()
+            } else {
+                fit(c, field, width, font)
+            };
+            if active && app.selected {
+                c.draw_rectangle(
+                    rect.x + 3.,
+                    rect.y + 1.,
+                    c.width(&shown, font),
+                    rect.h - 2.,
+                    BLUE,
+                );
+            }
+            c.outlined(&shown, rect.x + 4., rect.y + 15., font, WHITE);
+            if active && !app.selected {
+                c.draw_rectangle(
+                    rect.x + 5. + c.width(&shown, font),
+                    rect.y + 2.,
+                    1.,
+                    rect.h - 4.,
+                    WHITE,
+                );
+            }
         }
         if i < 3 {
             center(c, "×", rect.x + rect.w - 10., rect.y + 14., 14, WHITE);
@@ -357,6 +402,8 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
     }
     if changed {
         b.search();
+    } else if address_changed {
+        b.match_host();
     }
     for (y, exclude) in [(635., false), (659., true)] {
         let pos = vec2(left + 10., y);
@@ -380,8 +427,8 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         let y = shift + 354.;
         let ranks = b.ranks.enabled;
         for (i, label) in [
-            tr("Indicate map finish", "Показывать финиш"),
-            tr("Unfinished map", "Непройденная карта"),
+            tr("Indicate map finish", "Показ. пройденные карты"),
+            tr("Unfinished map", "Только непройденные карты"),
         ]
         .into_iter()
         .enumerate()
@@ -398,13 +445,21 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             };
             settings::check(c, rect, label, checked, hot);
             if hot && i == 0 {
-                let hint = tr(
+                let mut hint = tr(
                     "Send name to info.ddnet.org",
                     "Отправлять ник на info.ddnet.org",
-                );
-                let width = c.width(hint, 14) + 12.;
-                c.rounded(Rect::new(x + 230. - width, y + 11., width, 22.), 4., BLACK);
-                c.outlined(hint, x + 236. - width, y + 27., 14, WHITE);
+                )
+                .to_owned();
+                if b.ranks.loading() {
+                    hint.push_str("...");
+                } else if b.ranks.failed {
+                    hint.push_str(tr(" (unavailable)", " (нет данных)"));
+                } else if let Some(points) = b.ranks.points() {
+                    hint.push_str(&format!(" ({points} {})", tr("points", "очк.")));
+                }
+                let width = c.width(&hint, 14) + 12.;
+                c.rounded(Rect::new(x + 230. - width, y - 33., width, 22.), 4., BLACK);
+                c.outlined(&hint, x + 236. - width, y - 17., 14, WHITE);
             }
             if hot && k.clicked() {
                 if i == 0 {
@@ -416,22 +471,17 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 return true;
             }
         }
-        let region = Rect::new(x, y + 35., 232., 25.);
-        if button(
-            k,
-            c,
-            region,
-            tr("Server regions  Ctrl+G", "Регионы серверов  Ctrl+G"),
-            m,
-            false,
-        ) {
-            app.selected = false;
-            b.groups.open = true;
-            return true;
-        }
-        let top = y + 64.;
+        let top = y + if ranks { 39.6 } else { 18. };
         let col = if b.groups.show_types { 2 } else { 1 };
-        if communities::compact(renderer, app, m, col, Rect::new(x, top, 232., 663. - top)) {
+        if !b.groups.rows[col].is_empty()
+            && communities::compact(
+                renderer,
+                app,
+                m,
+                col,
+                Rect::new(x, top, 232., 128.4_f32.min(664. - top)),
+            )
+        {
             return true;
         }
     }
@@ -442,7 +492,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             k,
             c,
             Rect::new(side + 6., 669., 234., 22.),
-            tr("Reset filter", "Сбросить фильтр"),
+            tr("Reset filter", "Сбросить фильтры"),
             m,
             false,
         )
@@ -460,7 +510,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         Color([0.3, 0.8, 0.35, if connect.contains(m) { 0.9 } else { 0.65 }]),
     );
     icon(c, Icon::Connect, vec2(right - 39., 684.));
-    if k.clicked() && connect.contains(m) || b.input == 2 && k.enter() {
+    if app.flag_picker.is_none() && (k.clicked() && connect.contains(m) || k.enter()) {
         let address = b.host.trim().to_owned();
         if !address.is_empty() {
             let locked = b
@@ -498,7 +548,7 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
     let c = &renderer.canvas;
     let b = &mut app.browser;
     let tr = language(app.locale);
-    let Some(&id) = b.filtered.get(b.selected) else {
+    let Some(id) = b.selected_id() else {
         center(
             c,
             tr("No server selected", "Сервер не выбран"),
@@ -533,17 +583,32 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
         };
         c.outlined(&fit(c, value, 136., size), x + 95., y, size, color);
     }
-    let star = Rect::new(x, top + 54., 230., 22.);
+    let starred = s.starred(&b.favorites);
+    let star = Rect::new(x, top + 54., 115., 22.);
     settings::check(
         c,
         star,
         tr("Favorite", "Избранное"),
-        s.starred(&b.favorites),
+        starred,
         star.contains(m),
     );
     if star.contains(m) && app.keys.clicked() {
         b.favorite(id);
         return;
+    }
+    if starred {
+        let share = Rect::new(x + 115., star.y, 115., 22.);
+        settings::check(
+            c,
+            share,
+            tr("Leak IP", "Передавать IP"),
+            b.favorites.allows_ping(s),
+            share.contains(m),
+        );
+        if share.contains(m) && app.keys.clicked() {
+            b.toggle_favorite_ping(id);
+            return;
+        }
     }
     if button(
         &app.keys,
@@ -557,51 +622,32 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
         b.copy_text(text);
         return;
     }
-    let mut hint = tr(
-        "Click a name to add/remove",
-        "Клик по имени: в друзья / убрать",
-    );
+    let mut hint = s.meta.as_ref().and_then(|meta| match meta.skill {
+        Some(0) => Some(tr("Casual", "Лёгкий")),
+        Some(1) => Some(tr("Normal", "Обычный")),
+        Some(2) => Some(tr("Competitive", "Соревновательный")),
+        _ => None,
+    });
     let has_skins = s.clients.iter().any(|p| p.skin.is_some());
     let text_x = if has_skins { 65. } else { 44. };
     let start = top + 123.;
     let n = ((689. - start) / 30.) as usize;
-    let offset = &mut b.pages.side_scroll;
-    let list = Rect::new(x, start, 230., n as f32 * 30.);
-    if list.contains(m) && app.keys.wheel != 0. {
-        *offset = offset.saturating_add_signed(-3 * app.keys.wheel.signum() as isize);
-    }
-    let max = s.clients.len().saturating_sub(n);
-    *offset = (*offset).min(max);
-    let mut width = list.w;
-    if max > 0 {
-        width -= 12.;
-        let rail = Rect::new(x + width, start, 12., list.h);
-        let thumb = (list.h * n as f32 / s.clients.len() as f32).max(12.);
-        let travel = list.h - thumb;
-        if rail.contains(m) && (app.keys.left_down() || app.keys.clicked()) {
-            *offset =
-                (((m.y - start - thumb / 2.) / travel).clamp(0., 1.) * max as f32).round() as usize;
-        }
-        c.rounded(
-            Rect::new(rail.x + 3., start, 6., list.h),
-            3.,
-            WHITE.with_alpha(0.22),
-        );
-        c.rounded(
-            Rect::new(
-                rail.x + 3.,
-                start + travel * *offset as f32 / max as f32,
-                6.,
-                thumb,
-            ),
-            3.,
-            WHITE.with_alpha(0.75),
-        );
-    }
-    for (i, p) in s.clients.iter().skip(*offset).take(n).enumerate() {
-        let y = start + i as f32 * 30.;
+    let mut list = Rect::new(x, start, 230., n as f32 * 30.);
+    let offset = b.pages.side_scroll.compact(
+        c,
+        &app.keys,
+        m,
+        &mut list,
+        s.clients.len() as f32 * 30.,
+        90.,
+    );
+    let first = (offset / 30.).floor() as usize;
+    let width = list.w;
+    c.menu_clip(Some(list));
+    for (i, p) in s.clients.iter().enumerate().skip(first).take(n + 1) {
+        let y = start + i as f32 * 30. - offset;
         let r = Rect::new(x, y, width, 28.8);
-        let hot = r.contains(m);
+        let hot = list.contains(m) && r.contains(m);
         let friend = b.friends.contains(&p.name, &p.clan);
         c.rounded(
             r,
@@ -627,9 +673,10 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
         }
         let pos = vec2(x + 53., y + 14.);
         if let Some(name) = player_preview(renderer, p, pos, 0.35)
+            && hot
             && Rect::new(x + 42., y, 22., 29.).contains(m)
         {
-            hint = name;
+            hint = Some(name);
         }
         c.outlined(
             &fit(c, &p.name, width - 32. - text_x, 12),
@@ -649,13 +696,15 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
             .flags
             .draw(c, p.country, vec2(x + width - 16., y + 14.), 28.);
         if hot && app.keys.clicked() {
+            c.menu_clip(None);
             let pair = (p.name.clone(), p.clan.clone());
             b.toggle_friend(&pair.0, &pair.1);
             b.search_preserving_selection();
             return;
         }
     }
-    if !s.clients.is_empty() {
+    c.menu_clip(None);
+    if let Some(hint) = hint {
         center(c, &fit(c, hint, 230., 13), x + 115., top + 117., 13, MINT);
     }
 }
@@ -671,12 +720,12 @@ fn wide_browser_columns_fit_ddrace_and_keep_sort_targets_aligned() {
         .chars()
         .map(|ch| font.metrics(ch, 15.).advance_width)
         .sum();
-    let narrow = Columns::new(24., 748.);
+    let narrow = Columns::new(24., 748., 0.);
     assert_eq!(narrow.name.w, 205.);
     for (w, h) in [(1280., 800.), (1920., 1080.), (2000., 827.), (3440., 1440.)] {
         let edge = 360. * w / h - 12.;
         let right = 512. + edge - 264.;
-        let c = Columns::new(512. - edge + 12., right);
+        let c = Columns::new(512. - edge + 12., right, 0.);
         assert!(c.name.w >= narrow.name.w);
         assert!(c.mode.w - 5. >= mode_width);
         assert!(c.map.w > narrow.map.w);

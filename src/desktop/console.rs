@@ -315,7 +315,6 @@ pub(super) struct Remote {
     pub open: bool,
     pub console: Console,
     username: Option<String>,
-    mirror: Option<remote::Mirror>,
     dummy: bool,
 }
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -655,9 +654,10 @@ impl Console {
         &mut self,
         canvas: &Canvas,
         locale: crate::desktop::Locale,
-        mouse: Vec2,
+        keys: &Keys,
         options: &settings::Options,
     ) {
+        let mouse = keys.cursor;
         let tr = language(locale);
         let streamer = options.cl_streamer_mode != 0;
         canvas.screen_layout();
@@ -750,20 +750,23 @@ impl Console {
         let y = h - 25. * u;
         canvas.outlined(prompt, 4. * u, y, font, WHITE);
         let x = 4. * u + canvas.width(prompt, font);
-        let masked;
-        let (shown, cursor) = if self.prompt == Prompt::Password
+        let mut display = keys.ime_line(&self.input, self.cursor, self.selected);
+        let private = self.prompt == Prompt::Password
             || remote::sensitive(&self.input)
             || streamer && chat::contains_code(&self.input)
-        {
-            masked = "*".repeat(self.input.chars().count());
-            (masked.as_str(), self.input[..self.cursor].chars().count())
-        } else {
-            (self.input.as_str(), self.cursor)
-        };
-        let (line, offset) = canvas.visible_input(shown, cursor, font, (w - x - 6. * u).max(1.));
-        if self.selected {
+            || display.composing()
+                && (remote::sensitive(&display.text)
+                    || streamer && chat::contains_code(&display.text));
+        if private {
+            display.mask_from(0);
+        }
+        let (line, offset) =
+            canvas.visible_input(&display.text, display.caret, font, (w - x - 6. * u).max(1.));
+        keys.ime_area(canvas, x + offset, y, font, private);
+        display.decorate(canvas, line, x, y, font);
+        if self.selected && !display.composing() {
             canvas.draw_rectangle(x, y - 10. * u, canvas.width(line, font), 12. * u, BLUE);
-        } else if canvas.start.elapsed().as_millis() % 1000 < 650 {
+        } else if display.show_caret(canvas) {
             canvas.draw_rectangle(x + offset, y - 9. * u, u, 10. * u, WHITE);
         }
         canvas.outlined(line, x, y, font, WHITE);
@@ -958,6 +961,7 @@ impl App {
                 );
             }
             if prompt != console.prompt {
+                self.keys.ime_prompt_changed();
                 console.replace(String::new());
                 console.index = None;
                 console.draft.clear();
@@ -972,12 +976,7 @@ impl App {
                     }
                     Prompt::Password => {
                         let user = self.remote.username.take().unwrap_or_default();
-                        let result = client.rcon_auth(&user, &line);
-                        if result.is_ok() && self.dummy.is_some() {
-                            self.remote.mirror =
-                                Some(remote::Mirror::new(self.remote.dummy, user, line));
-                        }
-                        result
+                        client.rcon_pair_login(user, line)
                     }
                     Prompt::Remote => client.rcon_command(&line),
                     Prompt::Local => unreachable!(),
@@ -1254,7 +1253,7 @@ impl App {
                 if !arg.is_empty() {
                     let address = binds::unquote(arg);
                     ensure!(
-                        address.len() <= 160 && !address.chars().any(char::is_control),
+                        address.len() <= 2048 && !address.chars().any(char::is_control),
                         "invalid server address"
                     );
                     ensure!(
@@ -1265,9 +1264,15 @@ impl App {
                         self.config.password.clear();
                     }
                     self.address = address.to_owned();
+                    self.browser.host.clone_from(&self.address);
+                    self.browser.match_host();
                 }
-                self.console
-                    .print(format!("ui_server_address  {}", self.address));
+                let host = if websockets::contains_url(&self.browser.host) {
+                    "[address list]"
+                } else {
+                    &self.browser.host
+                };
+                self.console.print(format!("ui_server_address  {host}"));
             }
             n if reports::NAMES.contains(&n) => self.console.print(self.reports.command(n, arg)?),
             n if export::NAMES.contains(&n) => self.console.print(self.video.command(n, arg)?),
@@ -1512,7 +1517,7 @@ impl App {
                         "filter too long"
                     );
                     self.skin_filter = query.into();
-                    self.skin_picker = None;
+                    self.settings.refresh_skin_catalog();
                 }
                 self.console.print(format!("{name}  {}", self.skin_filter));
             }
@@ -1634,7 +1639,7 @@ impl App {
                     self.console.print(format!(
                         "{:?}   {}   {}   {}   ·   {} snapshots   ·   {} resyncs",
                         c.state(),
-                        self.address,
+                        self.console_address(),
                         c.map_name,
                         player,
                         c.snapshots,
@@ -1713,10 +1718,16 @@ impl App {
                         self.client.as_ref().is_none_or(|c| c.playback().is_none()),
                         "stop playback first"
                     );
+                    let ticket = self.client.as_ref().and_then(Client::resume_ticket);
                     let password = std::mem::take(&mut self.config.password);
                     self.disconnect();
                     self.config.password = password;
-                    self.connect();
+                    if let Some(ticket) = ticket {
+                        self.sync_map_download();
+                        self.client = Some(ticket.reconnect(self.config.clone())?);
+                    } else {
+                        self.connect();
+                    }
                     ensure!(self.client.is_some(), "{}", self.error);
                 }
             }
@@ -1740,13 +1751,7 @@ impl App {
                 match arg {
                     "1" if self.editor.is_none() => self.editor_command("editor", "")?,
                     "0" if self.editor.is_some() => {
-                        ensure!(self.local.is_none(), "stop playtesting first");
-                        ensure!(
-                            self.editor.as_mut().unwrap().confirm_close(),
-                            "unsaved changes, repeat cl_editor 0 to discard"
-                        );
-                        self.editor = None;
-                        self.keys.reset();
+                        self.hide_editor();
                     }
                     "" | "0" | "1" => {}
                     _ => bail!("cl_editor 0 / 1"),
@@ -1780,24 +1785,26 @@ impl App {
                 ensure!(self.editor.is_none(), "close editor first");
                 ensure!(self.client.is_none(), "disconnect first");
                 let address = if arg.is_empty() {
-                    self.address.as_str()
+                    self.browser.host.as_str()
                 } else {
                     binds::unquote(arg)
                 };
                 ensure!(
-                    !address.is_empty() && address.len() <= 160,
+                    !address.is_empty() && address.len() <= 2048,
                     "connect <host[:port]>"
                 );
                 if address != self.address {
                     self.config.password.clear();
                 }
                 self.address = address.into();
+                self.browser.host.clone_from(&self.address);
+                self.browser.match_host();
                 self.connect();
                 ensure!(self.client.is_some(), "{}", self.error);
                 self.console.print(format!(
                     "{}  {}",
                     tr("Connecting", "Подключение"),
-                    self.address
+                    self.console_address()
                 ));
             }
             "disconnect" => {
@@ -2256,6 +2263,7 @@ impl App {
                         self.keys.bindings.bind(key, "")?;
                     } else if !action.is_empty() {
                         ensure!(name == "bind", "binds [key]");
+                        ensure!(!remote::sensitive(action), "cannot bind private commands");
                         self.keys.bindings.bind(key, action)?;
                     }
                     self.console.print(self.keys.bindings.describe(key)?);
@@ -2376,10 +2384,9 @@ mod tests {
         key(&mut a, KeyCode::F1, None);
         key(&mut a, KeyCode::F9, None);
         a.keys.release_key(KeyCode::ControlLeft);
-        a.controls_input();
-        a.hud_input();
+        a.settings_shortcuts();
         a.console_input();
-        a.volume_input(None);
+        a.volume_input();
         assert!(!a.keys.overlay_open());
         a.keys.finish();
         key(&mut a, KeyCode::F1, None);

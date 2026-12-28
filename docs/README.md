@@ -6,16 +6,18 @@
 
 ## Руководства пользователя
 
-- [BROWSER.md](guide/BROWSER.md) описывает прямое подключение, список серверов, выбор протокола 0.6 или 0.7, сообщества, фильтры, финиши, избранное, друзей, локальную сеть и пинг.
-- [CONTROLS.md](guide/CONTROLS.md) описывает захват мыши, раскладку клавиш, панель управления по `Ctrl+F1`, геймпад в Linux и сенсорное управление.
-- [INTERFACE.md](guide/INTERFACE.md) описывает 11 разделов настроек, темы фона меню, пути XDG, игровое меню, HUD, подписи игроков, линию хука, чат, таблицу игроков, статистику, скриншоты, голосования и уведомления D-Bus.
+**Главное меню.** `P` или `Enter` открывают браузер серверов, `S` открывает настройки, `D` открывает демо, `E` открывает редактор карт.
+
+- [BROWSER.md](guide/BROWSER.md) описывает прямое подключение, выбор протокола 0.6 или 0.7, поиск серверов, сообщества, регионы, фильтр по флагу игрока, финиши, избранное, друзей, локальную сеть и пинг.
+- [CONTROLS.md](guide/CONTROLS.md) описывает захват мыши, игровые клавиши, поиск и замену привязок в разделе "Управление" по `Ctrl+F1`, геймпад в Linux и сенсорное управление.
+- [INTERFACE.md](guide/INTERFACE.md) описывает 11 разделов настроек, темы фона меню, пути XDG, вкладки паузы по `Esc`, настройки отображения по `Ctrl+F9`, HUD, подписи игроков, линию хука, чат, таблицу игроков, статистику, скриншоты, голосования и уведомления D-Bus.
 - [GAMEPLAY.md](guide/GAMEPLAY.md) описывает режимы Teeworlds 0.7 DM, TDM, CTF, LMS и LTS, готовность, `whisper`, масштаб, динамическую камеру, зрителя, Multiview, физику, Telegun, псевдофлай, AntiPing и графики диагностики.
 - [DUMMY.md](guide/DUMMY.md) описывает подключение, переключение, удержание действий, копирование, автоматический молоток и раздельное управление двумя персонажами.
-- [SKINS-AND-PROFILE.md](guide/SKINS-AND-PROFILE.md) описывает профиль игрока, флаги стран, локальные и сетевые скины 0.6, а также составные скины 0.7 с наборами JSON, редактором и текстурами.
+- [SKINS-AND-PROFILE.md](guide/SKINS-AND-PROFILE.md) описывает разделы "Игрок" и "Тии", выбор флага, локальные и сетевые скины 0.6, редактор деталей 0.7, наборы JSON и текстуры.
 - [DEMOS-AND-GHOSTS.md](guide/DEMOS-AND-GHOSTS.md) описывает библиотеку и проигрыватель демо, прямой просмотр, нарезку клипов, конвертацию из 0.7 в 0.6, автозапись, повторы по `F12`, экспорт видео MP4 и призраков заездов.
-- [EDITOR-AND-LOCAL.md](guide/EDITOR-AND-LOCAL.md) описывает редактор игровых слоёв по `F4`, автосохранение, тестирование по `F5`, локальную игру, Frost Sprint, Portal Run и телепорт к прицелу.
-- [AUDIO-AND-GRAPHICS.md](guide/AUDIO-AND-GRAPHICS.md) описывает режимы окна, Vulkan, выбор видеокарты, сглаживание, фон карты, резервные шрифты, звук, стереопанораму и звуковые слои карт.
-- [CONSOLE-AND-NETWORK.md](guide/CONSOLE-AND-NETWORK.md) описывает локальную консоль по `F1`, привязки `bind`, `toggle` и `+toggle`, файлы `.cfg`, RCON по `F2`, переподключение через `/timeout`, порты, загрузку и кэширование карт.
+- [EDITOR-AND-LOCAL.md](guide/EDITOR-AND-LOCAL.md) описывает вкладки карт, работу во время игры по `Ctrl+Shift+E`, игровые тайлы, группы и декоративные слои, огибающие, источники звука, автосохранение, проверку по `F5` и локальную игру по `Shift+F5`.
+- [AUDIO-AND-GRAPHICS.md](guide/AUDIO-AND-GRAPHICS.md) описывает режимы окна, Vulkan, OpenGL, OpenGL ES, DirectX, выбор видеокарты, сглаживание, частоту кадров, фон карты, шрифты, настройки звука по `F9` и звуковые слои карт.
+- [CONSOLE-AND-NETWORK.md](guide/CONSOLE-AND-NETWORK.md) описывает локальную консоль по `F1`, ввод через IME, привязки `bind`, `toggle` и `+toggle`, файлы `.cfg`, RCON по `F2`, UDP и WebSocket, переподключение через `/timeout`, порты, загрузку и кэширование карт.
 
 ## Разработка и тестирование
 
@@ -40,7 +42,7 @@
 | --- | --- | --- |
 | [CLIENT.md](CLIENT.md) | Учёт исходников `.cpp` DDNet по первой таблице `PORT.md` | `python3 tests/client_inventory.py [--check]` |
 | [INTERFACES.md](INTERFACES.md) | Сверка имён команд F1 и настроек с `CFGFLAG_CLIENT` | `[RIVIVE_UPDATE_INTERFACES=1] cargo test --locked --release --bin rivive original_console_inventory -- --ignored` |
-| [BINDINGS.md](BINDINGS.md) | Сверка начальных значений и границ 246 числовых настроек | `bash tests/config_reference.sh ./rivive [--update]` |
+| [BINDINGS.md](BINDINGS.md) | Сверка начальных значений и границ 255 числовых настроек | `bash tests/config_reference.sh ./rivive [--update]` |
 | [MENUS.md](MENUS.md) | Сверка элементов меню и обращений к `g_Config` | `python3 tests/menu_inventory.py [--check]` |
 | [PROTOCOL.md](PROTOCOL.md) | Сверка UUID расширений протокола DDNet | `python3 tests/protocol_inventory.py [--check]` |
 | [WORLD.md](WORLD.md) | Сверка предметов, частиц, эффектов и звуков карты | `python3 tests/world_inventory.py [--check]` |

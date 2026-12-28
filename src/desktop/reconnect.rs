@@ -20,24 +20,19 @@ impl App {
             self.disconnect();
             return;
         }
-        let next = e.downcast_ref::<RetryReason>().and_then(|&reason| {
-            let delay = match reason {
-                RetryReason::Timeout => self.reconnect_timeout,
-                RetryReason::Full => self.reconnect_full,
-            };
-            if delay == 0 {
-                return None;
-            }
-            Some(Pending {
-                reason,
-                at: Instant::now() + Duration::from_secs(delay),
-                ticket: self.client.as_ref()?.resume_ticket()?,
-                password: std::mem::take(&mut self.config.password),
-                dummy: self
-                    .restore_dummy
-                    .or_else(|| self.dummy.as_ref().map(|d| d.active)),
-            })
-        });
+        let next = RetryReason::schedule(&e, self.reconnect_full, self.reconnect_timeout).and_then(
+            |(reason, delay)| {
+                Some(Pending {
+                    reason,
+                    at: Instant::now() + Duration::from_secs(delay),
+                    ticket: self.client.as_ref()?.resume_ticket()?,
+                    password: std::mem::take(&mut self.config.password),
+                    dummy: self
+                        .restore_dummy
+                        .or_else(|| self.dummy.as_ref().map(|d| d.active)),
+                })
+            },
+        );
         self.disconnect();
         self.pending = next;
         if live && self.pending.is_none() {
@@ -106,7 +101,14 @@ impl App {
             self.local = local;
             self.restore_dummy = restore;
             if let ServerTransition::Redirect(peer) = change {
-                self.address = if self.config.sixup {
+                self.address = if self
+                    .client
+                    .as_ref()
+                    .and_then(Client::server_endpoint)
+                    .is_some_and(|p| p.websocket())
+                {
+                    format!("ddnet-20+ws://{peer}")
+                } else if self.config.sixup {
                     format!("tw-0.7+udp://{peer}")
                 } else {
                     peer.to_string()
@@ -116,13 +118,16 @@ impl App {
             }
             self.keys.reset();
             self.console
-                .print(format!("Connecting to {}", self.address));
+                .print(format!("Connecting to {}", self.console_address()));
         } else if (main == Some(ServerTransition::MapReload) || secondary.is_some())
             && let Some(d) = &mut self.dummy
         {
             // No movement, camera or button latch may cross into a new world.
             self.restore_dummy = restore;
-            self.remote.forget_pair();
+            if let Some(c) = &mut self.client {
+                c.forget_rcon_login();
+            }
+            d.client.forget_rcon_login();
             self.dummy_settings.release();
             if d.active || main.is_some() {
                 self.controls = Controls::default();

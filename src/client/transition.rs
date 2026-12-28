@@ -61,8 +61,9 @@ impl Client {
             self.record_result(result);
         }
         // Release fixed local ports before binding the replacement socket.
+        let endpoint = self.server_endpoint().context("no transport")?.at(peer);
         self.net.0.take();
-        let mut next = Self::connect(peer, config)?;
+        let mut next = Self::connect_endpoints(&[endpoint], config)?;
         next.map_generation = self.map_generation;
         next.recording_error = self.recording_error.take();
         next.transition = Some(if same_server {

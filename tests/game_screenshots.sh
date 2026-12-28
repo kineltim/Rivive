@@ -11,6 +11,7 @@ mkdir -p "$work"/{cfg/rivive,data/rivive/demos,cache,state,run,config-dirs,data-
 chmod 700 "$work/run"
 cp tests/fixtures/ddnet7_81a2cb137.demo "$work/data/rivive/demos/Тренировка.demo"
 cp tests/fixtures/Tutorial.map "$work/data/rivive/demos/"
+cp tests/gui_ready.sh "$work/"
 cd "$work"
 echo '{"ru":true,"cl_menu_map":"","ui_page":7}' >cfg/rivive/settings.json
 echo 'pcm.!default { type null }' >alsa.conf
@@ -18,8 +19,9 @@ env -i PATH="$PATH" HOME="$work" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$w
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" \
     XDG_CONFIG_DIRS="$work/config-dirs" XDG_DATA_DIRS="$work/data-dirs:/usr/share" \
     ALSA_CONFIG_PATH="$work/alsa.conf" LC_ALL=C LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=3 RIVIVE_BACKEND=gles \
-    xvfb-run -n "${XVFB_SERVER:-236}" -s '-screen 0 1280x800x24 -nolisten tcp' bash -seu -- "$bin" "$server" "$out" <<'GUI'
+    xvfb-run -n "${XVFB_SERVER:-236}" -s '-screen 0 1280x800x24 -noreset -nolisten tcp' bash -seu -- "$bin" "$server" "$out" <<'GUI'
 out=$3
+source gui_ready.sh
 port=$(python3 -c 'import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 "$2" 'sv_register 0' 'bindaddr 127.0.0.1' "sv_port $port" 'sv_map Tutorial' 'sv_motd ""' >"$out/server.log" 2>&1 &
 srv=$!
@@ -29,14 +31,14 @@ start() {
     game=$!
     win=$(timeout 20 xdotool search --sync --onlyvisible --name Rivive | head -1)
     xdotool windowfocus "$win" windowmove "$win" 0 0
-    sleep 3
+    wait_for_frame "$win" "$game"
+    sleep 1
 }
 press() { xdotool key "$1"; sleep .4; }
-shot() { xdotool mousemove 3 400; sleep .5; import -window "$win" "$out/$1.png"; }
+shot() { sleep .5; magick import -window "$win" "$out/$1.png"; }
 visit() {
-    xdotool mousemove "$2" "${4:-29}"
-    sleep .2
-    xdotool click "${3:-1}"
+    menu_click "$2" "${4:-29}" "${3:-1}"
+    menu_move 3 400
     shot "$1"
 }
 sleep 1
@@ -95,21 +97,27 @@ visit ghosts 608
 visit vote 738
 visit vote-kick 650 1 85
 visit vote-spectate 1050 1 85
-visit shortcuts 1187 3
-visit antiping 646
-visit camera 770
-visit video 912
+menu_click 1187 29
+visit player 1180 1 238
+press F7
+shot dummy
+press F7
+visit tee 1180 1 286
+visit appearance 1180 1 334
+visit bindings 1180 1 382
+visit graphics 1180 1 430
+visit sound 1180 1 478
+visit ddnet 1180 1 526
+press Escape
 visit return 75
-xdotool mousemove 330 75
-sleep .2
-xdotool click 1
+menu_click 330 75
 sleep 1
 press Escape
 shot paused
 kill "$game"
 wait "$game" || true
 start "$1"
-press F3
+press d
 shot library
 press F6
 shot details

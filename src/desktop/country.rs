@@ -1,14 +1,13 @@
 //! Country codes are DDNet's numeric identifiers, including subdivisions.
 //! Use one atlas so drawing a grid of flags never loads textures per frame.
-use super::{
-    ui::{button, center, text},
-    *,
-};
+use super::{ui::center, *};
 use anyhow::ensure;
 use std::collections::BTreeMap;
 
-const COLUMNS: usize = 10;
-const PAGE: usize = COLUMNS * 6;
+const COLUMNS: usize = 8;
+const ROW: f32 = 60.;
+const VIEW: f32 = 4. * ROW;
+const MARGIN: f32 = 6.;
 const TILE_W: usize = 128;
 const TILE_H: usize = 64;
 
@@ -50,6 +49,14 @@ impl Index {
     fn slot(&self, code: i32) -> usize {
         self.slots.get(&code).copied().unwrap_or(self.slots[&-1])
     }
+    fn matching(&self, query: &str) -> impl Iterator<Item = (&'static str, i32)> {
+        let query = query.trim().to_ascii_uppercase();
+        let number = query.parse::<i32>().ok();
+        self.names.iter().filter_map(move |(&name, &code)| {
+            (query.is_empty() || name.to_ascii_uppercase().contains(&query) || Some(code) == number)
+                .then_some((name, code))
+        })
+    }
 }
 pub(super) struct Flags {
     index: Index,
@@ -84,12 +91,7 @@ impl Flags {
         self.index.names.get(name).copied()
     }
     pub(super) fn matching(&self, query: &str) -> impl Iterator<Item = (&'static str, i32)> {
-        let query = query.trim().to_ascii_uppercase();
-        let number = query.parse::<i32>().ok();
-        self.index.names.iter().filter_map(move |(&name, &code)| {
-            (name.to_ascii_uppercase().contains(&query) || Some(code) == number)
-                .then_some((name, code))
-        })
+        self.index.matching(query)
     }
     pub(super) fn draw(&self, c: &Canvas, code: i32, center: Vec2, width: f32) {
         self.draw_alpha(c, code, center, width, 1.);
@@ -112,204 +114,134 @@ impl Flags {
             WHITE.with_alpha(alpha),
         );
     }
-    pub(super) fn button(&self, c: &Canvas, app: &App, dummy: bool, r: Rect, mouse: Vec2) -> bool {
-        let code = if dummy {
-            app.config.dummy_country.unwrap_or(app.config.country)
-        } else {
-            app.config.country
-        };
-        let hot = r.contains(mouse);
-        c.rounded(r, 6., WHITE.with_alpha(if hot { 0.35 } else { 0.12 }));
-        self.draw(c, code, vec2(r.x + r.w * 0.5, r.y + r.h * 0.5), r.w - 6.);
-        hot && app.keys.clicked()
-    }
-}
-
-enum Target {
-    Player,
-    Dummy,
-    Browser,
 }
 
 pub(super) struct Picker {
-    target: Target,
-    query: String,
     selection: usize,
-    matches: Vec<(&'static str, i32)>,
-    error: String,
+    scroll: scroll::Region,
+    anchor: Vec2,
+    pressed: Option<usize>,
+    outside: bool,
 }
 impl Picker {
-    pub(super) fn new(app: &App, flags: &Flags, dummy: bool) -> Self {
-        let code = if dummy {
-            app.config.dummy_country.unwrap_or(app.config.country)
-        } else {
-            app.config.country
+    pub(super) fn browser(flags: &Flags, code: i32, flag: Rect) -> Self {
+        Self::new(&flags.index, code, vec2(flag.x, flag.y + flag.h))
+    }
+    fn new(index: &Index, code: i32, anchor: Vec2) -> Self {
+        // The atlas and the C++ list both use country code string order.
+        let selection = index.slot(code);
+        let mut scroll = scroll::Region::default();
+        scroll.reveal((selection / COLUMNS) as f32 * ROW, ROW, VIEW);
+        Self {
+            selection,
+            scroll,
+            anchor,
+            pressed: None,
+            outside: false,
+        }
+    }
+    fn bounds(&self, half_width: f32) -> Rect {
+        // DoPopupMenu opens left/up if the popup would run off the screen.
+        let w = 588.;
+        let h = VIEW + MARGIN * 2.;
+        let place = |start: f32, size: f32, min: f32, max: f32| {
+            if start + size > max - MARGIN {
+                (start - size).min(max - size - MARGIN)
+            } else {
+                start
+            }
+            .max(min + MARGIN)
         };
-        Self::open(
-            flags,
-            if dummy { Target::Dummy } else { Target::Player },
-            code,
+        Rect::new(
+            place(self.anchor.x, w, 512. - half_width, 512. + half_width),
+            place(self.anchor.y, h, 0., 720.),
+            w,
+            h,
         )
     }
-    pub(super) fn browser(flags: &Flags, code: i32) -> Self {
-        Self::open(flags, Target::Browser, code)
-    }
-    fn open(flags: &Flags, target: Target, code: i32) -> Self {
-        let matches = Self::search(&flags.index, "");
-        let selection = matches
-            .iter()
-            .position(|&(_, id)| id == code)
-            .unwrap_or_default();
-        Self {
-            target,
-            query: String::new(),
-            selection,
-            matches,
-            error: String::new(),
+    fn navigate(&mut self, keys: &Keys) {
+        let key = |k| {
+            keys.pressed(k)
+                && !keys.ctrl_pressed(k)
+                && !keys.shift_pressed(k)
+                && !keys.alt_pressed(k)
+        };
+        let last = assets::COUNTRYFLAGS.len() - 1;
+        let rows = isize::from(key(KeyCode::ArrowDown)) - isize::from(key(KeyCode::ArrowUp))
+            + scroll::page_step(keys) as isize;
+        let delta = isize::from(key(KeyCode::ArrowRight)) - isize::from(key(KeyCode::ArrowLeft))
+            + rows * COLUMNS as isize;
+        if key(KeyCode::Home) {
+            self.selection = 0;
+        } else if key(KeyCode::End) {
+            self.selection = last;
+        } else if delta != 0 {
+            self.selection = self.selection.saturating_add_signed(delta).min(last);
+        } else {
+            return;
         }
-    }
-    fn search(index: &Index, query: &str) -> Vec<(&'static str, i32)> {
-        let query = query.trim().to_ascii_uppercase();
-        let number = query.parse::<i32>().ok();
-        let mut items: Vec<_> = index
-            .names
-            .iter()
-            .filter(|(name, code)| {
-                name.to_ascii_uppercase().contains(&query) || Some(**code) == number
-            })
-            .map(|(&name, &code)| (name, code))
-            .collect();
-        if items.last().is_some_and(|&(_, id)| id == -1) {
-            items.rotate_right(1);
-        }
-        items
+        self.scroll
+            .reveal((self.selection / COLUMNS) as f32 * ROW, ROW, VIEW);
     }
     pub(super) fn show(&mut self, app: &mut App, renderer: &Renderer, m: Vec2) -> bool {
-        let flags = &renderer.flags;
+        let k = &app.keys;
         let c = &renderer.canvas;
-        let tr = language(app.locale);
-        c.rounded(Rect::new(54., 46., 916., 628.), 16., BLACK.with_alpha(0.76));
-        text(
-            c,
-            match self.target {
-                Target::Player => tr("Player country", "Страна игрока"),
-                Target::Dummy => tr("Dummy country", "Страна Dummy"),
-                Target::Browser => tr("Filter by player country", "Поиск по стране игрока"),
-            },
-            82.,
-            97.,
-            27,
-            WHITE,
-        );
-        if app.keys.pressed(KeyCode::Escape)
-            || button(
-                &app.keys,
-                c,
-                Rect::new(770., 65., 171., 43.),
-                tr("Back   Esc", "Назад   Esc"),
-                m,
-                false,
-            )
+        let frame = self.bounds((360. * c.size.x / c.size.y).max(512.));
+        if k.clicked() {
+            self.outside = !frame.contains(m);
+        }
+        if k.pressed(KeyCode::Escape)
+            || (!k.left_down() && std::mem::take(&mut self.outside) && !frame.contains(m))
         {
             return false;
         }
-        let old = self.query.clone();
-        app.keys.edit(&mut self.query, 10, &mut app.selected);
-        if self.query != old {
-            self.selection = 0;
-            self.matches = Self::search(&flags.index, &self.query);
-        }
-        c.rounded(Rect::new(83., 120., 858., 40.), 6., WHITE.with_alpha(0.14));
-        let placeholder = tr(
-            "Search by country code or number, e.g. RU or 643",
-            "Поиск по коду или номеру страны, например RU или 643",
-        );
-        if self.query.is_empty() {
-            text(c, placeholder, 98., 147., 17, WHITE.with_alpha(0.72));
-        } else {
-            text(c, &format!("{}│", self.query), 98., 147., 18, WHITE);
-        }
-        let matches = &self.matches;
-        let pages = matches.len().div_ceil(PAGE).max(1);
-        let next = button(&app.keys, c, Rect::new(238., 609., 48., 40.), "›", m, false)
-            || app.keys.pressed(KeyCode::PageDown)
-            || app.keys.wheel < 0.;
-        let prev = button(&app.keys, c, Rect::new(83., 609., 48., 40.), "‹", m, false)
-            || app.keys.pressed(KeyCode::PageUp)
-            || app.keys.wheel > 0.;
-        let key = |key| isize::from(app.keys.pressed(key));
-        let delta = key(KeyCode::ArrowRight) - key(KeyCode::ArrowLeft)
-            + (key(KeyCode::ArrowDown) - key(KeyCode::ArrowUp)) * COLUMNS as isize
-            + (isize::from(next) - isize::from(prev)) * PAGE as isize;
-        self.selection = self
-            .selection
-            .saturating_add_signed(delta)
-            .min(matches.len().saturating_sub(1));
-        let page = self.selection / PAGE;
-        center(c, &format!("{} / {pages}", page + 1), 184., 636., 17, WHITE);
-        let mut choose = app.keys.enter();
-        for (i, &(name, code)) in matches.iter().skip(page * PAGE).take(PAGE).enumerate() {
-            let x = 83. + (i % COLUMNS) as f32 * 86.;
-            let y = 174. + (i / COLUMNS) as f32 * 70.;
-            let rect = Rect::new(x, y, 82., 66.);
-            let index = page * PAGE + i;
-            let hot = rect.contains(m);
-            if hot && app.keys.clicked() {
-                self.selection = index;
-                choose = true;
+        self.navigate(k);
+        let inset =
+            |d: f32| Rect::new(frame.x + d, frame.y + d, frame.w - 2. * d, frame.h - 2. * d);
+        c.rounded(frame, 3.6, Color([0.5, 0.5, 0.5, 0.75]));
+        c.rounded(inset(1.2), 3.6, BLACK.with_alpha(0.75));
+        let mut grid = inset(MARGIN);
+        let items = &renderer.flags.index.names;
+        let total = items.len().div_ceil(COLUMNS) as f32 * ROW;
+        let offset = self.scroll.list(c, k, m, &mut grid, total, ROW);
+        let w = grid.w / COLUMNS as f32;
+        let mut hovered = None;
+        c.menu_clip(Some(grid));
+        for (i, (&name, &code)) in items.iter().enumerate() {
+            let y = grid.y + (i / COLUMNS) as f32 * ROW - offset;
+            if y + ROW <= grid.y || y >= grid.y + grid.h {
+                continue;
             }
-            c.rounded(
-                rect,
-                6.,
-                WHITE.with_alpha(if index == self.selection {
-                    0.34
-                } else if hot {
-                    0.22
-                } else {
-                    0.075
-                }),
-            );
-            flags.draw(c, code, vec2(x + 41., y + 23.), 70.);
-            center(c, name, x + 41., y + 58., 14, WHITE);
-        }
-        if let Some((name, code)) = matches.get(self.selection) {
-            center(c, &format!("{name}    {code}"), 515., 636., 18, WHITE);
-            if button(
-                &app.keys,
-                c,
-                Rect::new(698., 609., 243., 40.),
-                tr("Select    Enter", "Выбрать    Enter"),
-                m,
-                true,
-            ) || choose
-            {
-                let key = match self.target {
-                    Target::Browser => {
-                        app.browser.filters.br_filter_country_index = *code;
-                        app.browser.filters.br_filter_country = true;
-                        app.browser.search();
-                        return false;
-                    }
-                    Target::Player => "player_country",
-                    Target::Dummy => "dummy_country",
-                };
-                match app.command(&format!("{key} {code}")) {
-                    Ok(()) => return false,
-                    Err(e) => self.error = e.to_string(),
+            let rect = Rect::new(grid.x + (i % COLUMNS) as f32 * w, y, w, ROW);
+            if i == self.selection {
+                c.rounded(rect, 6., WHITE.with_alpha(0.5));
+            }
+            if grid.contains(m) && rect.contains(m) {
+                hovered = Some(i);
+                if offset == self.scroll.offset {
+                    c.rounded(rect, 6., WHITE.with_alpha(0.33));
                 }
             }
-        } else {
-            center(
-                c,
-                tr("No matches", "Ничего не найдено"),
-                512.,
-                348.,
-                23,
-                WHITE,
-            );
+            let x = rect.x + w / 2.;
+            renderer.flags.draw(c, code, vec2(x, y + 22.8), 67.2);
+            center(c, name, x, y + 52., 12, WHITE);
         }
-        if !self.error.is_empty() {
-            center(c, &ui::fit(c, &self.error, 815., 14), 512., 666., 14, PINK);
+        c.menu_clip(None);
+        if k.clicked() {
+            self.pressed = hovered;
+        }
+        let chosen = if k.enter() {
+            Some(self.selection)
+        } else if !k.left_down() {
+            self.pressed.take().filter(|i| Some(*i) == hovered)
+        } else {
+            None
+        };
+        if let Some(i) = chosen {
+            app.browser.filters.br_filter_country_index = *items.values().nth(i).unwrap();
+            app.browser.filters.br_filter_country = true;
+            app.browser.search();
+            return false;
         }
         true
     }
@@ -331,10 +263,44 @@ mod tests {
         ] {
             assert_eq!(assets::COUNTRYFLAGS[index.slot(code)].0, name);
         }
-        assert_eq!(Picker::search(&index, "643"), [("RU", 643)]);
-        assert_eq!(Picker::search(&index, "gb-").len(), 4);
-        assert_eq!(Picker::search(&index, "")[0], ("default", -1));
-        assert!(Picker::search(&index, "zzzzz").is_empty());
+        assert_eq!(index.matching("643").collect::<Vec<_>>(), [("RU", 643)]);
+        assert_eq!(index.matching("gb-").count(), 4);
+        assert_eq!(index.matching("").last(), Some(("default", -1)));
+        assert_eq!(index.matching("zzzzz").count(), 0);
+        for (i, (_, code)) in index.matching("").enumerate() {
+            assert_eq!(index.slot(code), i);
+        }
+        Ok(())
+    }
+    #[test]
+    fn browser_popup_reveals_current_flag_and_tracks_keyboard_selection() -> Result<()> {
+        let index = Index::load()?;
+        let mut p = Picker::new(&index, -1, vec2(1000., 436.));
+        let frame = p.bounds(576.);
+        assert_eq!(
+            (frame.x, frame.y, frame.w, frame.h),
+            (412., 436., 588., 252.)
+        );
+        assert_eq!(p.scroll.offset, 28. * ROW);
+        let mut k = Keys::new(vec2(1280., 800.));
+        for (key, selected, first_row) in [
+            (KeyCode::Home, 0, 0),
+            (KeyCode::ArrowRight, 1, 0),
+            (KeyCode::PageDown, 33, 1),
+            (KeyCode::ArrowDown, 41, 2),
+            (KeyCode::End, 250, 28),
+        ] {
+            k.press(key, false, None);
+            p.navigate(&k);
+            assert_eq!(
+                (p.selection, p.scroll.offset),
+                (selected, first_row as f32 * ROW)
+            );
+            k.reset();
+        }
+        p.anchor = vec2(14., 700.);
+        let frame = p.bounds(512.);
+        assert_eq!((frame.x, frame.y), (14., 448.));
         Ok(())
     }
 }

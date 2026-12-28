@@ -72,13 +72,25 @@ impl App {
                 },
                 self.keys.cursor,
             ),
-            WindowEvent::CursorMoved { position, .. } if self.back.drag.is_some() => (
-                Pointer::Mouse,
-                TouchPhase::Moved,
-                vec2(position.x as f32, position.y as f32),
-            ),
+            WindowEvent::CursorMoved { position, .. }
+                if self.back.drag.is_some() && !self.keys.menu_cursor() =>
+            {
+                (
+                    Pointer::Mouse,
+                    TouchPhase::Moved,
+                    vec2(position.x as f32, position.y as f32),
+                )
+            }
             _ => return false,
         };
+        self.drag_back(source, phase, p)
+    }
+    pub(super) fn back_motion(&mut self) {
+        if self.back.drag.is_some() && self.keys.menu_cursor() {
+            self.drag_back(Pointer::Mouse, TouchPhase::Moved, self.keys.cursor);
+        }
+    }
+    fn drag_back(&mut self, source: Pointer, phase: TouchPhase, p: Vec2) -> bool {
         let rect = self.back_rect();
         if phase == TouchPhase::Started && self.back.drag.is_none() {
             let Some(r) = rect.filter(|r| r.contains(p)) else {

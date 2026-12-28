@@ -4,7 +4,7 @@ use super::binds::{Action, Bindings, Button, modifier};
 use glam::{Vec2, vec2};
 use std::collections::{HashMap, HashSet};
 use winit::{
-    event::{MouseButton, MouseScrollDelta, WindowEvent},
+    event::{DeviceId, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Window},
 };
@@ -12,6 +12,14 @@ use winit::{
 // DDNet config_variables.h permits numeric input above the slider's 500%.
 pub(super) const MOUSE_SENS_MAX: i32 = 100_000;
 pub(super) const MOUSE_SENS_DEFAULT: i32 = 200;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Capture {
+    Free,
+    Chat,
+    Menu,
+    Game,
+}
 
 pub struct Keys {
     ime: ime::InputMethod,
@@ -25,10 +33,6 @@ pub struct Keys {
     pub(super) confirmation: Option<super::confirmation::Request>,
     pub captured: Option<(Button, u8)>,
     candidate: Option<(Button, u8)>,
-    pub hud_open: bool,
-    pub sound_open: bool,
-    pub vote_open: bool,
-    pub ghost_open: bool,
     // Resolve a chord once, at the press event. Releasing a modifier ends
     // the action until the primary key is pressed again.
     masks: HashMap<Button, u8>,
@@ -50,9 +54,13 @@ pub struct Keys {
     text: String,
     pub wheel: f32,
     pub dt: f32,
+    pub(super) scroll_ms: i32,
     pub focused: bool,
     pub released: bool,
     grab: CursorGrabMode,
+    menu_grab: bool,
+    x11_motion: Option<(DeviceId, (f64, f64))>,
+    x11_wheel_release: Option<(DeviceId, f32)>,
     failed: bool,
     fallback_offset: Vec2,
     emote_stick: bool,
@@ -84,10 +92,6 @@ impl Keys {
             confirmation: None,
             captured: None,
             candidate: None,
-            hud_open: false,
-            sound_open: false,
-            vote_open: false,
-            ghost_open: false,
             masks: HashMap::new(),
             ended: HashSet::new(),
             down: HashSet::new(),
@@ -107,9 +111,13 @@ impl Keys {
             text: String::new(),
             wheel: 0.,
             dt: 0.,
+            scroll_ms: 0,
             focused: false,
             released: false,
             grab: CursorGrabMode::None,
+            menu_grab: false,
+            x11_motion: None,
+            x11_wheel_release: None,
             failed: false,
             fallback_offset: Vec2::ZERO,
             emote_stick: false,
@@ -179,13 +187,7 @@ impl Keys {
         self.console_open || self.other_overlay_open()
     }
     pub(super) fn other_overlay_open(&self) -> bool {
-        self.confirmation.is_some()
-            || self.game_menu
-            || self.bind_open
-            || self.hud_open
-            || self.sound_open
-            || self.vote_open
-            || self.ghost_open
+        self.confirmation.is_some() || self.game_menu || self.bind_open
     }
     pub fn left_down(&self) -> bool {
         self.button_down(MouseButton::Left)
@@ -320,6 +322,7 @@ impl Keys {
             self.swap_input = Some(super::dummy::Holds::read(self));
         }
         if self.grab != CursorGrabMode::None
+            && !self.menu_grab
             && self
                 .bound(b)
                 .iter()
@@ -350,11 +353,14 @@ impl Keys {
         self.alt_pressed.clear();
         self.clicks.clear();
         self.text.clear();
+        self.ime.committed = false;
         self.wheel = 0.;
         self.motion_delta = Vec2::ZERO;
         self.action_target = None;
     }
     pub fn reset(&mut self) {
+        self.x11_motion = None;
+        self.x11_wheel_release = None;
         self.ime.reset();
         self.keyboard.clear();
         self.board.close();
@@ -403,14 +409,17 @@ impl Keys {
         }
     }
     pub fn target(&self) -> Vec2 {
-        if self.failed {
+        if self.pointer_fallback() {
             self.cursor - self.fallback_offset - self.size * 0.5
         } else {
             self.aim
         }
     }
     pub fn pointer_fallback(&self) -> bool {
-        self.failed
+        self.failed && !self.menu_grab
+    }
+    pub(super) fn menu_cursor(&self) -> bool {
+        self.menu_grab && self.grab != CursorGrabMode::None
     }
     pub fn clamp_aim(&mut self) {
         self.aim = self.camera.clamp(self.aim);
@@ -421,7 +430,11 @@ impl Keys {
     }
     pub fn screen_pointer(&self, scale: f32, offset: Vec2) -> Vec2 {
         let v = self.target() - offset;
-        let delta = if self.failed { v } else { v * scale };
+        let delta = if self.pointer_fallback() {
+            v
+        } else {
+            v * scale
+        };
         let extent = (self.size * 0.5 - Vec2::splat(18.)).max(Vec2::ONE);
         self.size * 0.5 + delta / (delta.abs() / extent).max_element().max(1.)
     }
@@ -438,8 +451,18 @@ impl Keys {
     pub fn selected_eye(&self) -> Option<u8> {
         super::draw::emote::selected_eye(self.emote_cursor)
     }
-    pub fn capture(&mut self, w: &Window, active: bool, chatting: bool) {
-        let enabled = active && self.focused && !self.released;
+    pub(super) fn capture(&mut self, w: &Window, mode: Capture) {
+        let enabled =
+            matches!(mode, Capture::Game | Capture::Menu) && self.focused && !self.released;
+        let menu = enabled && mode == Capture::Menu;
+        if menu != self.menu_grab {
+            self.menu_grab = menu;
+            self.failed = false;
+            self.fallback_offset = Vec2::ZERO;
+            self.buttons.clear();
+            self.clicks.clear();
+            self.action_target = None;
+        }
         if !enabled {
             self.failed = false;
             self.fallback_offset = Vec2::ZERO;
@@ -447,7 +470,7 @@ impl Keys {
                 let _ = w.set_cursor_grab(CursorGrabMode::None);
                 w.set_cursor_visible(true);
                 self.grab = CursorGrabMode::None;
-                if chatting && self.focused && !self.released {
+                if mode == Capture::Chat && self.focused && !self.released {
                     // Dropping the cursor grab is not a physical hook release.
                     self.buttons.retain(|&mouse| {
                         let button = Button::Mouse(mouse);
@@ -552,10 +575,37 @@ impl Keys {
             self.action_target = Some(self.aim);
         }
     }
+    // winit 0.30 translates both XI_ButtonPress and XI_ButtonRelease for
+    // buttons 4/5 into identical line scrolls. Only the raw event has state.
+    pub(super) fn x11_button(&mut self, id: DeviceId, button: u32, pressed: bool) {
+        self.x11_wheel_release = match (button, pressed) {
+            (4, false) => Some((id, 1.)),
+            (5, false) => Some((id, -1.)),
+            _ => None,
+        };
+    }
+    pub(super) fn raw_motion(&mut self, id: DeviceId, delta: (f64, f64), x11: bool) {
+        // Xorg delivers XI_RawMotion twice for winit's owner_events grab:
+        // first to the grabbing client, then to the root window (X.Org 71609).
+        // Both precede the corresponding window event. Consume a pair once;
+        // never halve a single sample or combine consecutive physical moves.
+        if x11 && self.grab == CursorGrabMode::Confined {
+            if self.x11_motion.take() == Some((id, delta)) {
+                return;
+            }
+            self.x11_motion = Some((id, delta));
+        }
+        self.motion(delta);
+    }
     pub fn motion(&mut self, delta: (f64, f64)) {
         if self.focused && self.grab != CursorGrabMode::None && !self.released {
             let v = vec2(delta.0 as f32, delta.1 as f32);
             if v.is_finite() {
+                if self.menu_grab {
+                    let movement = v * (self.camera.ui_mousesens as f32 * 0.01);
+                    self.cursor = (self.cursor + movement).clamp(Vec2::ZERO, self.size - Vec2::ONE);
+                    return;
+                }
                 if self.board.active {
                     let scale = (self.size / vec2(1024., 720.)).min_element();
                     self.board
@@ -576,6 +626,11 @@ impl Keys {
         }
     }
     pub fn event(&mut self, event: &WindowEvent) {
+        // winit may dispatch an IME update or request a redraw between
+        // the two copies of one XI_RawMotion. Neither ends a pointer move.
+        if !matches!(event, WindowEvent::Ime(_) | WindowEvent::RedrawRequested) {
+            self.x11_motion = None;
+        }
         match event {
             WindowEvent::Focused(f) => {
                 self.focused = *f;
@@ -583,15 +638,16 @@ impl Keys {
             }
             WindowEvent::Resized(s) => {
                 self.size = vec2(s.width as f32, s.height as f32).max(Vec2::ONE);
+                self.cursor = self.cursor.clamp(Vec2::ZERO, self.size - Vec2::ONE);
             }
-            WindowEvent::CursorMoved { position, .. } => {
+            WindowEvent::CursorMoved { position, .. } if self.grab == CursorGrabMode::None => {
                 let cursor = vec2(position.x as f32, position.y as f32);
-                if self.failed && self.focused && self.held(Action::Emote) {
+                if self.pointer_fallback() && self.focused && self.held(Action::Emote) {
                     // Keep the system pointer for menus, excluding wheel travel from aim.
                     let delta = cursor - self.cursor;
                     self.fallback_offset += delta;
                     self.move_emote(delta);
-                } else if self.failed {
+                } else if self.pointer_fallback() {
                     // Keep the virtual pointer within the window across repeated selections.
                     self.fallback_offset = self.fallback_offset.clamp(cursor - self.size, cursor);
                 }
@@ -630,7 +686,15 @@ impl Keys {
                     self.release_button(Button::Mouse(*button));
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel {
+                device_id, delta, ..
+            } => {
+                let release = self.x11_wheel_release.take();
+                if let MouseScrollDelta::LineDelta(0., y) = delta
+                    && release == Some((*device_id, *y))
+                {
+                    return;
+                }
                 let movement = match delta {
                     MouseScrollDelta::LineDelta(_, y) => *y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 32.,
@@ -694,7 +758,9 @@ impl Keys {
         self.edit_at(text, &mut end, max, selected);
     }
     pub fn edit_at(&self, text: &mut String, cursor: &mut usize, max: usize, selected: &mut bool) {
-        self.ime.field.set(true);
+        if !self.ime.register(text) {
+            return;
+        }
         if self.pressed(KeyCode::Home) || self.pressed(KeyCode::ArrowLeft) {
             *cursor = if *selected || self.pressed(KeyCode::Home) {
                 0
@@ -749,6 +815,90 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn x11_wheel_ignores_only_matching_button_releases() {
+        let id = DeviceId::dummy();
+        let mut keys = Keys::new(vec2(1280., 800.));
+        keys.focused = true;
+        let wheel = |y| WindowEvent::MouseWheel {
+            device_id: id,
+            delta: MouseScrollDelta::LineDelta(0., y),
+            phase: winit::event::TouchPhase::Moved,
+        };
+        for (button, y) in [(4, 1.), (5, -1.)] {
+            keys.x11_button(id, button, true);
+            keys.event(&wheel(y));
+            assert_eq!(keys.wheel, y);
+            keys.finish();
+            keys.x11_button(id, button, false);
+            keys.event(&wheel(y));
+            assert_eq!(keys.wheel, 0.);
+            keys.event(&wheel(y));
+            keys.event(&wheel(y));
+            keys.event(&wheel(0.25));
+            assert_eq!(keys.wheel, 2. * y + 0.25);
+            keys.finish();
+        }
+    }
+    #[test]
+    fn x11_grab_uses_each_physical_delta_once() {
+        let id = DeviceId::dummy();
+        let m = WindowEvent::CursorMoved {
+            device_id: id,
+            position: winit::dpi::PhysicalPosition::new(0., 0.),
+        };
+        let mut keys = Keys::new(vec2(1280., 800.));
+        keys.focused = true;
+        keys.grab = CursorGrabMode::Confined;
+        keys.menu_grab = true;
+        let origin = keys.cursor;
+        for _ in 0..2 {
+            keys.raw_motion(id, (10., 4.), true);
+            keys.event(&WindowEvent::Ime(winit::event::Ime::Enabled));
+            keys.event(&WindowEvent::RedrawRequested);
+            keys.raw_motion(id, (10., 4.), true);
+            keys.event(&m);
+        }
+        assert_eq!(keys.cursor - origin, vec2(40., 16.));
+        for _ in 0..2 {
+            keys.raw_motion(id, (10., 4.), true);
+            keys.event(&m);
+        }
+        assert_eq!(keys.cursor - origin, vec2(80., 32.));
+        keys.raw_motion(id, (10., 4.), false);
+        keys.raw_motion(id, (10., 4.), false);
+        assert_eq!(keys.cursor - origin, vec2(120., 48.));
+    }
+    #[test]
+    fn menu_motion_scales_raw_input_without_moving_aim_or_emote() {
+        let mut keys = Keys::new(vec2(1280., 800.));
+        keys.focused = true;
+        keys.grab = CursorGrabMode::Confined;
+        keys.menu_grab = true;
+        let aim = keys.target();
+        let center = keys.cursor;
+        keys.camera.ui_mousesens = 50;
+        keys.motion((100., -50.));
+        assert_eq!(keys.cursor - center, vec2(50., -25.));
+        keys.camera.ui_mousesens = 200;
+        keys.motion((100., -50.));
+        assert_eq!(keys.cursor - center, vec2(250., -125.));
+        keys.event(&WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(0., 0.),
+        });
+        assert_eq!(keys.cursor - center, vec2(250., -125.));
+        keys.motion((2000., -2000.));
+        assert_eq!(keys.cursor, vec2(1279., 0.));
+        assert_eq!(keys.motion_delta, Vec2::ZERO);
+        assert_eq!(keys.target(), aim);
+        keys.menu_grab = false;
+        keys.press(KeyCode::ShiftLeft, false, None);
+        keys.motion((70., 0.));
+        assert_eq!(keys.emote_cursor, vec2(70., 0.));
+        assert_eq!(keys.target(), aim);
+        assert_eq!(keys.cursor, vec2(1279., 0.));
+    }
     #[test]
     fn emote_reopens_at_last_mouse_position() {
         for cancel in [false, true] {

@@ -469,10 +469,15 @@ impl Inner {
         let mut context_attributes = vec![];
         let mut gl_context_attributes = vec![];
         let mut gles_context_attributes = vec![];
+        #[cfg(target_os = "linux")]
+        let desktop = super::DESKTOP_VERSION.get();
+        #[cfg(not(target_os = "linux"))]
+        let desktop: Option<(i32, i32)> = None;
+        let (major, minor) = desktop.unwrap_or((3, 3));
         gl_context_attributes.push(khronos_egl::CONTEXT_MAJOR_VERSION);
-        gl_context_attributes.push(3);
+        gl_context_attributes.push(major);
         gl_context_attributes.push(khronos_egl::CONTEXT_MINOR_VERSION);
-        gl_context_attributes.push(3);
+        gl_context_attributes.push(minor);
         #[cfg(target_os = "linux")]
         let supports_opengl = supports_opengl && force_gles_minor_version == wgt::Gles3MinorVersion::Automatic;
         if supports_opengl && force_gles_minor_version != wgt::Gles3MinorVersion::Automatic {
@@ -591,7 +596,9 @@ impl Inner {
                 }
             };
 
-            let result = if supports_opengl {
+            let result = if desktop.is_some() {
+                create_context(khronos_egl::OPENGL_API, &gl_context_attributes)
+            } else if supports_opengl {
                 create_context(khronos_egl::OPENGL_API, &gl_context_attributes).or_else(
                     |gl_error| {
                         log::debug!("Failed to create desktop OpenGL context: {gl_error}, falling back to OpenGL ES");
@@ -603,6 +610,8 @@ impl Inner {
             };
 
             result.map_err(|e| {
+                // No Inner will be constructed to release this attempt's reference.
+                let _ = terminate_display(&egl, display);
                 crate::InstanceError::with_source(
                     String::from("unable to create OpenGL or GLES 3.x context"),
                     e,

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bin=$PWD/target/release/rivive
-out=$PWD/target/tour-start
+bin=$(realpath "${1:-target/release/rivive}")
+out=$(realpath -m "${2:-target/tour-start}")
+helper="$PWD/tests/gui_ready.sh"
 [[ -x $bin ]]
 mkdir -p "$out"
 work=$(mktemp -d)
@@ -19,10 +20,11 @@ env -i PATH=/usr/bin:/usr/sbin:/bin HOME="$work" TMPDIR="$work/tmp" LC_ALL=C \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/share" \
     XDG_STATE_HOME="$work/state" XDG_CONFIG_DIRS="$work/etc" \
     XDG_DATA_DIRS="$work/data" XDG_SESSION_TYPE=x11 ALSA_CONFIG_PATH="$work/alsa.conf" \
-    LIBGL_ALWAYS_SOFTWARE=1 RIVIVE_BACKEND=gles \
+    LIBGL_ALWAYS_SOFTWARE=1 RIVIVE_BACKEND=gles LP_NUM_THREADS=2 \
     unshare -Urn xvfb-run -n 246 -s '-screen 0 1280x800x24 -nolisten tcp' \
-    bash -s -- "$bin" "$out" <<'TOUR'
+    bash -s -- "$bin" "$out" "$helper" <<'TOUR'
 set -euo pipefail
+source "$3"
 "$1" --name Runner >client.log 2>&1 &
 game=$!
 out=$2
@@ -32,9 +34,10 @@ win=$(timeout 30 xdotool search --sync --onlyvisible --name Rivive | head -1) ||
     exit 1
 }
 xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
-sleep 3
+wait_for_frame "$win" "$game"
+sleep .5
 shot() {
-    xdotool mousemove 3 400
+    menu_move 4 400
     sleep .65
     import -window "$win" "$out/rivive-$1.png"
 }
@@ -43,11 +46,11 @@ key() {
     sleep .32
 }
 click() {
-    xdotool mousemove "$1" "$2" sleep .2 mousedown 1 sleep .12 mouseup 1
+    menu_click "$1" "$2"
     sleep .35
 }
 shot start
-for shortcut in Tab F5 F6 F7 F9 ctrl+F9 ctrl+F1 ctrl+s; do
+for shortcut in Tab F2 F3 F4 F5 F6 F7 F8 F9 ctrl+F9 ctrl+F1 ctrl+s; do
     key "$shortcut"
     import -window "$win" check.png
     # The animated background can move; the menu must stay in place.
@@ -81,15 +84,15 @@ key Escape
 key Escape
 shot quit
 key Escape
-key F3
+key d
 shot demos
 key Escape
 key s
 shot settings
 key Escape
-key F2
+key p
 shot servers-offline
 key Escape
-key F4
+key e
 shot editor
 TOUR

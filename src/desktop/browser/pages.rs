@@ -2,41 +2,13 @@ use super::*;
 use crate::desktop::binds;
 use serde_json::json;
 
-#[derive(Default)]
-pub struct Scroll {
-    start: f32,
-    position: f32,
-    goal: usize,
-    elapsed: f32,
-}
-impl Scroll {
-    pub fn advance(&mut self, goal: usize, ms: i32, dt: f32) -> f32 {
-        if self.goal != goal {
-            self.start = self.position;
-            self.goal = goal;
-            self.elapsed = 0.;
-        }
-        self.elapsed += dt.max(0.) * 1000.;
-        let t = if ms == 0 {
-            1.
-        } else {
-            (self.elapsed / ms as f32).min(1.)
-        };
-        self.position = goal as f32 + (self.start - goal as f32) * (1. - t).powi(3);
-        if t >= 1. {
-            self.start = self.position;
-        }
-        self.position
-    }
-}
-
 pub struct Pages {
     clipboard: Option<arboard::Clipboard>,
     pub copied: Option<(Instant, bool, bool)>,
     pub master: u8,
     pub limit: usize,
     pub toolbox: u8,
-    pub side_scroll: usize,
+    pub side_scroll: Region,
     pub collapsed: [bool; 3],
     pub retry: bool,
     pub contacts: ContactPage,
@@ -50,7 +22,7 @@ impl Default for Pages {
             master: 0,
             limit: 100,
             toolbox: 0,
-            side_scroll: 0,
+            side_scroll: Region::default(),
             collapsed: [false, false, true],
             retry: false,
             contacts: ContactPage::default(),
@@ -60,13 +32,10 @@ impl Default for Pages {
 }
 #[derive(Default)]
 pub struct ContactPage {
-    pub open: bool,
     pub dirty: bool,
     pub rows: Vec<ContactRow>,
-    pub selected: usize,
-    pub first: usize,
+    pub last_click: Option<(usize, Instant)>,
     pub input: [String; 2],
-    pub field: Option<usize>,
     pub error: String,
     pub confirm: Option<(String, String)>,
 }
@@ -75,6 +44,7 @@ pub struct ContactRow {
     pub clan: String,
     pub saved: (String, String),
     pub server: Option<usize>,
+    pub player: usize,
 }
 
 fn master_index(url: &str) -> Option<u8> {
@@ -86,7 +56,7 @@ fn master_index(url: &str) -> Option<u8> {
 }
 impl Browser {
     pub fn copy_selected(&mut self, map: bool) {
-        let Some(&id) = self.filtered.get(self.selected) else {
+        let Some(id) = self.selected_id() else {
             return;
         };
         let value = if map {
@@ -163,7 +133,6 @@ impl Browser {
             self.measuring = None;
             self.entries.clear();
             self.status.clear();
-            self.category = Filter::All;
         }
         self.cancel_probes();
         self.lan = lan;
@@ -172,8 +141,7 @@ impl Browser {
             .checked_sub(9)
             .and_then(|i| self.groups.favorites.get(i))
             .cloned();
-        self.groups.open = false;
-        self.close_tools();
+        self.clear_focus();
         self.search();
         if visible {
             if changed || self.entries.is_empty() {
@@ -183,23 +151,18 @@ impl Browser {
             }
         }
     }
-    pub fn close_tools(&mut self) {
-        self.filter_field = None;
-        self.details = None;
-        self.pages.contacts.open = false;
+    pub fn clear_focus(&mut self) {
+        self.input = None;
         self.pages.contacts.confirm = None;
-        self.pages.contacts.field = None;
+        self.pages.contacts.last_click = None;
+        self.last_click = None;
     }
-    pub fn tool(&mut self, tab: u8) {
-        self.close_tools();
+    pub fn select_toolbox(&mut self, tab: u8) {
+        self.clear_focus();
+        self.pages.side_scroll = Region::default();
         self.pages.toolbox = tab;
-        match tab {
-            0 => self.filter_field = Some(0),
-            1 => self.details = (!self.filtered.is_empty()).then_some(0),
-            _ => {
-                self.pages.contacts.open = true;
-                self.pages.contacts.dirty = true;
-            }
+        if tab == 2 {
+            self.pages.contacts.dirty = true;
         }
     }
     pub(super) fn ready_to_fetch(&mut self) -> bool {
@@ -225,13 +188,7 @@ impl Browser {
                 if !arg.is_empty() {
                     let tab = value.parse::<u8>()?;
                     ensure!(tab < 3, "ui_toolbox_page 0..2");
-                    self.pages.toolbox = tab;
-                    if visible {
-                        self.groups.open = false;
-                        self.close_tools();
-                        self.pages.side_scroll = 0;
-                        self.input = 0;
-                    }
+                    self.select_toolbox(tab);
                 }
                 self.pages.toolbox.to_string()
             }
@@ -266,7 +223,7 @@ impl Browser {
             return;
         }
         page.dirty = false;
-        page.confirm = None;
+        page.last_click = None;
         let mut saved = BTreeMap::<&str, BTreeSet<&str>>::new();
         for (name, clan) in self.friends.entries() {
             saved.entry(name).or_default().insert(clan);
@@ -274,7 +231,7 @@ impl Browser {
         let mut seen = BTreeSet::new();
         let mut rows = Vec::new();
         for (i, s) in self.entries.iter().enumerate() {
-            for p in &s.clients {
+            for (client, p) in s.clients.iter().enumerate() {
                 if filters::connecting(p) || p.name.is_empty() {
                     continue;
                 }
@@ -303,6 +260,7 @@ impl Browser {
                         clan: p.clan.clone(),
                         saved: (pair.0.to_owned(), pair.1.to_owned()),
                         server: Some(i),
+                        player: client,
                     });
                 }
             }
@@ -314,10 +272,10 @@ impl Browser {
                 clan: clan.into(),
                 saved: (name.into(), clan.into()),
                 server: None,
+                player: 0,
             });
         }
         page.rows = rows;
-        page.selected = page.selected.min(page.rows.len().saturating_sub(1));
     }
 }
 
@@ -375,10 +333,10 @@ mod tests {
     }
     #[test]
     fn scrollbar_snap_does_not_rebound() {
-        let mut motion = Scroll::default();
-        assert!((0.0..5.).contains(&motion.advance(5, 500, 0.12)));
-        assert_eq!(motion.advance(10, 0, 0.001), 10.);
-        assert_eq!(motion.advance(10, 500, 0.001), 10.);
-        assert_eq!(motion.advance(0, 500, 0.51), 0.);
+        let mut motion = crate::desktop::scroll::Motion::default();
+        assert!((0.0..5.).contains(&motion.advance(5., 500, 0.12)));
+        assert_eq!(motion.advance(10., 0, 0.001), 10.);
+        assert_eq!(motion.advance(10., 500, 0.001), 10.);
+        assert_eq!(motion.advance(0., 500, 0.51), 0.);
     }
 }

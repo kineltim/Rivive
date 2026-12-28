@@ -6,8 +6,7 @@ pub(super) struct List {
     query: String,
     current: usize,
     closed: [bool; 9],
-    offset: f32,
-    grab: Option<f32>,
+    scroll: Scroll,
 }
 
 impl App {
@@ -19,22 +18,21 @@ impl App {
         right: f32,
         editing_number: bool,
     ) {
-        if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 {
-            self.settings.sub = 1;
-            self.keys.reset();
-        } else if self.keys.pressed(KeyCode::PageUp) && self.settings.page == 0 {
-            self.settings.sub = 0;
-        }
-        if self.settings.sub == 1 {
-            self.option_page(r, m, 5);
-            return;
-        }
         let tr = language(self.locale);
         let c = &r.canvas;
         let click = self.keys.clicked();
         let area = Rect::new(left, 64.8, right - left - 24., 583.2);
         let w = (area.w - 12.) / 2.;
         let x = left + w + 12.;
+        let items = rows(self, 5, 0);
+        let mouse_rows: Vec<_> = items
+            .iter()
+            .filter(|row| {
+                row.key.contains("mouse") && row.key != "cl_spectator_mouseclicks"
+                    || row.key.starts_with("cl_dyncam")
+            })
+            .collect();
+        let mouse_h = 53.6 + 26. * mouse_rows.len() as f32;
         let list = &mut self.settings.bindings;
         let search = Rect::new(left + 22., 660., right - left - 466., 24.);
         if self.keys.ctrl_pressed(KeyCode::KeyF) {
@@ -61,13 +59,23 @@ impl App {
         } else {
             &list.query
         };
-        c.outlined(
-            &fit(c, query, search.w - 32., 15),
-            search.x + 4.,
-            678.,
-            15,
-            WHITE.with_alpha(if placeholder { 0.7 } else { 1. }),
-        );
+        if editing_number
+            || !self.keys.draw_ime_tail(
+                c,
+                &list.query,
+                self.selected,
+                (search.x + 4., 678., search.w - 32.),
+                15,
+            )
+        {
+            c.outlined(
+                &fit(c, query, search.w - 32., 15),
+                search.x + 4.,
+                678.,
+                15,
+                WHITE.with_alpha(if placeholder { 0.7 } else { 1. }),
+            );
+        }
         c.draw_rectangle(clear.x, clear.y, 24., 24., BLACK.with_alpha(0.25));
         c.outlined("×", clear.x + 5., 677., 16, WHITE);
         let filter = list.query.to_lowercase();
@@ -187,7 +195,7 @@ impl App {
         let mut matches = Vec::new();
         let controller = self.keys.camera.inp_controller_enable != 0;
         let controller_h = if controller { 273. } else { 79.2 };
-        let mut columns = [105.6 + 12. + controller_h + 12., 0.];
+        let mut columns = [mouse_h + 12. + controller_h + 12., 0.];
         for (i, (start, title, actions)) in groups.into_iter().enumerate() {
             let col = usize::from(start == x);
             let mut rows = Vec::new();
@@ -234,13 +242,24 @@ impl App {
             if rows.is_empty() {
                 continue;
             }
+            let extra: &[&str] = match i {
+                2 => &["cl_spectator_mouseclicks"],
+                5 => &["cl_dummy_resetonswitch", "cl_dummy_restore_weapon"],
+                8 => &[
+                    "cl_touch_controls",
+                    "cl_back_button",
+                    "inp_translated_keys",
+                    "inp_ignored_modifiers",
+                ],
+                _ => &[],
+            };
             if list.closed[i] {
                 rows.clear();
                 h = 43.2;
             } else {
-                h += 7.2;
+                h += 7.2 + 26. * extra.len() as f32;
             }
-            sections.push((i, start, columns[col], h, title, rows));
+            sections.push((i, start, columns[col], h, title, rows, extra));
             columns[col] += h + 12.;
         }
         let count = matches.len();
@@ -254,7 +273,8 @@ impl App {
         if !filter.is_empty() {
             let status = if let Some((_, y)) = current {
                 if changed || cycle {
-                    list.offset = list.offset.clamp(y + 38.4 - area.h, y - 9.6);
+                    list.scroll
+                        .jump(list.scroll.offset.clamp(y + 38.4 - area.h, y - 9.6));
                 }
                 format!(
                     "{} {} {} {count}",
@@ -273,53 +293,43 @@ impl App {
                 WHITE,
             );
         }
-        let max = (columns[0].max(columns[1]) - 12. - area.h).max(0.);
-        list.offset = (list.offset - self.keys.wheel * 144.).clamp(0., max);
-        if !self.keys.left_down() {
-            list.grab = None;
-        }
-        if max > 0. {
-            let rail = Rect::new(right - 18., area.y + 6., 12., area.h - 12.);
-            let h = rail.h * area.h / (area.h + max);
-            let y = rail.y + (rail.h - h) * list.offset / max;
-            if click && rail.contains(m) {
-                list.grab = Some(if (y..=y + h).contains(&m.y) {
-                    m.y - y
-                } else {
-                    h / 2.
-                });
-            }
-            if let Some(grab) = list.grab {
-                list.offset = max * ((m.y - rail.y - grab) / (rail.h - h)).clamp(0., 1.);
-            }
-            c.rounded(rail, 6., WHITE.with_alpha(0.25));
-            c.rounded(Rect::new(rail.x, y, rail.w, h), 6., WHITE.with_alpha(0.7));
-        }
-        let top = area.y - list.offset;
+        let mut viewport = Rect::new(left, area.y, right - left, area.h);
+        let top = area.y
+            - list.scroll.update(
+                c,
+                &self.keys,
+                m,
+                &mut viewport,
+                columns[0].max(columns[1]) - 12.,
+                144.,
+            );
         c.menu_clip(Some(area));
         let panel = |x, y, h, title: &str| {
             c.rounded(Rect::new(x, y, w, h), 12., WHITE.with_alpha(0.25));
             c.outlined(title, x + 13., y + 29., 19, WHITE);
         };
         {
-            let items = rows(self, 5, 0);
-            panel(left, top, 105.6, tr("Mouse", "Мышь"));
-            for (i, label) in [
-                tr("Ingame mouse sens.", "Чувств. в игре"),
-                tr("UI mouse sens.", "Чувств. меню"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            panel(left, top, mouse_h, tr("Mouse", "Мышь"));
+            for (i, row) in mouse_rows.iter().enumerate() {
+                let label = match row.key {
+                    "inp_mousesens" => tr("Ingame mouse sens.", "Чувств. в игре"),
+                    "ui_mousesens" => tr("UI mouse sens.", "Чувств. меню"),
+                    _ => row.label,
+                };
                 self.appearance_row(
                     c,
                     mouse,
-                    &items[i],
+                    row,
                     Rect::new(left + 12., top + 43. + 26. * i as f32, w - 24., 24.),
                     label,
                 );
             }
-            panel(left, top + 117.6, controller_h, tr("Controller", "Геймпад"));
+            panel(
+                left,
+                top + mouse_h + 12.,
+                controller_h,
+                tr("Controller", "Геймпад"),
+            );
             for (i, item) in items
                 .iter()
                 .filter(|row| {
@@ -332,13 +342,18 @@ impl App {
                     c,
                     mouse,
                     item,
-                    Rect::new(left + 12., top + 160.8 + 30. * i as f32, w - 24., 24.),
+                    Rect::new(
+                        left + 12.,
+                        top + mouse_h + 55.2 + 30. * i as f32,
+                        w - 24.,
+                        24.,
+                    ),
                     item.label,
                 );
             }
         }
         let mut edit = None;
-        for (i, x, offset, h, title, rows) in sections {
+        for (i, x, offset, h, title, rows, extra) in sections {
             let y = top + offset;
             if y + h < area.y || y > area.y + area.h {
                 continue;
@@ -360,6 +375,20 @@ impl App {
                 17,
                 WHITE.with_alpha(if head.contains(mouse) { 1. } else { 0.65 }),
             );
+            if !closed {
+                let mut top = y + h - 7.2 - extra.len() as f32 * 26.;
+                for &key in extra {
+                    let row = items.iter().find(|row| row.key == key).unwrap();
+                    self.appearance_row(
+                        c,
+                        mouse,
+                        row,
+                        Rect::new(x + 12., top, w - 24., 24.),
+                        row.label,
+                    );
+                    top += 26.;
+                }
+            }
             for (idx, label, keys, dy, height, matched) in rows {
                 let y = y + dy;
                 c.rounded(
@@ -387,6 +416,13 @@ impl App {
                     size,
                     color,
                 );
+                if Rect::new(x + 12., y, w - 24., height).contains(mouse)
+                    && (self.keys.button_pressed(winit::event::MouseButton::Right)
+                        || self.keys.pressed(KeyCode::Delete))
+                    && !keys.is_empty()
+                {
+                    self.clear_binding(idx);
+                }
                 let add = Rect::new(start, y + 2.4, 24., 24.);
                 c.rounded(
                     add,

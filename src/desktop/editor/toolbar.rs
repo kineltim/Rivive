@@ -123,17 +123,7 @@ impl Editor {
         let red = Color::from_hex(0x800000);
         let mut picked = None;
         let mut hit = false;
-        let cell = self.world(m) / 32.;
         c.draw_rectangle(0., 0., self.width, 23., BLACK);
-        let info = format!(
-            "X: {:.1}  Y: {:.1}  Z: {:.0}%    {} × {}",
-            cell.x,
-            cell.y,
-            self.scale * 100.,
-            dimensions.0,
-            dimensions.1
-        );
-        c.outlined(&info, self.width - c.width(&info, 14) - 38., 17., 14, WHITE);
         let mut menu_x = 0.;
         let mut origins = [0.; 3];
         for (i, (en, ru)) in [
@@ -168,8 +158,8 @@ impl Editor {
         }
         let tab = Rect::new(5., 29., LEFT - 10., 28.);
         c.rounded(tab, 4., red);
-        let name = format!("{}{}", self.name, if self.dirty { " *" } else { "" });
-        c.outlined(&fit(c, &name, tab.w - 12., 15), tab.x + 6., 48., 15, WHITE);
+        let info = format!("{} × {}   ·   Ctrl+Tab", dimensions.0, dimensions.1);
+        c.outlined(&fit(c, &info, tab.w - 12., 14), tab.x + 6., 48., 14, WHITE);
         let mut x = LEFT + 4.;
         for (cmd, label, w) in [
             (Open, tr("Open", "Открыть"), 83.),

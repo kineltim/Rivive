@@ -9,6 +9,7 @@ mod ordering;
 mod pages;
 mod ranks;
 mod roster;
+use super::scroll::Region;
 use anyhow::{Context, Result, bail, ensure};
 use communities::{Groups, Tag};
 use favorites::Favorites;
@@ -172,11 +173,12 @@ impl Entry {
         self.score.format(score)
     }
     pub fn endpoint(&self) -> String {
-        if self.sixup {
-            format!("tw-0.7+udp://{}", self.address)
-        } else {
-            self.address.to_string()
-        }
+        let scheme = if self.sixup { "tw-0.7+udp://" } else { "" };
+        self.addresses
+            .iter()
+            .map(|addr| format!("{scheme}{addr}"))
+            .collect::<Vec<_>>()
+            .join(",")
     }
     fn indexed(mut self) -> Self {
         let timed = self.timed();
@@ -352,6 +354,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 pub(super) const SERVER_ROWS: usize = 25;
+pub(super) const SERVER_LINE: f32 = 540. / SERVER_ROWS as f32;
+pub(super) const PAUSE_TABS: f32 = 28.8;
 
 #[cfg(test)]
 fn fetch() -> Result<Vec<Entry>> {
@@ -360,29 +364,21 @@ fn fetch() -> Result<Vec<Entry>> {
 fn master_url(index: u8) -> String {
     format!("https://master{index}.ddnet.org/ddnet/15/servers.json")
 }
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum Filter {
-    #[default]
-    All,
-    Available,
-    Playing,
-    Friends,
-}
-impl Filter {
-    pub fn next(self) -> Self {
-        match self {
-            Self::All => Self::Available,
-            Self::Available => Self::Playing,
-            Self::Playing => Self::Friends,
-            Self::Friends => Self::All,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Search,
+    Exclude,
+    Address,
+    GameType,
+    AddressFilter,
+    FriendName,
+    FriendClan,
 }
 type ServerList = Receiver<Result<(Vec<Entry>, u8)>>;
 #[derive(Default)]
 pub struct Browser {
     pub last_click: Option<(String, Instant)>,
-    pub input: usize,
+    pub input: Option<Field>,
     pub host: String,
     pub pages: pages::Pages,
     probe_token: Option<std::sync::Arc<()>>,
@@ -393,19 +389,15 @@ pub struct Browser {
     pub ranks: ranks::Ranks,
     pub friends: rivive::Contacts,
     pub favorites_only: bool,
-    pub category: Filter,
     pub sort: Sort,
     pub order: u8,
     location: Location,
-    pub details: Option<usize>,
     pub entries: Vec<Entry>,
     pub filtered: Vec<usize>,
     pub filters: Filters,
-    pub filter_field: Option<usize>,
-    pub selected: usize,
-    pub first: usize,
-    pub scrolling: bool,
-    pub motion: pages::Scroll,
+    pub selected: Option<usize>,
+    pub servers: Region,
+    pub tab_height: f32,
     pub status: String,
     pending: Option<ServerList>,
     pub lan: bool,
@@ -415,8 +407,12 @@ pub struct Browser {
     pings: Option<Receiver<(SocketAddr, bool, Ping)>>,
 }
 impl Browser {
+    pub fn list_height(&self) -> f32 {
+        SERVER_LINE * SERVER_ROWS as f32 - self.tab_height
+    }
+
     pub fn reset_filters(&mut self) {
-        self.input = 0;
+        self.input = None;
         self.filters = Filters::default();
         if !self.lan {
             let scope = self.groups.scope().to_owned();
@@ -425,14 +421,24 @@ impl Browser {
             }
             self.groups.regions.remove(&scope);
             self.groups.types.remove(&scope);
-            self.groups.inline_offsets = [0; 3];
+            self.groups.inline_offsets = Default::default();
         }
         self.cancel_probes();
-        self.category = Filter::All;
         self.search();
     }
+    pub fn selected_id(&self) -> Option<usize> {
+        self.filtered.get(self.selected?).copied()
+    }
+    // Filtering or a late directory response must never redirect Enter to a
+    // different server. The address stays editable even with no matching row.
+    pub fn match_host(&mut self) {
+        self.selected = self
+            .filtered
+            .iter()
+            .position(|&id| self.entries[id].endpoint() == self.host);
+    }
     pub fn switch_protocol(&mut self) {
-        let Some(&id) = self.filtered.get(self.selected) else {
+        let Some(id) = self.selected_id() else {
             return;
         };
         let entry = &mut self.entries[id];
@@ -440,12 +446,13 @@ impl Browser {
             return;
         }
         entry.select_protocol(!entry.sixup);
+        self.host = entry.endpoint();
         self.pages.copied = None;
         self.restore_ping();
         self.search_preserving_selection();
     }
     pub fn measure(&mut self) {
-        let Some(&id) = self.filtered.get(self.selected) else {
+        let Some(id) = self.selected_id() else {
             return;
         };
         if self.measuring.is_some() {
@@ -574,19 +581,28 @@ impl Browser {
         });
     }
     pub(super) fn search_preserving_selection(&mut self) {
-        let selected = self.filtered.get(self.selected).copied();
+        let selected = self.selected_id();
         self.restore_selected(selected);
     }
     fn restore_selected(&mut self, selected: Option<usize>) {
-        let details = self.details;
-        let first = self.first;
+        let side_scroll = self.pages.side_scroll;
+        let servers = self.servers;
+        let old_index = self.selected;
         self.search();
-        if let Some(i) = self.filtered.iter().position(|&id| Some(id) == selected) {
-            self.selected = i;
-            self.first = first.min(i);
-            self.select(0, SERVER_ROWS);
-            self.motion.advance(self.first, 0, 0.);
-            self.details = details;
+        if self.selected.is_none() && selected.is_none() {
+            self.servers = servers;
+        }
+        if let Some(old_index) = old_index
+            && let Some(i) = self.filtered.iter().position(|&id| Some(id) == selected)
+        {
+            self.selected = Some(i);
+            self.host = self.entries[self.filtered[i]].endpoint();
+            self.servers = servers;
+            let top = old_index as f32 * SERVER_LINE - servers.offset;
+            if old_index != i && (0. ..self.list_height()).contains(&top) {
+                self.select(0);
+            }
+            self.pages.side_scroll = side_scroll;
         }
     }
     pub fn poll(&mut self) {
@@ -617,9 +633,8 @@ impl Browser {
                         self.pages.master = master;
                     }
                     let old = self
-                        .filtered
-                        .get(self.selected)
-                        .map(|&id| (self.entries[id].address, self.entries[id].sixup));
+                        .selected_id()
+                        .map(|id| (self.entries[id].address, self.entries[id].sixup));
                     for entry in &mut list {
                         let preference = old
                             .filter(|(addr, _)| entry.all_addresses().any(|a| a == addr))
@@ -655,7 +670,6 @@ impl Browser {
         }
     }
     pub fn search(&mut self) {
-        self.motion = Default::default();
         self.pages.contacts.dirty = true;
         self.estimate_latency();
         let groups_enabled = !self.lan && self.groups.ready();
@@ -683,32 +697,15 @@ impl Browser {
                         || !self.filters.br_filter_unfinished_map
                         || !self.ranks.finished(&s.group.id, &s.map)
                 })
-                .filter(|(_, s)| match self.category {
-                    Filter::All => true,
-                    Filter::Available => {
-                        let (n, cap) = self.filters.slots(s);
-                        !s.locked && !s.login && n < cap
-                    }
-                    Filter::Playing => {
-                        s.playing.0
-                            > if self.filters.br_filter_connecting_players {
-                                s.connecting[1]
-                            } else {
-                                0
-                            }
-                    }
-                    Filter::Friends => s
-                        .clients
-                        .iter()
-                        .any(|p| self.friends.contains(&p.name, &p.clan)),
-                })
                 .map(|(i, _)| i)
                 .collect();
         }
         self.sort_filtered();
-        self.selected = 0;
-        self.first = 0;
-        self.details = None;
+        self.match_host();
+        self.servers = Region::default();
+        if self.pages.toolbox == 1 {
+            self.pages.side_scroll = Region::default();
+        }
     }
     pub fn favorite(&mut self, id: usize) {
         self.cancel_probes();
@@ -717,9 +714,7 @@ impl Browser {
             self.search_preserving_selection();
         }
         if self.favorites_only {
-            let previous = self.selected;
             self.search();
-            self.selected = previous.min(self.filtered.len().saturating_sub(1));
         }
     }
     pub fn toggle_friend(&mut self, name: &str, clan: &str) {
@@ -728,21 +723,20 @@ impl Browser {
             let _ = self.friends.add(name, clan);
         }
     }
-    pub(super) fn scroll_to(&mut self, fraction: f32, rows: usize) {
-        let row = self.selected.saturating_sub(self.first);
-        self.first = (fraction.clamp(0., 1.) * self.filtered.len().saturating_sub(rows) as f32)
-            .round() as usize;
-        self.selected = (self.first + row).min(self.filtered.len().saturating_sub(1));
-    }
-    pub fn select(&mut self, delta: isize, rows: usize) {
-        self.selected = self
-            .selected
-            .saturating_add_signed(delta)
-            .min(self.filtered.len().saturating_sub(1));
-        self.first = self
-            .first
-            .min(self.selected)
-            .max((self.selected + 1).saturating_sub(rows));
+    pub fn select(&mut self, delta: isize) {
+        let Some(last) = self.filtered.len().checked_sub(1) else {
+            self.selected = None;
+            self.servers.jump(0.);
+            return;
+        };
+        let index = self.selected.map_or_else(
+            || if delta == isize::MAX { last } else { 0 },
+            |i| i.saturating_add_signed(delta).min(last),
+        );
+        self.selected = Some(index);
+        self.host = self.entries[self.filtered[index]].endpoint();
+        self.servers
+            .reveal(index as f32 * SERVER_LINE, SERVER_LINE, self.list_height());
     }
 }
 
@@ -764,6 +758,19 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn endpoint_keeps_order_and_only_selected_protocol() -> Result<()> {
+        let mut entries = parse(br#"{"servers":[{"addresses":["tw-0.6+udp://[::1]:8304","tw-0.7+udp://[::1]:8305","tw-0.6+udp://127.0.0.1:8303","tw-0.7+udp://127.0.0.1:8306"],"info":{"name":"Dual"}}]}"#)?;
+        let entry = &mut entries[0];
+        entry.address = entry.addresses[1];
+        assert_eq!(entry.endpoint(), "[::1]:8304,127.0.0.1:8303");
+        entry.select_protocol(true);
+        assert_eq!(
+            entry.endpoint(),
+            "tw-0.7+udp://[::1]:8305,tw-0.7+udp://127.0.0.1:8306"
+        );
+        Ok(())
+    }
+    #[test]
     fn protocol_switch_routes_search_copy_refresh_and_favorites() -> Result<()> {
         let mut b = Browser::default();
         b.filters.br_filter_string = "Dual;Seven".into();
@@ -773,6 +780,7 @@ mod tests {
         b.search();
         assert_eq!(b.filtered, [0]);
         assert_eq!(b.entries[0].endpoint(), "127.0.0.1:8303");
+        b.select(1);
         b.switch_protocol();
         let url = "tw-0.7+udp://[::1]:8304";
         assert_eq!(b.entries[0].endpoint(), url);
@@ -790,6 +798,7 @@ mod tests {
         refresh_dual_list(&mut restored)?;
         assert_eq!(restored.filtered, [0]);
         assert_eq!(restored.entries[0].endpoint(), url);
+        restored.select(1);
         restored.switch_protocol();
         assert_eq!(restored.filtered, [0]);
         assert_eq!(restored.entries[0].endpoint(), "127.0.0.1:8303");
@@ -813,6 +822,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         b.measuring = Some(rx);
         b.entries[0].ping = Ping::Pending;
+        b.select(1);
         b.switch_protocol();
         tx.send((b.entries[0].address, false, Ping::Timeout))
             .unwrap();
@@ -839,19 +849,50 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn scrollbar_keeps_the_selected_row_visible() {
+    fn filtering_and_refresh_never_replace_a_typed_address() -> Result<()> {
         let mut b = Browser {
-            filtered: (0..100).collect(),
-            selected: 8,
+            host: "localhost:8309".into(),
             ..Default::default()
         };
-        for (ratio, first) in [(0.5, 44), (1.2, 88), (-0.2, 0)] {
-            b.scroll_to(ratio, 12);
-            assert_eq!((b.first, b.selected), (first, first + 8));
-        }
+        b.filters.br_filter_string = "Dual".into();
+        refresh_dual_list(&mut b)?;
+        assert_eq!(b.selected_id(), None);
+        assert_eq!(b.host, "localhost:8309");
+        b.select(1);
+        assert_eq!(b.selected_id(), Some(0));
+        let chosen = b.host.clone();
+        b.filters.br_filter_string = "Seven".into();
+        b.search();
+        assert_eq!(b.selected_id(), None);
+        refresh_dual_list(&mut b)?;
+        assert_eq!(b.host, chosen);
+        b.filters.br_filter_string.clear();
+        b.search();
+        assert_eq!(b.selected_id(), Some(0));
+        Ok(())
+    }
+    #[test]
+    fn scrolling_keeps_the_server_and_keyboard_navigation_reveals_it() {
+        let mut b = Browser {
+            entries: dual_list().unwrap(),
+            filtered: vec![0; 100],
+            selected: Some(8),
+            ..Default::default()
+        };
+        b.servers.jump(44. * SERVER_LINE);
+        assert_eq!(b.selected, Some(8));
+        b.select(1);
+        assert_eq!(b.selected, Some(9));
+        assert_eq!(b.servers.offset, 9. * SERVER_LINE);
+        b.select(isize::MAX);
+        assert_eq!(b.selected, Some(99));
+        assert!((b.servers.offset - 75. * SERVER_LINE).abs() < 0.001);
+        b.tab_height = PAUSE_TABS;
+        b.select(isize::MAX);
+        assert!((b.servers.offset + b.list_height() - 100. * SERVER_LINE).abs() < 0.001);
         b.filtered.clear();
-        b.scroll_to(0.5, 12);
-        assert_eq!((b.first, b.selected), (0, 0));
+        b.select(0);
+        assert_eq!((b.servers.offset, b.selected), (0., None));
     }
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
@@ -871,6 +912,7 @@ mod tests {
         };
         b.search();
         assert_eq!(b.entries[0].map, "Tutorial");
+        b.select(1);
         b.measure();
         assert!(matches!(b.entries[0].ping, Ping::Pending));
         let start = Instant::now();
@@ -919,10 +961,11 @@ mod tests {
         b.sort = Sort::Latency;
         b.search();
         let selected = b.filtered[0];
+        b.select(1);
         let address = b.entries[id].address;
         b.record_ping(address, Ping::Measured(45));
         assert_eq!(b.filtered[0], id);
-        assert_eq!(b.filtered[b.selected], selected);
+        assert_eq!(b.selected_id(), Some(selected));
         b.order = 1;
         b.search();
         assert_eq!(b.filtered[0], id);
@@ -945,10 +988,12 @@ mod tests {
         assert!(b.filtered.is_empty());
         b.favorites_only = false;
         b.toggle_friend("Runner", "");
-        b.category = Filter::Friends;
+        b.filters.br_filter_friends = true;
         b.search();
         assert_eq!(b.filtered, [id]);
-        b.category = Filter::Available;
+        b.filters.br_filter_friends = false;
+        b.filters.br_filter_full = true;
+        b.filters.br_filter_pw = true;
         b.search();
         assert_eq!(b.entries[b.filtered[0]].name, "Alpha");
     }

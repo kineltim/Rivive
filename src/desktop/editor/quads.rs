@@ -11,7 +11,7 @@ const CYAN: Color = Color::from_hex(0x00ffff);
 #[derive(Default)]
 pub(super) struct Tool {
     pub active: bool,
-    layer: usize,
+    pub(super) layer: usize,
     selected: BTreeSet<usize>,
     drag: Option<Drag>,
     texture: Option<(i32, Option<Texture>)>,

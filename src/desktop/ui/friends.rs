@@ -1,6 +1,53 @@
 //! Cached contacts are independent of the current text and server filters.
 use super::*;
-const ROWS: usize = 10;
+use crate::desktop::browser::Field;
+
+pub(super) fn confirm_remove(renderer: &Renderer, app: &mut App, mouse: Vec2) {
+    let b = &mut app.browser;
+    let Some((name, clan)) = &b.pages.contacts.confirm else {
+        return;
+    };
+    let tr = language(app.locale);
+    let c = &renderer.canvas;
+    dialog::frame(
+        c,
+        tr("Remove friend", "Удалить друга"),
+        BLACK.with_alpha(0.65),
+    );
+    let (question, target) = if name.is_empty() {
+        (
+            tr(
+                "Are you sure that you want to remove the clan '%s' from your friends list?",
+                "Удалить клан '%s' из списка друзей?",
+            ),
+            clan,
+        )
+    } else {
+        (
+            tr(
+                "Are you sure that you want to remove the player '%s' from your friends list?",
+                "Удалить игрока '%s' из списка друзей?",
+            ),
+            name,
+        )
+    };
+    dialog::line(c, &question.replace("%s", target), 358., 18, WHITE);
+    let k = &app.keys;
+    let cancel = dialog::action(c, dialog::LEFT, mouse, tr("No", "Нет")) && k.clicked()
+        || k.pressed(KeyCode::Escape)
+        || k.pressed(KeyCode::KeyN);
+    let remove = dialog::action(c, dialog::RIGHT, mouse, tr("Yes", "Да")) && k.clicked()
+        || k.enter()
+        || k.pressed(KeyCode::KeyY);
+    if cancel || remove {
+        if !cancel {
+            b.friends.remove(name, clan);
+            b.search_preserving_selection();
+        }
+        b.clear_focus();
+        app.selected = false;
+    }
+}
 
 fn contact_error(message: &str, locale: crate::desktop::Locale) -> &str {
     match (locale.is_russian(), message) {
@@ -17,19 +64,44 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
     let tr = language(app.locale);
     let b = &mut app.browser;
     b.update_contacts();
+    let selected_server = b.selected_id();
     let page = &mut b.pages.contacts;
-    let mut go = None;
-    let area = Rect::new(x, top, 230., 595. - top);
-    let scroll = &mut b.pages.side_scroll;
-    if area.contains(m) && k.wheel != 0. {
-        *scroll = scroll.saturating_add_signed(-2 * k.wheel.signum() as isize);
+    let mut clicked = None;
+    let mut area = Rect::new(x, top, 230., 595. - top);
+    let mut counts = [0usize; 3];
+    for row in &page.rows {
+        let group = if row.server.is_none() {
+            2
+        } else {
+            usize::from(row.saved.0.is_empty())
+        };
+        counts[group] += 1;
     }
-    let mut y = top - *scroll as f32 * 24.;
+    let help = |i: usize| {
+        counts[i] == 0
+            && i < 2
+            && !b
+                .friends
+                .entries()
+                .any(|(name, _)| name.is_empty() == (i == 1))
+    };
+    let row_height = |i| if i == 2 { 31.2 } else { 43.2 };
+    let mut total = 3. * 24.;
+    for (i, &count) in counts.iter().enumerate() {
+        if !b.pages.collapsed[i] {
+            total += if help(i) {
+                53.
+            } else {
+                (row_height(i) + 3.) * count as f32
+            };
+        }
+    }
+    let mut y = top - b.pages.side_scroll.compact(c, k, m, &mut area, total, 96.);
     c.menu_clip(Some(area));
     for (i, title) in [
-        tr("Online friends", "Друзья в сети"),
-        tr("Online clanmates", "Соклановцы"),
-        tr("Offline", "Не в сети"),
+        tr("Online friends (%d)", "Друзья в сети (%d)"),
+        tr("Online clanmates (%d)", "Соклановцы (%d)"),
+        app.locale.in_context("friends (server browser)")("Offline (%d)", "Не в сети (%d)"),
     ]
     .into_iter()
     .enumerate()
@@ -39,27 +111,31 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
             1 => r.server.is_some() && r.saved.0.is_empty(),
             _ => r.server.is_none(),
         });
-        let count = rows.clone().count();
-        let r = Rect::new(x, y, 230., 21.);
+        let count = counts[i];
+        let r = Rect::new(x, y, area.w, 21.);
         let hot = area.contains(m) && r.contains(m);
         c.rounded(r, 4., WHITE.with_alpha(if hot { 0.45 } else { 0.24 }));
         let collapsed = &mut b.pages.collapsed[i];
         if hot && k.clicked() {
             *collapsed ^= true;
         }
-        let label = format!("{}  {title} ({count})", if *collapsed { "+" } else { "−" });
-        c.outlined(&label, x + 6., y + 16., 14, WHITE);
+        let label = format!(
+            "{}  {}",
+            if *collapsed { "+" } else { "−" },
+            title.replace("%d", &count.to_string())
+        );
+        c.outlined(
+            &fit(c, &label, area.w - 12., 14),
+            x + 6.,
+            y + 16.,
+            14,
+            WHITE,
+        );
         y += 24.;
         if *collapsed {
             continue;
         }
-        if count == 0
-            && i < 2
-            && !b
-                .friends
-                .entries()
-                .any(|(name, _)| name.is_empty() == (i == 1))
-        {
+        if help(i) {
             let lines = if i == 0 {
                 [
                     tr("Add friends by entering their", "Добавьте друга внизу"),
@@ -80,49 +156,105 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
             y += 5.;
         }
         for (index, row) in rows {
-            let r = Rect::new(x, y, 230., 23.);
-            if y + 23. >= top && y < 595. {
+            let height = row_height(i);
+            let r = Rect::new(x, y, area.w, height);
+            if y + height >= top && y < 595. {
                 let hot = area.contains(m) && r.contains(m);
-                if hot {
-                    c.rounded(r, 3., WHITE.with_alpha(0.15));
+                let remove = Rect::new(x + area.w - 20., y + 2., 19., 19.);
+                let server = row.server.and_then(|id| b.entries.get(id));
+                let selected = row.server.is_some() && row.server == selected_server;
+                let color = if server.is_none() {
+                    WHITE.with_alpha(if hot { 0.24 } else { 0.08 })
+                } else {
+                    MINT.with_alpha(if hot || selected { 0.34 } else { 0.16 })
+                };
+                c.rounded(r, 4., color);
+                if let Some(s) = server {
+                    if let Some(player) = s.clients.get(row.player) {
+                        server_list::player_preview(renderer, player, vec2(x + 15., y + 16.), 0.39);
+                    }
+                    let icon =
+                        b.groups
+                            .icons
+                            .draw(c, &s.group.id, vec2(x + 14., y + 36.), true, 24.);
+                    let info = format!("{} | {} | {}", s.map, s.mode, s.ping_label());
+                    let indent = if icon { 30. } else { 4. };
+                    c.outlined(
+                        &fit(c, &info, area.w - 6. - indent, 11),
+                        x + indent,
+                        y + 40.,
+                        11,
+                        WHITE,
+                    );
                 }
-                let label = format!("{}  {}", row.name, row.clan);
-                c.outlined(&fit(c, &label, 202., 14), x + 4., y + 16., 14, WHITE);
-                c.outlined("×", x + 210., y + 16., 15, MUTED);
+                c.outlined(
+                    &fit(c, &row.name, area.w - 54., 13),
+                    x + 30.,
+                    y + 14.,
+                    13,
+                    WHITE,
+                );
+                c.outlined(
+                    &fit(c, &row.clan, area.w - 54., 11),
+                    x + 30.,
+                    y + 26.,
+                    11,
+                    MUTED,
+                );
+                if hot {
+                    c.outlined(
+                        "\u{f1f8}",
+                        remove.x + 2.,
+                        y + 17.,
+                        14,
+                        if remove.contains(m) { WHITE } else { MUTED },
+                    );
+                }
                 if hot && k.clicked() {
-                    page.selected = index;
-                    if m.x >= x + 204. {
+                    if remove.contains(m) {
                         page.confirm = Some(row.saved.clone());
-                        page.open = true;
-                        page.field = None;
-                    } else {
-                        go = row.server;
+                    } else if let Some(id) = row.server {
+                        let join = page.last_click.is_some_and(|(previous, at)| {
+                            previous == index && at.elapsed() < Duration::from_millis(450)
+                        });
+                        page.last_click = (!join).then(|| (index, Instant::now()));
+                        clicked = Some((id, join));
                     }
                 }
             }
-            y += 24.;
+            y += height + 3.;
         }
     }
     c.menu_clip(None);
-    *scroll = (*scroll).min(((y + *scroll as f32 * 24. - 595.) / 24.).ceil() as usize);
-    if page.open {
+    if page.confirm.is_some() {
         return true;
     }
-    if let Some(id) = go {
-        select_server(app, id);
+    if let Some((id, join)) = clicked {
+        if join {
+            select_server(app, id);
+        } else {
+            b.host = b.entries[id].endpoint();
+            b.match_host();
+            if b.selected.is_some() {
+                b.select(0);
+            }
+        }
         return true;
     }
-    for (i, label) in [tr("Name:", "Имя:"), tr("Clan:", "Клан:")]
-        .into_iter()
-        .enumerate()
+    for (i, (field, label)) in [
+        (Field::FriendName, tr("Name:", "Имя:")),
+        (Field::FriendClan, tr("Clan:", "Клан:")),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let y = 614. + i as f32 * 26.;
         let r = Rect::new(x + 92., y, 138., 22.);
         if r.contains(m) && k.clicked() {
-            b.input = i + 5;
+            b.input = Some(field);
             app.selected = true;
         }
-        let active = b.input == i + 5;
+        let active = b.input == Some(field);
         let value = &mut page.input[i];
         if active {
             let before = value.clone();
@@ -141,6 +273,9 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
                 WHITE.with_alpha(0.5)
             },
         );
+        if active && k.draw_ime_tail(c, value, app.selected, (r.x + 4., y + 16., 126.), 14) {
+            continue;
+        }
         let shown = if active {
             edit_tail(c, value, 126., 14).to_owned()
         } else {
@@ -159,10 +294,14 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
         k,
         c,
         Rect::new(x, 667., 230., 23.),
-        tr("Add friend", "Добавить друга"),
+        if page.input[0].is_empty() && !page.input[1].is_empty() {
+            tr("Add clan", "Добавить клан")
+        } else {
+            tr("Add friend", "Добавить друга")
+        },
         m,
         false,
-    ) || k.enter() && b.input >= 5
+    ) || k.enter() && matches!(b.input, Some(Field::FriendName | Field::FriendClan))
     {
         match b.friends.add(&page.input[0], &page.input[1]) {
             Ok(()) => {
@@ -175,310 +314,4 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
         return true;
     }
     false
-}
-
-pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
-    let c = &renderer.canvas;
-    let k = &app.keys;
-    let tr = language(app.locale);
-    let b = &mut app.browser;
-    b.update_contacts();
-    let page = &mut b.pages.contacts;
-    c.rounded(Rect::new(34., 34., 956., 652.), 14., BLACK.with_alpha(0.78));
-    text(c, tr("Friends", "Друзья"), 62., 85., 32, WHITE);
-    let online = page.rows.partition_point(|r| r.server.is_some());
-    text(
-        c,
-        &format!("{}  {online}", tr("Online", "В сети")),
-        263.,
-        83.,
-        18,
-        MINT,
-    );
-    if button(
-        k,
-        c,
-        Rect::new(645., 54., 142., 42.),
-        tr("Refresh F5", "Обновить F5"),
-        m,
-        false,
-    ) || k.pressed(KeyCode::F5)
-    {
-        b.refresh();
-        return;
-    }
-    if button(
-        k,
-        c,
-        Rect::new(798., 54., 162., 42.),
-        tr("Back   Esc", "Назад   Esc"),
-        m,
-        false,
-    ) || k.ctrl_pressed(KeyCode::KeyF)
-        || k.pressed(KeyCode::Escape)
-    {
-        if page.confirm.take().is_none() {
-            b.close_tools();
-            app.selected = false;
-        }
-        return;
-    }
-    for (x, label) in [
-        (75., tr("Name", "Имя")),
-        (266., tr("Clan", "Клан")),
-        (417., tr("Server", "Сервер")),
-        (750., tr("Map", "Карта")),
-    ] {
-        text(c, label, x, 133., 16, MUTED);
-    }
-    let step = if k.pressed(KeyCode::PageDown) {
-        ROWS as isize
-    } else if k.pressed(KeyCode::PageUp) {
-        -(ROWS as isize)
-    } else {
-        isize::from(k.pressed(KeyCode::ArrowDown))
-            - isize::from(k.pressed(KeyCode::ArrowUp))
-            - 3 * (isize::from(k.wheel > 0.) - isize::from(k.wheel < 0.))
-    };
-    if step != 0 {
-        page.field = None;
-        page.confirm = None;
-    }
-    page.selected = page
-        .selected
-        .saturating_add_signed(step)
-        .min(page.rows.len().saturating_sub(1));
-    page.first = page
-        .first
-        .min(page.selected)
-        .max((page.selected + 1).saturating_sub(ROWS))
-        .min(page.rows.len().saturating_sub(ROWS));
-    if page.rows.is_empty() {
-        center(
-            c,
-            tr(
-                "Add a friend below, or click a player in F6",
-                "Добавьте друга внизу или нажмите на игрока в F6",
-            ),
-            512.,
-            300.,
-            20,
-            MUTED,
-        );
-    }
-    let mut go = None;
-    for (i, row) in page.rows.iter().enumerate().skip(page.first).take(ROWS) {
-        let y = 146. + (i - page.first) as f32 * 36.;
-        let r = Rect::new(62., y, 898., 34.);
-        let hot = r.contains(m);
-        if hot && k.clicked() {
-            if i == page.selected && page.field.is_none() && page.confirm.is_none() {
-                go = row.server;
-            }
-            page.selected = i;
-            page.field = None;
-            page.confirm = None;
-        }
-        c.rounded(
-            r,
-            4.,
-            if i == page.selected {
-                BLUE.with_alpha(0.64)
-            } else {
-                WHITE.with_alpha(if hot {
-                    0.15
-                } else if i.is_multiple_of(2) {
-                    0.08
-                } else {
-                    0.03
-                })
-            },
-        );
-        let server = row.server.and_then(|id| b.entries.get(id));
-        let tint = if server.is_some() { MINT } else { MUTED };
-        let name = if row.name.is_empty() {
-            tr("Entire clan", "Весь клан")
-        } else {
-            &row.name
-        };
-        text(c, &fit(c, name, 179., 17), 75., y + 23., 17, tint);
-        text(c, &fit(c, &row.clan, 142., 16), 266., y + 23., 16, WHITE);
-        let label = server.map_or(tr("Offline", "Не в сети"), |s| s.name.as_str());
-        text(c, &fit(c, label, 321., 16), 417., y + 23., 16, tint);
-        if let Some(s) = server {
-            text(c, &fit(c, &s.map, 200., 16), 750., y + 23., 16, WHITE);
-        }
-    }
-    if k.pressed(KeyCode::Tab) {
-        page.field = Some(usize::from(page.field == Some(0)));
-        app.selected = true;
-        page.confirm = None;
-    }
-    let selected = page.rows.get(page.selected);
-    let mut remove = false;
-    if let Some((name, clan)) = &page.confirm {
-        let remove_label = tr("Remove", "Удалить");
-        let label = if clan.is_empty() {
-            format!("{remove_label} {name}?")
-        } else if name.is_empty() {
-            format!("{remove_label} [{clan}]?")
-        } else {
-            format!("{remove_label} {name} [{clan}]?")
-        };
-        text(c, &fit(c, &label, 524., 18), 67., 542., 18, WHITE);
-        remove = button(
-            k,
-            c,
-            Rect::new(613., 516., 165., 39.),
-            tr("Remove ↵", "Удалить ↵"),
-            m,
-            true,
-        ) || k.enter();
-        if button(
-            k,
-            c,
-            Rect::new(790., 516., 170., 39.),
-            tr("Cancel", "Отмена"),
-            m,
-            false,
-        ) {
-            page.confirm = None;
-        }
-    } else {
-        let info = if let Some(row) =
-            selected.and_then(|row| row.server.and_then(|id| b.entries.get(id)))
-        {
-            format!(
-                "{}   ·   {}   ·   {}/{}",
-                row.endpoint(),
-                row.mode,
-                row.players,
-                row.capacity
-            )
-        } else {
-            tr("Ctrl+Tab   Switch panel", "Ctrl+Tab   Сменить панель").into()
-        };
-        text(c, &fit(c, &info, 480., 16), 67., 542., 16, MUTED);
-        if (button(
-            k,
-            c,
-            Rect::new(566., 516., 182., 39.),
-            tr("Remove   Del", "Удалить   Del"),
-            m,
-            false,
-        ) || (page.field.is_none() && k.pressed(KeyCode::Delete)))
-            && let Some(row) = selected
-        {
-            page.confirm = Some(row.saved.clone());
-            page.field = None;
-        }
-        if button(
-            k,
-            c,
-            Rect::new(758., 516., 202., 39.),
-            tr("Select server  ↵", "Выбрать сервер  ↵"),
-            m,
-            selected.is_some_and(|r| r.server.is_some()),
-        ) || k.enter() && page.field.is_none()
-        {
-            go = selected.and_then(|row| row.server);
-        }
-    }
-    if let Some(id) = go {
-        select_server(app, id);
-        return;
-    }
-    if remove && let Some((name, clan)) = page.confirm.take() {
-        b.friends.remove(&name, &clan);
-        b.search();
-        return;
-    }
-    text(c, tr("Friend's name", "Имя друга"), 64., 563., 16, WHITE);
-    text(
-        c,
-        tr("Clan (optional)", "Клан (необязательно)"),
-        395.,
-        563.,
-        16,
-        WHITE,
-    );
-    for (i, label) in [tr("Name", "Имя"), tr("Clan", "Клан")]
-        .into_iter()
-        .enumerate()
-    {
-        let r = Rect::new(62. + i as f32 * 331., 572., 318., 42.);
-        if k.clicked() && r.contains(m) {
-            page.field = Some(i);
-            page.confirm = None;
-            app.selected = true;
-        }
-        let active = page.field == Some(i);
-        let value = &mut page.input[i];
-        if active {
-            let before = value.clone();
-            k.edit(value, 63, &mut app.selected);
-            if *value != before {
-                page.error.clear();
-            }
-        }
-        c.rounded(r, 6., if active { BLUE.with_alpha(0.6) } else { FIELD });
-        let s = if active {
-            format!("{}│", edit_tail(c, value, 292. - c.width("│", 17), 17))
-        } else if value.is_empty() {
-            label.into()
-        } else {
-            value.clone()
-        };
-        text(
-            c,
-            &fit(c, &s, 292., 17),
-            r.x + 12.,
-            r.y + 28.,
-            17,
-            if active || !value.is_empty() {
-                WHITE
-            } else {
-                MUTED
-            },
-        );
-    }
-    if button(
-        k,
-        c,
-        Rect::new(724., 572., 236., 42.),
-        tr("Add friend / clan", "Добавить друга / клан"),
-        m,
-        true,
-    ) || k.enter() && page.field.is_some()
-    {
-        match b.friends.add(&page.input[0], &page.input[1]) {
-            Ok(()) => {
-                page.input = Default::default();
-                page.field = None;
-                page.error.clear();
-                b.search();
-                return;
-            }
-            Err(e) => page.error = e.to_string(),
-        }
-    }
-    let hint = if !page.error.is_empty() {
-        contact_error(&page.error, app.locale)
-    } else {
-        tr(
-            "Leave the name empty to follow an entire clan",
-            "Оставьте имя пустым, чтобы следить за всем кланом",
-        )
-    };
-    text(c, &fit(c, hint, 700., 16), 68., 651., 16, MUTED);
-    if !page.rows.is_empty() {
-        center(
-            c,
-            &format!("{} / {}", page.selected + 1, page.rows.len()),
-            870.,
-            651.,
-            16,
-            MINT,
-        );
-    }
 }

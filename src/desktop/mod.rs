@@ -44,6 +44,7 @@ mod runtime;
 mod scene;
 mod scoreboard;
 mod screenshot;
+mod scroll;
 mod settings;
 mod settings_bind;
 mod skin;
@@ -448,7 +449,6 @@ struct App {
     skin_names: Vec<String>,
     local_parts7: [Vec<String>; 6],
     reload_skins: bool,
-    skin_picker: Option<skin::Picker>,
     flag_picker: Option<country::Picker>,
     favorite_skins: std::collections::BTreeSet<String>,
     screenshot: screenshot::Screenshot,
@@ -461,6 +461,7 @@ struct App {
     video: export::Settings,
     recorder: export::Recorder,
     editor: Option<editor::Editor>,
+    tabs: editor::Tabs,
     alerts: alerts::Display,
     welcome: server_text::Welcome,
     local: Option<local::Local>,
@@ -504,8 +505,6 @@ struct App {
     last_dummy: Option<Instant>,
     hud: hud::Settings,
     pause: pause::Panel,
-    hud_row: usize,
-    plates_page: bool,
     control_panel: controls::Panel,
     held_settings: Vec<settings_bind::Setting>,
     diagnostics: diagnostics::Overlay,
@@ -516,7 +515,6 @@ struct App {
     levels: audio::Levels,
     voting: voting::Panel,
     ghost_panel: ghosts::Panel,
-    sound_panel: volume::Panel,
     muted: bool,
     entity_background: settings::Background,
     back: back_button::BackButton,
@@ -528,6 +526,7 @@ impl App {
     fn new(size: Vec2, config: Config, server: Option<&str>, muted: bool) -> Self {
         let dummy_bind = config.bind.with_port(0);
         let mut browser = browser::Browser::default();
+        browser.host = server.unwrap_or("127.0.0.1:8303").into();
         browser.contact = config.bind.with_port(0);
         if let Some(path) = &config.cache {
             browser.open_ping_cache(path.with_file_name("server-pings.json"));
@@ -542,7 +541,6 @@ impl App {
             skin_names: skin::names(),
             local_parts7: Default::default(),
             reload_skins: false,
-            skin_picker: None,
             flag_picker: None,
             favorite_skins: Default::default(),
             screenshot: Default::default(),
@@ -555,6 +553,7 @@ impl App {
             video: Default::default(),
             recorder: Default::default(),
             editor: None,
+            tabs: Default::default(),
             alerts: Default::default(),
             welcome: Default::default(),
             local: None,
@@ -593,8 +592,6 @@ impl App {
             last_dummy: None,
             pause: Default::default(),
             hud: hud::Settings::default(),
-            hud_row: 0,
-            plates_page: false,
             control_panel: Default::default(),
             held_settings: Vec::new(),
             diagnostics: Default::default(),
@@ -605,7 +602,6 @@ impl App {
             levels: audio::Levels::default(),
             voting: Default::default(),
             ghost_panel: Default::default(),
-            sound_panel: volume::Panel::default(),
             muted,
             entity_background: Default::default(),
             back: Default::default(),
@@ -619,11 +615,17 @@ impl App {
     fn key(&self, action: Action) -> String {
         self.keys.bindings.label(action, self.locale)
     }
+    fn console_address(&self) -> &str {
+        if websockets::contains_url(&self.address) {
+            "[address list]"
+        } else {
+            &self.address
+        }
+    }
     fn connect(&mut self) {
         self.console.debug("Starting connection");
         self.tutorial = None;
         self.connection_prompt = None;
-        self.skin_picker = None;
         self.local = None;
         self.library = None;
         self.pending = None;
@@ -635,19 +637,17 @@ impl App {
         self.notice = None;
         self.browsing = false;
         self.map = None;
-        if let Some(error) =
-            websockets::reject(&self.address, self.options.dbg_websockets != 0, |line| {
+        let unsupported =
+            websockets::diagnostic(&self.address, self.options.dbg_websockets != 0, |line| {
                 self.console.print(line)
-            })
-        {
-            self.error = error.into();
-            return;
-        }
-        self.config.sixup = self.address.trim().starts_with("tw-0.7+udp://");
+            });
         self.sync_map_download();
-        match super::resolve(&self.address, &self.config.bind)
-            .and_then(|peer| Client::connect(peer, self.config.clone()))
-        {
+        match websockets::resolve(&self.address, &self.config.bind)
+            .map_err(|e| unsupported.map_or(e, |message| anyhow::anyhow!(message)))
+            .and_then(|peers| {
+                self.config.sixup = peers.iter().all(|p| p.sixup());
+                Client::connect_endpoints(&peers, self.config.clone())
+            }) {
             Ok(c) => self.client = Some(c),
             Err(e) => self.error = e.to_string(),
         }
@@ -664,10 +664,7 @@ impl App {
         self.keys.board = Default::default();
         self.pause = Default::default();
         self.start_settings = false;
-        self.skin_picker = None;
         self.flag_picker = None;
-        self.keys.vote_open = false;
-        self.keys.ghost_open = false;
         self.ghost_panel = Default::default();
         self.voting = Default::default();
         self.pending = None;
@@ -685,6 +682,9 @@ impl App {
         self.diagnostics.reset();
         self.reports.reset();
         self.local = None;
+        if std::mem::take(&mut self.tabs.playtesting) && self.editor.is_none() {
+            self.resume_editor();
+        }
         self.controls = Controls::default();
         self.map = None;
         self.config.password.clear();
@@ -698,7 +698,12 @@ impl App {
             dummy.client.set_join_settings(&self.config.join);
         }
     }
-    fn play(&mut self, renderer: &mut Renderer, sound: Option<&audio::Audio>) -> Result<()> {
+    fn play(
+        &mut self,
+        renderer: &mut Renderer,
+        sound: Option<&audio::Audio>,
+        frame_time: Option<Duration>,
+    ) -> Result<()> {
         if self.demo_header_input()? {
             return Ok(());
         }
@@ -766,7 +771,6 @@ impl App {
             self.sync_view(renderer.canvas.size)?;
         }
         self.process_server_text();
-        self.round_report(Instant::now());
         let partner = self.partner_id();
         let c = self.client.as_mut().unwrap();
         if let Some(error) = c.recording_error.take() {
@@ -835,6 +839,7 @@ impl App {
             self.keys.dt,
             self.keys.camera.cl_smooth_spectating_time,
         );
+        let race_sounds = !c.sounds.is_empty() && audio::race_sounds(c);
         if self.recorder.has_audio() {
             let game = if self.options.snd_game != 0 {
                 self.levels.game
@@ -853,7 +858,7 @@ impl App {
                 c.sounds
                     .iter()
                     .copied()
-                    .filter(|s| self.options.sound(s.id)),
+                    .filter(|s| self.options.sound(s, race_sounds)),
                 ambient,
             );
         }
@@ -874,16 +879,14 @@ impl App {
                 && (self.levels.ambient != 0 || map_game != 0)
                 && let Some(scene) = self.map.as_mut()
             {
-                scene
-                    .sounds
-                    .prepare(self.options.cl_threadsoundloading != 0);
+                scene.sounds.prepare(true);
                 scene.ambient(c, center, now, [self.levels.ambient, map_game], false)
             } else {
                 scene::Ambient::default()
             };
             audio.set_ambient(ambient);
             for event in c.sounds.drain(..) {
-                if self.options.sound(event.id) {
+                if self.options.sound(&event, race_sounds) {
                     audio.play(event);
                 }
             }
@@ -893,14 +896,10 @@ impl App {
                 c.stop_map_sounds();
             }
         }
-        if !self.keys.focused
-            && self.options.gfx_backgroundrender == 0
-            && !self.recorder.active()
-            && !self.screenshot.busy()
-            && self.reports.drawing.is_none()
-        {
+        let Some(frame_time) = frame_time else {
             return Ok(());
-        }
+        };
+        self.keys.dt = frame_time.as_secs_f32();
         if c.state() == State::Online {
             if self.options.cl_overlay_entities == 100
                 && let Err(e) = self

@@ -4,22 +4,12 @@ use super::*;
 pub(super) struct FlagList {
     filter: String,
     searching: bool,
-    scroll: f32,
-    grab: Option<f32>,
+    scroll: Scroll,
     cursor: usize,
 }
 
 impl App {
     pub(super) fn player_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
-        if self.keys.ctrl_pressed(KeyCode::KeyJ) && self.commit_profile() {
-            self.settings.page ^= 1;
-            self.settings.flags = FlagList::default();
-            self.keys.reset();
-        }
-        if self.settings.page == 1 {
-            self.profile_page(r, m);
-            return;
-        }
         let c = &r.canvas;
         if self.player_tabs(c, m, left, right) {
             return;
@@ -102,6 +92,20 @@ impl App {
                 value
             };
             c.menu_clip(Some(b));
+            if active
+                && self.keys.draw_ime(
+                    c,
+                    line,
+                    self.settings.flags.cursor,
+                    self.selected,
+                    false,
+                    (b.x + 4., b.y + 17., b.w - 9.),
+                    16,
+                )
+            {
+                c.menu_clip(None);
+                continue;
+            }
             let caret = if active {
                 c.width(&line[..self.settings.flags.cursor], 16)
             } else {
@@ -159,7 +163,7 @@ impl App {
                 list.filter.clear();
             }
             if before != list.filter {
-                list.scroll = 0.;
+                list.scroll.jump(0.);
             }
         }
         c.outlined("\u{f002}", left, 677., 13, WHITE);
@@ -169,8 +173,18 @@ impl App {
         } else {
             &list.filter
         };
-        c.outlined(&fit(c, hint, 207., 16), search.x + 4., 677., 16, WHITE);
-        if list.searching {
+        let composing = list.searching
+            && self.keys.draw_ime_tail(
+                c,
+                &list.filter,
+                self.selected,
+                (search.x + 4., 677., 207.),
+                16,
+            );
+        if !composing {
+            c.outlined(&fit(c, hint, 207., 16), search.x + 4., 677., 16, WHITE);
+        }
+        if list.searching && !composing {
             c.draw_rectangle(
                 search.x + 4. + c.width(hint, 16).min(207.),
                 663.,
@@ -183,7 +197,7 @@ impl App {
         c.outlined("×", clear.x + 5., 677., 16, WHITE);
 
         let items: Vec<_> = r.flags.matching(&list.filter).collect();
-        let grid = Rect::new(left, 166., right - left - 24., 488.);
+        let mut grid = Rect::new(left, 166., right - left, 488.);
         c.rounded(
             Rect::new(left, grid.y, right - left, grid.h),
             6.,
@@ -210,7 +224,7 @@ impl App {
             ) && clicked
             {
                 list.filter.clear();
-                list.scroll = 0.;
+                list.scroll.jump(0.);
                 list.searching = true;
             }
             return;
@@ -218,7 +232,6 @@ impl App {
         let query = list.filter.to_ascii_uppercase();
         let row = 57.6;
         let total = items.len().div_ceil(10) as f32 * row;
-        let max = (total - grid.h).max(0.);
         let key = |key| isize::from(self.keys.pressed(key));
         let delta = key(KeyCode::ArrowRight) - key(KeyCode::ArrowLeft)
             + 10 * (key(KeyCode::ArrowDown) - key(KeyCode::ArrowUp));
@@ -228,42 +241,18 @@ impl App {
             let i = current.map_or(0, |i| i.saturating_add_signed(delta).min(items.len() - 1));
             choose = Some(items[i].1);
             let y = (i / 10) as f32 * row;
-            list.scroll = list.scroll.clamp(y + row - grid.h, y);
+            list.scroll
+                .jump(list.scroll.offset.clamp(y + row - grid.h, y));
         } else if self.keys.enter() && list.searching {
             choose = items.first().map(|&(_, id)| id);
         }
-        list.scroll = (list.scroll - self.keys.wheel * row * 3.
-            + (key(KeyCode::PageDown) - key(KeyCode::PageUp)) as f32 * 8. * row)
-            .clamp(0., max);
-        if !self.keys.left_down() {
-            list.grab = None;
-        }
-        if max > 0. {
-            let rail = Rect::new(right - 18., grid.y + 6., 12., grid.h - 12.);
-            let height = rail.h * grid.h / total;
-            let travel = rail.h - height;
-            let y = rail.y + travel * list.scroll / max;
-            if clicked && rail.contains(m) {
-                list.grab = Some(if (y..=y + height).contains(&m.y) {
-                    m.y - y
-                } else {
-                    height / 2.
-                });
-            }
-            if let Some(grab) = list.grab {
-                list.scroll = max * ((m.y - rail.y - grab) / travel).clamp(0., 1.);
-            }
-            c.rounded(rail, 6., WHITE.with_alpha(0.18));
-            c.rounded(
-                Rect::new(rail.x, y, rail.w, height),
-                6.,
-                WHITE.with_alpha(0.55),
-            );
-        }
+        let offset = list
+            .scroll
+            .update(c, &self.keys, m, &mut grid, total, row * 3.);
         c.menu_clip(Some(grid));
         let w = grid.w / 10.;
         for (i, &(name, id)) in items.iter().enumerate() {
-            let y = grid.y + (i / 10) as f32 * row - list.scroll;
+            let y = grid.y + (i / 10) as f32 * row - offset;
             if y + row <= grid.y || y >= grid.y + grid.h {
                 continue;
             }

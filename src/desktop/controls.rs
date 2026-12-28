@@ -1,9 +1,8 @@
 //! Rebind gameplay controls without typing a console command.
 use super::{
-    ui::{MUTED, center, fit, text},
+    ui::{MUTED, center, fit},
     *,
 };
-use winit::event::MouseButton;
 
 pub(super) const ITEMS: &[(Action, &str, &str)] = &[
     (Action::Left, "Move left", "Влево"),
@@ -74,17 +73,72 @@ pub(super) const ITEMS: &[(Action, &str, &str)] = &[
         "Увеличить чувствительность",
     ),
 ];
-const PAGE: usize = 9;
-const BAR: Rect = Rect::new(423., 115., 356., 28.);
-const CLOSE: Rect = Rect::new(755., 52., 158., 40.);
-const RESET: Rect = Rect::new(102., 609., 185., 40.);
-const BACK: Rect = Rect::new(645., 609., 70., 40.);
-const NEXT: Rect = Rect::new(842., 609., 70., 40.);
+
+#[test]
+fn capture_replaces_only_the_selected_assignment_and_confirms_conflicts() -> Result<()> {
+    let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+    app.keys.focused = true;
+    app.keys.game_menu = true;
+    app.open_settings();
+    let left = ITEMS.iter().position(|v| v.0 == Action::Left).unwrap();
+    let press = |app: &mut App, key| {
+        app.keys.press(key, false, None);
+        app.controls_input();
+        app.keys.release_key(key);
+    };
+    app.keys.bindings.bind("a", "+left; +jump")?;
+    app.keys.bindings.bind("r", "+right")?;
+    app.edit_binding(Some(left), Some("a".into()));
+    press(&mut app, KeyCode::KeyR);
+    assert!(app.keys.bind_open);
+    press(&mut app, KeyCode::Escape);
+    assert!(
+        app.keys
+            .bindings
+            .assigned(&Action::Left)
+            .contains(&"a".into())
+    );
+    app.edit_binding(Some(left), Some("a".into()));
+    press(&mut app, KeyCode::KeyR);
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.keys.bind_open && app.keys.game_menu && app.start_settings);
+    assert!(
+        app.keys
+            .bindings
+            .assigned(&Action::Left)
+            .contains(&"r".into())
+    );
+    assert!(
+        !app.keys
+            .bindings
+            .assigned(&Action::Left)
+            .contains(&"a".into())
+    );
+    assert!(
+        app.keys
+            .bindings
+            .assigned(&Action::Jump)
+            .contains(&"a".into())
+    );
+    app.edit_binding(Some(left), None);
+    app.keys.press(KeyCode::ControlLeft, false, None);
+    press(&mut app, KeyCode::KeyL);
+    assert!(app.keys.bindings.assigned(&Action::Left).len() >= 2);
+    app.clear_binding(left);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.keys.bindings.assigned(&Action::Left).is_empty());
+    app.edit_binding(None, None);
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        app.keys
+            .bindings
+            .assigned(&Action::Left)
+            .contains(&"a".into())
+    );
+    Ok(())
+}
 const OK: Rect = Rect::new(300., 395., 202., 46.);
 const CANCEL: Rect = Rect::new(522., 395., 202., 46.);
-fn row(i: usize) -> Rect {
-    Rect::new(102., 165. + i as f32 * 47., 810., 42.)
-}
 #[derive(Default)]
 enum Prompt {
     #[default]
@@ -96,21 +150,17 @@ enum Prompt {
 }
 #[derive(Default)]
 pub(super) struct Panel {
-    from_settings: bool,
     previous: Option<String>,
     row: usize,
-    drag: bool,
     prompt: Prompt,
     message: String,
 }
 impl App {
     pub(super) fn edit_binding(&mut self, index: Option<usize>, previous: Option<String>) {
-        if self.keys.game_menu {
-            self.keys.game_menu = false;
-            self.pause.child = true;
-        }
-        self.open_controls();
-        self.control_panel.from_settings = true;
+        self.controls.release();
+        self.keys.bind_open = true;
+        self.keys.reset();
+        self.control_panel = Panel::default();
         self.control_panel.previous = previous;
         self.control_panel.row = index.unwrap_or(0);
         self.control_panel.prompt = if index.is_some() {
@@ -119,23 +169,11 @@ impl App {
             Prompt::Defaults
         };
     }
-    pub fn open_controls(&mut self) {
-        self.control_panel = Panel::default();
-        self.controls.release();
-        self.keys.bind_open = true;
-        self.keys.reset();
+    pub(super) fn clear_binding(&mut self, index: usize) {
+        self.edit_binding(Some(index), None);
+        self.control_panel.prompt = Prompt::Clear;
     }
-    pub fn controls_input(&mut self) {
-        if !self.keys.bind_open {
-            if self.client.is_some()
-                && !self.keys.overlay_open()
-                && self.controls.chat.is_none()
-                && self.keys.ctrl_pressed(KeyCode::F1)
-            {
-                self.open_controls();
-            }
-            return;
-        }
+    pub(super) fn controls_input(&mut self) {
         let k = &mut self.keys;
         let p = &mut self.control_panel;
         let mouse = (k.cursor - k.size * 0.5) / (k.size / vec2(1024., 720.)).min_element()
@@ -145,129 +183,61 @@ impl App {
         let esc = k.pressed(KeyCode::Escape);
         let action = &ITEMS[p.row].0;
         let tr = language(self.locale);
-        if !k.focused {
-            if p.from_settings {
-                k.bind_open = false;
-            }
-            p.prompt = Prompt::None;
-            p.drag = false;
-            k.reset();
-            return;
-        }
-        if !matches!(p.prompt, Prompt::None) {
-            let mut done = esc;
-            if !done && matches!(p.prompt, Prompt::Key) {
-                if let Some((b, mask)) = k.captured {
-                    let chosen = binds::Bindings::key_name(b, mask);
-                    let old = k.bindings.get(b, mask);
-                    match chosen {
-                        Err(_) => {
-                            p.message = tr("Reserved key", "Зарезервированная клавиша").into()
-                        }
-                        Ok(_) if old.contains(action) => done = true,
-                        Ok(name) if old.is_empty() => {
-                            if let Err(e) = k.bindings.bind(&name, &action.command()) {
-                                p.message = e.to_string();
-                            } else {
-                                if let Some(key) = p.previous.take() {
-                                    k.bindings.remove_assignment(&key, action);
-                                }
-                                done = true;
-                            }
-                        }
-                        Ok(name) => {
-                            p.message.clear();
-                            p.prompt = Prompt::Replace(
-                                name,
-                                old.iter()
-                                    .map(Action::command)
-                                    .collect::<Vec<_>>()
-                                    .join("; "),
-                            );
-                        }
-                    }
-                }
-            } else if !done && (k.enter() || click(OK)) {
-                match &p.prompt {
-                    Prompt::Replace(name, _) => {
-                        if let Err(e) = k.bindings.bind(name, &action.command()) {
+        let mut done = esc || !k.focused;
+        if !done && matches!(p.prompt, Prompt::Key) {
+            if let Some((b, mask)) = k.captured {
+                let chosen = binds::Bindings::key_name(b, mask);
+                let old = k.bindings.get(b, mask);
+                match chosen {
+                    Err(_) => p.message = tr("Reserved key", "Зарезервированная клавиша").into(),
+                    Ok(_) if old.contains(action) => done = true,
+                    Ok(name) if old.is_empty() => {
+                        if let Err(e) = k.bindings.bind(&name, &action.command()) {
                             p.message = e.to_string();
-                        } else if let Some(key) = p.previous.take() {
-                            k.bindings.remove_assignment(&key, action);
+                        } else {
+                            if let Some(key) = p.previous.take() {
+                                k.bindings.remove_assignment(&key, action);
+                            }
+                            done = true;
                         }
                     }
-                    Prompt::Clear => k.bindings.remove_action(action),
-                    Prompt::Defaults => k.bindings = binds::Bindings::default(),
-                    _ => {}
+                    Ok(name) => {
+                        p.message.clear();
+                        p.prompt = Prompt::Replace(
+                            name,
+                            old.iter()
+                                .map(Action::command)
+                                .collect::<Vec<_>>()
+                                .join("; "),
+                        );
+                    }
                 }
-                done = true;
-            } else if click(CANCEL) {
-                done = true;
             }
-            if done {
-                if p.from_settings {
-                    k.bind_open = false;
+        } else if !done && (k.enter() || click(OK)) {
+            match &p.prompt {
+                Prompt::Replace(name, _) => {
+                    if let Err(e) = k.bindings.bind(name, &action.command()) {
+                        p.message = e.to_string();
+                    } else if let Some(key) = p.previous.take() {
+                        k.bindings.remove_assignment(&key, action);
+                    }
                 }
-                p.prompt = Prompt::None;
-                p.message.clear();
-                k.reset();
-            } else {
-                k.finish();
+                Prompt::Clear => k.bindings.remove_action(action),
+                Prompt::Defaults => k.bindings = binds::Bindings::default(),
+                _ => {}
             }
-            return;
+            done = true;
+        } else if click(CANCEL) {
+            done = true;
         }
-        if esc || click(CLOSE) || k.ctrl_pressed(KeyCode::F1) {
+        if done {
             k.bind_open = false;
+            *p = Panel::default();
             k.reset();
-            return;
-        }
-        if click(BAR) {
-            p.drag = true;
-        }
-        if p.drag {
-            k.sensitivity = (1. + 499. * ((mouse.x - BAR.x) / BAR.w).clamp(0., 1.)).round() / 100.;
-            p.drag = k.left_down();
-        }
-        let change =
-            i32::from(k.pressed(KeyCode::ArrowRight)) - i32::from(k.pressed(KeyCode::ArrowLeft));
-        if change != 0 {
-            k.sensitivity = ((k.sensitivity * 100.).round() + change as f32)
-                .clamp(1., input::MOUSE_SENS_MAX as f32)
-                / 100.;
-        }
-        let delta = isize::from(k.pressed(KeyCode::ArrowDown) || k.pressed(KeyCode::Tab))
-            - isize::from(k.pressed(KeyCode::ArrowUp));
-        let page = isize::from(click(NEXT) || k.pressed(KeyCode::PageDown) || k.wheel < 0.)
-            - isize::from(click(BACK) || k.pressed(KeyCode::PageUp) || k.wheel > 0.);
-        let last = ITEMS.len() - 1;
-        p.row = p.row.saturating_add_signed(delta).min(last);
-        if page != 0 {
-            p.row = (p.row / PAGE).saturating_add_signed(page).min(last / PAGE) * PAGE;
-        }
-        let offset = p.row / PAGE * PAGE;
-        if click(RESET) {
-            p.prompt = Prompt::Defaults;
-        } else if k.enter() {
-            p.prompt = Prompt::Key;
-        } else if k.pressed(KeyCode::Delete) {
-            p.prompt = Prompt::Clear;
-        } else if (k.clicked() || k.button_pressed(MouseButton::Right))
-            && let Some(i) = (0..PAGE.min(ITEMS.len() - offset)).find(|&i| row(i).contains(mouse))
-        {
-            p.row = offset + i;
-            p.prompt = if k.clicked() {
-                Prompt::Key
-            } else {
-                Prompt::Clear
-            };
-        }
-        if matches!(p.prompt, Prompt::None) {
-            k.finish();
         } else {
-            k.reset();
+            k.finish();
         }
     }
-
     pub fn draw_controls(&self, c: &Canvas) {
         c.screen_layout();
         c.clear_background(BLACK.with_alpha(0.40));
@@ -287,90 +257,7 @@ impl App {
             center(c, label, r.x + r.w * 0.5, r.y + r.h * 0.5 + 6., 17, WHITE);
         };
 
-        c.rounded(Rect::new(79., 34., 866., 644.), 14., BLACK.with_alpha(0.70));
-        text(c, tr("Controls", "Управление"), 105., 83., 29, WHITE);
-        button(CLOSE, tr("Close   Esc", "Закрыть   Esc"));
-        text(
-            c,
-            tr("Mouse sensitivity", "Чувствительность мыши"),
-            105.,
-            136.,
-            19,
-            WHITE,
-        );
-        let x = ((self.keys.sensitivity - 0.01) / 4.99).clamp(0., 1.) * BAR.w;
-        c.draw_rectangle(BAR.x, BAR.y + 10., BAR.w, 8., WHITE.with_alpha(0.15));
-        c.draw_rectangle(BAR.x, BAR.y + 10., x, 8., WHITE);
-        c.draw_circle(BAR.x + x, BAR.y + 14., 9., WHITE);
-        text(
-            c,
-            &format!("{:.0}%", self.keys.sensitivity * 100.),
-            819.,
-            136.,
-            19,
-            WHITE,
-        );
-        let offset = p.row / PAGE * PAGE;
-        for (i, (action, en, ru)) in ITEMS.iter().skip(offset).take(PAGE).enumerate() {
-            let r = row(i);
-            let active = p.row == offset + i;
-            let keys = self
-                .keys
-                .bindings
-                .assigned(action)
-                .join("   ·   ")
-                .to_ascii_uppercase();
-            c.rounded(
-                r,
-                5.,
-                if active {
-                    WHITE.with_alpha(0.16)
-                } else if r.contains(mouse) {
-                    WHITE.with_alpha(0.11)
-                } else {
-                    WHITE.with_alpha(0.04)
-                },
-            );
-            text(c, tr(en, ru), r.x + 14., r.y + 28., 18, WHITE);
-            let value = if keys.is_empty() {
-                tr("Unbound", "Не назначено")
-            } else {
-                &keys
-            };
-            text(
-                c,
-                &fit(c, value, 415., 16),
-                r.x + 344.,
-                r.y + 27.,
-                16,
-                MUTED,
-            );
-            center(c, "+", r.x + r.w - 24., r.y + 28., 22, WHITE);
-        }
-        button(RESET, tr("Reset bindings", "Сброс привязок"));
-        button(BACK, "←");
-        button(NEXT, "→");
-        center(
-            c,
-            &format!("{}  /  {}", 1 + p.row / PAGE, ITEMS.len().div_ceil(PAGE)),
-            779.,
-            635.,
-            17,
-            WHITE,
-        );
-        center(
-            c,
-            tr(
-                "Enter  Add    ·    Del  Clear",
-                "Enter  Добавить    ·    Del  Очистить",
-            ),
-            466.,
-            635.,
-            16,
-            MUTED,
-        );
-        if !matches!(p.prompt, Prompt::None) {
-            c.draw_rectangle(79., 34., 866., 644., BLACK.with_alpha(0.66));
+        {
             c.rounded(
                 Rect::new(182., 241., 660., 230.),
                 14.,

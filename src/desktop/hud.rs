@@ -1,8 +1,5 @@
-//! Shared settings for F1, the HUD panel, and the renderer.
-use super::{
-    ui::{MUTED, center, fit, text},
-    *,
-};
+//! Shared settings for F1, Appearance, and the renderer.
+use super::{ui::MUTED, *};
 use anyhow::ensure;
 use serde_json::{Value, json};
 
@@ -30,7 +27,6 @@ macro_rules! plate_options {
             fn save(&self,prefs:&mut Value) {
                 $(prefs[stringify!($name)] = json!(self.$name);)*
             }
-            fn values(&self)->Vec<i32> { vec![$(self.$name),*] }
         }
     }
 }
@@ -105,7 +101,6 @@ macro_rules! options {
                 for (i,key) in PACKED_COLORS.iter().enumerate(){prefs[*key]=json!(self.packed_colors[i]);}
                 $(prefs[stringify!($name)] = json!(self.$name);)*
             }
-            fn values(&self)->Vec<i32> { vec![$(i32::from(self.$name)),*] }
         }
     }
 }
@@ -260,277 +255,11 @@ impl Settings {
         Ok(format!("{name}  {value}"))
     }
 }
-fn panel(size: Vec2) -> Rect {
-    let w = (size.x - 28.).clamp(420., 860.);
-    let h = (size.y - 24.).clamp(390., 568.);
-    Rect::new((size.x - w) * 0.5, (size.y - h) * 0.5, w, h)
-}
-fn page_button(p: Rect) -> Rect {
-    Rect::new(p.x + p.w * 0.5 - 72., p.y + 11., 144., 32.)
-}
-fn row(p: Rect, i: usize, n: usize) -> Rect {
-    let count = n.div_ceil(2);
-    let w = (p.w - 42.) * 0.5;
-    let h = (p.h - 112.) / count as f32;
-    Rect::new(
-        p.x + 16. + (i / count) as f32 * (w + 10.),
-        p.y + 55. + (i % count) as f32 * h,
-        w,
-        h - 2.,
-    )
-}
-impl App {
-    pub(super) fn hud_input(&mut self) {
-        if !self.keys.hud_open {
-            if self.client.is_none()
-                || self.keys.overlay_open()
-                || self.controls.chat.is_some()
-                || !self.keys.ctrl_pressed(KeyCode::F9)
-            {
-                return;
-            }
-            self.keys.hud_open = true;
-            self.controls.release();
-            self.keys.reset();
-            return;
-        }
-        let k = &self.keys;
-        let p = panel(k.size);
-        if k.pressed(KeyCode::F3) || k.clicked() && page_button(p).contains(k.cursor) {
-            self.plates_page = !self.plates_page;
-            self.hud_row = 0;
-            self.keys.finish();
-            return;
-        }
-        let n = if self.plates_page {
-            PLATES.len()
-        } else {
-            NAMES.len()
-        };
-        let hit = (0..n).find(|&i| row(p, i, n).contains(k.cursor));
-        if k.pressed(KeyCode::Escape)
-            || k.pressed(KeyCode::F9)
-            || (k.clicked() && !p.contains(k.cursor))
-        {
-            self.keys.hud_open = false;
-            self.keys.reset();
-            return;
-        }
-        if k.pressed(KeyCode::ArrowDown) || k.pressed(KeyCode::Tab) || k.wheel < 0. {
-            self.hud_row = (self.hud_row + 1) % n;
-        } else if k.pressed(KeyCode::ArrowUp) || k.wheel > 0. {
-            self.hud_row = (self.hud_row + n - 1) % n;
-        } else if !self.plates_page
-            && (k.pressed(KeyCode::ArrowRight) || k.pressed(KeyCode::ArrowLeft))
-        {
-            let half = n.div_ceil(2);
-            self.hud_row = if self.hud_row < half {
-                (self.hud_row + half).min(n - 1)
-            } else {
-                self.hud_row - half
-            };
-        }
-        if k.clicked()
-            && let Some(i) = hit
-        {
-            self.hud_row = i;
-        }
-        let change = k.enter() || k.pressed(KeyCode::Space) || (k.clicked() && hit.is_some());
-        if self.plates_page
-            && (change || k.pressed(KeyCode::ArrowRight) || k.pressed(KeyCode::ArrowLeft))
-        {
-            let r = row(p, self.hud_row, n);
-            let dir =
-                if k.pressed(KeyCode::ArrowLeft) || k.clicked() && k.cursor.x < r.x + r.w - 60. {
-                    -1
-                } else {
-                    1
-                };
-            let (field, min, max) = self.hud.plates.field(PLATES[self.hud_row]).unwrap();
-            if max <= 3 {
-                *field = (*field + dir).rem_euclid(max + 1);
-            } else {
-                let step = if max == 20 || k.down(KeyCode::ShiftLeft) || k.down(KeyCode::ShiftRight)
-                {
-                    1
-                } else {
-                    5
-                };
-                *field = (*field + dir * step).clamp(min, max);
-            }
-        } else if change {
-            let (field, max) = self.hud.field(NAMES[self.hud_row]).unwrap();
-            *field = (*field + 1) % (max + 1);
-        }
-        self.keys.finish();
-    }
-    pub(super) fn draw_hud_panel(&self, c: &Canvas) {
-        c.screen_layout();
-        let tr = language(self.locale);
-        let p = panel(c.size);
-        c.draw_rectangle(0., 0., c.size.x, c.size.y, BLACK.with_alpha(0.48));
-        c.rounded(p, 14., BLACK.with_alpha(0.73));
-        text(
-            c,
-            if self.plates_page {
-                tr("Names & hook", "Подписи и хук")
-            } else {
-                tr("HUD & chat", "Интерфейс и чат")
-            },
-            p.x + 21.,
-            p.y + 35.,
-            24,
-            WHITE,
-        );
-        text(
-            c,
-            "Ctrl+F9   /   Esc",
-            p.x + p.w - 148.,
-            p.y + 34.,
-            16,
-            MUTED,
-        );
-        let b = page_button(p);
-        c.rounded(
-            b,
-            7.,
-            WHITE.with_alpha(if b.contains(self.keys.cursor) {
-                0.28
-            } else {
-                0.14
-            }),
-        );
-        center(
-            c,
-            if self.plates_page {
-                "HUD   F3"
-            } else {
-                tr("Names / hook  F3", "Имена / хук  F3")
-            },
-            b.x + b.w / 2.,
-            b.y + 22.,
-            16,
-            WHITE,
-        );
-        let (names, labels, values) = if self.plates_page {
-            (PLATES, PLATE_LABELS, self.hud.plates.values())
-        } else {
-            (NAMES, LABELS, self.hud.values())
-        };
-        for (i, v) in values.into_iter().enumerate() {
-            let r = row(p, i, names.len());
-            let selected = self.hud_row == i;
-            let (en, ru) = labels[i];
-            let y = r.y + r.h * 0.5 + 5.;
-            c.rounded(
-                r,
-                4.,
-                if selected {
-                    WHITE.with_alpha(0.19)
-                } else if r.contains(self.keys.cursor) {
-                    WHITE.with_alpha(0.12)
-                } else {
-                    WHITE.with_alpha(0.04)
-                },
-            );
-            text(
-                c,
-                &fit(c, tr(en, ru), r.w - 92., 16),
-                r.x + 9.,
-                y,
-                16,
-                WHITE,
-            );
-            if !self.plates_page
-                && !matches!(
-                    names[i],
-                    "cl_showchat"
-                        | "cl_unpredicted_shadow"
-                        | "cl_unpredicted_shadow_alpha"
-                        | "cl_motd_time"
-                        | "cl_freezebars_alpha_inside_freeze"
-                )
-            {
-                let x = r.x + r.w - 42.;
-                let mid = r.y + r.h * 0.5;
-                let half = (r.h * 0.40).min(10.);
-                ui::checkbox(c, vec2(x, mid), half, v != 0);
-                continue;
-            }
-            let numeric;
-            let value = match (names[i], v) {
-                ("cl_unpredicted_shadow", 1) => tr("Self", "Своя"),
-                ("cl_unpredicted_shadow", 2) => tr("Others", "Чужие"),
-                ("cl_unpredicted_shadow", 3) => tr("All", "Все"),
-                (
-                    "cl_unpredicted_shadow_alpha"
-                    | "cl_motd_time"
-                    | "cl_freezebars_alpha_inside_freeze",
-                    _,
-                ) => {
-                    numeric = v.to_string();
-                    &numeric
-                }
-                ("cl_show_direction" | "cl_video_show_direction", 1) => tr("Others", "Чужие"),
-                ("cl_show_direction" | "cl_video_show_direction", 2) => tr("All", "Все"),
-                ("cl_show_direction" | "cl_video_show_direction", 3) => tr("Self", "Свои"),
-                ("cl_show_hook_coll_own" | "cl_show_hook_coll_other", 1) => tr("Key", "Клав."),
-                ("cl_show_hook_coll_own" | "cl_show_hook_coll_other", 2) => tr("Always", "Всегда"),
-                ("cl_nameplates_strong", 2) => tr("With ID", "С ID"),
-                (name, _)
-                    if name.ends_with("_size")
-                        || name.ends_with("_offset")
-                        || matches!(name, "cl_hook_coll_size_other" | "cl_hook_coll_alpha") =>
-                {
-                    numeric = v.to_string();
-                    &numeric
-                }
-                (_, v) => match v {
-                    0 => tr("Off", "Выкл"),
-                    1 => tr("On", "Вкл"),
-                    _ => tr("Large", "Полный"),
-                },
-            };
-            if self.plates_page {
-                center(c, "‹", r.x + r.w - 84., y, 20, WHITE);
-                center(c, "›", r.x + r.w - 9., y, 20, WHITE);
-            }
-            center(
-                c,
-                value,
-                r.x + r.w - 42.,
-                y,
-                15,
-                if v == 0 { MUTED } else { WHITE },
-            );
-        }
-        text(
-            c,
-            names[self.hud_row],
-            p.x + 21.,
-            p.y + p.h - 20.,
-            15,
-            MUTED,
-        );
-        text(
-            c,
-            if self.plates_page {
-                tr("← →   Adjust", "← →   Изменить")
-            } else {
-                tr("Enter  Change", "Enter  Изменить")
-            },
-            p.x + p.w - 166.,
-            p.y + p.h - 20.,
-            16,
-            WHITE,
-        );
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn plate_ranges_bindings_and_panel() -> Result<()> {
+    fn plate_ranges_and_bindings() -> Result<()> {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
         a.command("cl_nameplates_size -50")?;
         a.command("cl_hook_coll_tip_color 0xfe11aa77")?;
@@ -565,19 +294,6 @@ mod tests {
         assert_eq!(copy.plates.cl_nameplates_size, -50);
         a.command("toggle cl_nameplates_size -50 85")?;
         assert_eq!(a.hud.plates.cl_nameplates_size, 85);
-        a.keys.hud_open = true;
-        for key in [
-            KeyCode::F3,
-            KeyCode::ArrowDown,
-            KeyCode::ArrowDown,
-            KeyCode::ArrowLeft,
-        ] {
-            a.keys.press(key, false, None);
-            a.hud_input();
-            a.keys.release_key(key);
-        }
-        assert!(a.plates_page);
-        assert_eq!(a.hud.plates.cl_nameplates_size, 80);
         Ok(())
     }
     #[test]

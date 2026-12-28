@@ -457,6 +457,7 @@ pub fn render_demo(
                 [app.levels.ambient, map_game],
                 true,
             );
+            let race_sounds = audio::race_sounds(app.active_client());
             let samples = mixer.tick(
                 center,
                 app.client
@@ -464,7 +465,7 @@ pub fn render_demo(
                     .unwrap()
                     .sounds
                     .drain(..)
-                    .filter(|s| app.options.sound(s.id)),
+                    .filter(|s| app.options.sound(s, race_sounds)),
                 ambient,
             );
             for sample in &samples[..2 * timeline.samples(tick)] {

@@ -225,9 +225,6 @@ impl Canvas {
         frame.tiles.clear();
         self.clear_background(Color::from_hex(0x122644));
     }
-    pub fn present(&mut self) -> Result<()> {
-        self.gpu.present(self.frame.get_mut(), self.size)
-    }
     pub fn hud_scale(&self, percent: i32) -> f32 {
         (percent as f32 * 0.01 * (self.size.y / 800.).max(1.))
             .min(self.size.x / 710.)
@@ -463,6 +460,15 @@ impl Canvas {
         for i in 0..n {
             self.draw_triangle(p, point(i), point(i + 1), c);
         }
+    }
+    pub(super) fn ime_area(&self, x: f32, baseline: f32, font: u16) -> (i32, i32, u32) {
+        let h = f32::from(font);
+        let p = vec2(x, baseline - h * 0.85) * self.scale.get() + self.offset.get();
+        (
+            p.x.round() as i32,
+            p.y.round() as i32,
+            (h * self.scale.get()).ceil() as u32,
+        )
     }
     pub fn visible_input<'a>(
         &self,

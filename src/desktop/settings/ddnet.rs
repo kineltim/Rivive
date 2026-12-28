@@ -3,40 +3,60 @@ use appearance::{check, small_button};
 
 impl App {
     pub(super) fn ddnet_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
-        if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 && self.commit_profile() {
-            self.settings.sub = 1;
-            self.keys.reset();
-        } else if self.keys.pressed(KeyCode::PageUp) && self.settings.page == 0 {
-            self.settings.sub = 0;
-        }
-        if self.settings.sub == 1 {
-            self.option_page(r, m, 8);
-            return;
-        }
         let c = &r.canvas;
         let tr = language(self.locale);
-        let w = (right - left - 24.) / 2.;
-        let x = right - w;
         let click = self.keys.clicked();
-        let join = Rect::new(x, 523., w, 24.);
-        let map = Rect::new(left + 120., 538., w - 198., 24.);
         if self.settings.field.is_some() && (self.keys.enter() || click) && !self.commit_profile() {
             return;
         }
-        let mut items = rows(self, 8, 0);
-        items.extend(rows(self, 6, 0));
+        let items = rows(self, 8, 0);
+        let camera = [
+            "zoom",
+            "cl_smooth_zoom_time",
+            "cl_limit_max_zoom_level",
+            "cl_spec_auto_sync",
+            "cl_smooth_spectating_time",
+            "cl_multiview_sensitivity",
+            "cl_multiview_zoom_smoothness",
+        ];
+        let prediction_rows = [
+            "cl_predict",
+            "cl_predict_dummy",
+            "cl_sub_tick_aiming",
+            "cl_antiping_gunfire",
+            "cl_antiping_preinput",
+            "cl_antiping_smooth",
+            "cl_antiping_limit",
+            "cl_antiping_percent",
+            "cl_predict_freeze",
+        ];
+        let mut area = Rect::new(left, 64., right - left, 620.);
+        let offset = self
+            .settings
+            .content
+            .update(c, &self.keys, m, &mut area, 938. - 64., 120.);
+        c.menu_clip(Some(area));
+        let m = if area.contains(m) {
+            m
+        } else {
+            Vec2::splat(-2000.)
+        };
+        let w = (area.w - 24.) / 2.;
+        let x = left + w + 24.;
+        let join = Rect::new(x, 847. - offset, w, 24.);
+        let map = Rect::new(left + 120., 862. - offset, w - 198., 24.);
         for (x, y, label) in [
             (left, 91., tr("Demo", "Демо")),
             (x, 91., tr("Ghost", "Призрак")),
-            (left, 223., tr("Gameplay", "Игра")),
-            (left, 451., tr("Background", "Фон")),
-            (x, 451., tr("Miscellaneous", "Разное")),
+            (left, 319., tr("Gameplay", "Игра")),
+            (left, 775., tr("Background", "Фон")),
+            (x, 775., tr("Miscellaneous", "Разное")),
         ] {
-            c.outlined(label, x, y, 24, WHITE);
+            c.outlined(label, x, y - offset, 24, WHITE);
         }
         let row = |a: &mut App, key: &str, x, y, w, label: &str| {
             let item = items.iter().find(|row| row.key == key).unwrap();
-            a.appearance_row(c, m, item, Rect::new(x, y, w, 24.), label);
+            a.appearance_row(c, m, item, Rect::new(x, y - offset, w, 24.), label);
         };
         row(
             self,
@@ -115,7 +135,7 @@ impl App {
             self,
             "cl_overlay_entities",
             left,
-            238.,
+            334.,
             w,
             tr("Overlay entities", "Игровые тайлы"),
         );
@@ -123,7 +143,7 @@ impl App {
             self,
             "cl_text_entities",
             left,
-            262.,
+            358.,
             w / 2.,
             tr("Show text entities", "Подписи тайлов"),
         );
@@ -132,16 +152,16 @@ impl App {
                 self,
                 "cl_text_entities_size",
                 left + w / 2.,
-                262.,
+                358.,
                 w / 2.,
                 tr("Size", "Размер"),
             );
         }
         for (mode, y, label) in [
-            (1, 286., tr("Show others", "Показать других")),
+            (1, 382., tr("Show others", "Показать других")),
             (
                 2,
-                310.,
+                406.,
                 tr(
                     "Show others (own team only)",
                     "Показывать только свою команду",
@@ -149,7 +169,7 @@ impl App {
             ),
         ] {
             let active = self.keys.camera.cl_show_others == mode;
-            let b = Rect::new(left, y, if mode == 1 { w / 2. } else { w }, 24.);
+            let b = Rect::new(left, y - offset, if mode == 1 { w / 2. } else { w }, 24.);
             check(c, b, label, active, b.contains(m));
             if b.contains(m) && click {
                 self.set_row("cl_show_others", if active { 0 } else { mode });
@@ -159,7 +179,7 @@ impl App {
             self,
             "cl_show_others_alpha",
             left + w / 2.,
-            286.,
+            382.,
             w / 2.,
             tr("Opacity", "Видимость"),
         );
@@ -167,7 +187,7 @@ impl App {
             self,
             "cl_showquads",
             left,
-            334.,
+            430.,
             w,
             tr(
                 "Show background quads",
@@ -178,7 +198,7 @@ impl App {
             self,
             "cl_default_zoom",
             left,
-            358.,
+            454.,
             w,
             tr("Default zoom", "Масштаб камеры"),
         );
@@ -186,7 +206,7 @@ impl App {
             self,
             "cl_prediction_margin",
             x,
-            238.,
+            334.,
             w,
             tr("Prediction margin", "Запас предсказания"),
         );
@@ -194,14 +214,14 @@ impl App {
             self,
             "cl_predict_events",
             x,
-            262.,
+            358.,
             w,
             tr(
                 "Predict events (experimental)",
                 "Предсказывать события (экспериментально)",
             ),
         );
-        row(self, "cl_antiping", x, 286., w, "AntiPing");
+        row(self, "cl_antiping", x, 382., w, "AntiPing");
         let prediction = self.config.prediction_options;
         if prediction.get("cl_antiping") == Some(1) {
             let mode = prediction.get("cl_antiping_players").unwrap();
@@ -211,19 +231,20 @@ impl App {
                     "Предсказывать других игроков",
                 ),
                 x,
-                328.,
+                424. - offset,
                 16,
                 WHITE,
             );
+            let predict = self.locale.in_context("AntiPing: predict other players");
             for (i, label) in [
-                tr("Off", "Выкл."),
-                tr("All", "Всех"),
-                tr("Interact", "При контакте"),
+                predict("Off", "Выкл."),
+                predict("All", "Всех"),
+                predict("Interact", "При контакте"),
             ]
             .into_iter()
             .enumerate()
             {
-                let b = Rect::new(x + i as f32 * w / 3., 334., w / 3., 24.);
+                let b = Rect::new(x + i as f32 * w / 3., 430. - offset, w / 3., 24.);
                 if small_button(c, b, label, m) && click {
                     self.set_row("cl_antiping_players", i as i32);
                 }
@@ -231,9 +252,9 @@ impl App {
                     c.rounded(b, 5., WHITE.with_alpha(0.25));
                 }
             }
-            let mut y = 358.;
+            let mut y = 454.;
             if mode >= 2 {
-                let b = Rect::new(x, y, w, 24.);
+                let b = Rect::new(x, y - offset, w, 24.);
                 check(
                     c,
                     b,
@@ -276,7 +297,7 @@ impl App {
             self,
             "cl_background_color",
             left,
-            466.,
+            790.,
             w,
             tr("Regular background color", "Цвет обычного фона"),
         );
@@ -284,14 +305,14 @@ impl App {
             self,
             "cl_background_entities_color",
             left,
-            502.,
+            826.,
             w,
             tr("Entities background color", "Цвет фона игровых тайлов"),
         );
-        c.outlined(tr("Map", "Карта"), left, 556., 16, WHITE);
+        c.outlined(tr("Map", "Карта"), left, 880. - offset, 16, WHITE);
         if small_button(
             c,
-            Rect::new(x, 466., w, 24.),
+            Rect::new(x, 790. - offset, w, 24.),
             tr(
                 "New random timeout code",
                 "Новый случайный код восстановления",
@@ -302,12 +323,25 @@ impl App {
         {
             self.settings.error = e.to_string();
         }
-        c.outlined(tr("Run on join", "При входе"), x, 515., 16, WHITE);
+        c.outlined(tr("Run on join", "При входе"), x, 839. - offset, 16, WHITE);
+        if self.settings.field == Some(3) {
+            let step = isize::from(self.keys.pressed(KeyCode::ArrowDown))
+                - isize::from(self.keys.pressed(KeyCode::ArrowUp));
+            if step != 0 {
+                self.entity_background.cycle(
+                    self.config.maps.as_deref(),
+                    &mut self.settings.draft,
+                    step,
+                );
+                self.selected = true;
+            }
+        }
         for (i, b, value, limit) in [
             (2, join, &self.config.join.run_on_join, 99),
             (3, map, &self.entity_background.name, 500),
         ] {
             if click && b.contains(m) {
+                self.keys.ime_prompt_changed();
                 self.settings.field = Some(i);
                 self.settings.draft.clone_from(value);
                 self.selected = true;
@@ -326,22 +360,55 @@ impl App {
                 value
             };
             c.rounded(b, 4., WHITE.with_alpha(if active { 0.65 } else { 0.5 }));
-            c.outlined(&fit(c, line, b.w - 8., 16), b.x + 4., b.y + 17., 16, WHITE);
+            if !active
+                || !self.keys.draw_ime_tail(
+                    c,
+                    line,
+                    self.selected,
+                    (b.x + 4., b.y + 17., b.w - 8.),
+                    16,
+                )
+            {
+                let shown = if active {
+                    let (shown, width) = c.visible_input(line, line.len(), 16, b.w - 9.);
+                    if self.selected {
+                        c.draw_rectangle(b.x + 4., b.y + 2., width, 20., BLUE);
+                    } else {
+                        c.draw_rectangle(b.x + 4. + width, b.y + 3., 1., 18., WHITE);
+                    }
+                    shown.to_owned()
+                } else {
+                    fit(c, line, b.w - 8., 16)
+                };
+                c.outlined(&shown, b.x + 4., b.y + 17., 16, WHITE);
+            }
         }
-        if small_button(c, Rect::new(left + w - 72., 538., 32., 24.), "\u{f01e}", m) && click {
+        if small_button(
+            c,
+            Rect::new(left + w - 72., 862. - offset, 32., 24.),
+            "\u{f01e}",
+            m,
+        ) && click
+        {
             let name = self.entity_background.name.clone();
             if let Err(e) = self.entity_background.select(&name) {
                 self.settings.error = e.to_string();
             }
         }
-        if small_button(c, Rect::new(left + w - 32., 538., 32., 24.), "\u{f07b}", m) && click {
+        if small_button(
+            c,
+            Rect::new(left + w - 32., 862. - offset, 32., 24.),
+            "\u{f07b}",
+            m,
+        ) && click
+        {
             self.settings.error = editor::directory()
                 .and_then(files::directory)
                 .err()
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
-        let b = Rect::new(left, 566., w, 24.);
+        let b = Rect::new(left, 890. - offset, w, 24.);
         let current = self.entity_background.name == "%current%";
         check(
             c,
@@ -362,12 +429,38 @@ impl App {
             self,
             "cl_background_show_tiles_layers",
             left,
-            590.,
+            914.,
             w,
             tr(
                 "Show tiles layers from BG map",
                 "Показать тайлы фоновой карты",
             ),
         );
+        for (x, y, group) in [
+            (left, 478., camera.as_slice()),
+            (x, 526., prediction_rows.as_slice()),
+            (
+                x,
+                202.,
+                &[
+                    "cl_race_ghost_strict_map",
+                    "cl_race_ghost_server_control",
+                    "gh_sort",
+                    "gh_sort_order",
+                ][..],
+            ),
+        ] {
+            for (i, &key) in group.iter().enumerate() {
+                let item = items.iter().find(|row| row.key == key).unwrap();
+                self.appearance_row(
+                    c,
+                    m,
+                    item,
+                    Rect::new(x, y + 24. * i as f32 - offset, w, 24.),
+                    item.label,
+                );
+            }
+        }
+        c.menu_clip(None);
     }
 }

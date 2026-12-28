@@ -173,9 +173,7 @@ pub struct Groups {
     pub regions: Exclusions,
     pub types: Exclusions,
     pub active: Option<String>,
-    pub open: bool,
-    pub offsets: [usize; 3],
-    pub inline_offsets: [usize; 3],
+    pub inline_offsets: [Region; 3],
     pub show_types: bool,
     pub rows: [Vec<Row>; 3],
     masked: [BTreeSet<String>; 2],
@@ -268,21 +266,6 @@ impl Groups {
             e.group = group;
         }
     }
-    pub fn reset(&mut self) {
-        self.hidden.clear();
-        self.regions.clear();
-        self.types.clear();
-        self.active = None;
-        self.offsets = [0; 3];
-        self.inline_offsets = [0; 3];
-    }
-    pub fn filtered(&self) -> bool {
-        self.active.is_some()
-            || !self.hidden.is_empty()
-            || [&self.types, &self.regions]
-                .iter()
-                .any(|m| m.get(self.scope()).is_some_and(|v| !v.is_empty()))
-    }
     fn selected(&self, id: &str) -> bool {
         self.active
             .as_deref()
@@ -312,17 +295,6 @@ impl Groups {
                 map.insert(scope, values);
             }
         }
-    }
-    pub fn only(&mut self, col: usize, key: &str) {
-        let mut values: BTreeSet<_> = self.rows[col]
-            .iter()
-            .filter(|r| r.key != key)
-            .map(|r| r.key.clone())
-            .collect();
-        if !self.excluded(col, key) && values.iter().all(|s| self.excluded(col, s)) {
-            values.clear();
-        }
-        self.replace_exclusions(col, values);
     }
     // The compact DDNet filters operate on the currently selectable items.
     // Other communities may expose additional countries and game types later.
@@ -359,21 +331,6 @@ impl Groups {
             values.insert(key.into());
         }
         self.replace_exclusions(col, values);
-    }
-    pub fn toggle(&mut self, col: usize, key: &str) -> Result<()> {
-        let mut values = if col == 0 {
-            self.hidden.clone()
-        } else {
-            self.masked[col - 1].clone()
-        };
-        if !values.remove(key) {
-            update(&mut values, key.into(), true)?;
-        }
-        if self.rows[col].iter().all(|r| values.contains(&r.key)) {
-            values.clear();
-        }
-        self.replace_exclusions(col, values);
-        Ok(())
     }
     pub fn change(
         &mut self,
@@ -432,7 +389,11 @@ impl Groups {
         Ok(())
     }
     pub fn load(&mut self, v: &Value) {
-        self.reset();
+        self.hidden.clear();
+        self.regions.clear();
+        self.types.clear();
+        self.active = None;
+        self.inline_offsets = Default::default();
         self.favorites.clear();
         let data = &v["browser_groups"];
         if !data["favorites"].is_array() {
@@ -700,6 +661,7 @@ mod tests {
     }
     #[test]
     fn favorite_tabs_independent_domains_and_lan() {
+        use winit::event::MouseButton;
         let mut b = sample();
         b.groups
             .change(true, "excluded_country", "all".into(), Some("643".into()))
@@ -716,13 +678,13 @@ mod tests {
         b.groups.active = Some("ddnet".into());
         b.search();
         assert_eq!(b.filtered, [0]);
-        b.groups.toggle(2, "Race").unwrap();
+        b.groups.filter_click(2, "Race", MouseButton::Right);
         b.search();
         assert_eq!(b.filtered, [0, 1]);
-        b.groups.only(1, "EUR");
+        b.groups.filter_click(1, "EUR", MouseButton::Left);
         b.search();
         assert_eq!(b.filtered, [1]);
-        b.groups.only(1, "EUR");
+        b.groups.filter_click(1, "EUR", MouseButton::Left);
         b.search();
         assert_eq!(b.filtered, [0, 1]);
         b.lan = true;
@@ -732,7 +694,8 @@ mod tests {
         b.groups.active = None;
         b.search();
         assert_eq!(b.filtered, [2, 4, 5]);
-        b.groups.only(0, "another");
+        b.groups.filter_click(0, "another", MouseButton::Middle);
+        b.groups.filter_click(0, "another", MouseButton::Left);
         b.search();
         assert_eq!(b.filtered, [3]);
         b.reset_filters();
@@ -741,18 +704,19 @@ mod tests {
     #[test]
     fn delayed_directory_keeps_selection_and_roster() {
         let mut b = sample();
-        b.selected = 3;
-        b.details = Some(2);
+        b.selected = Some(3);
+        b.select_toolbox(1);
+        b.pages.side_scroll.jump(60.);
         let (tx, rx) = mpsc::channel();
         b.groups.pending = Some(rx);
         b.groups.hidden.insert("ddnet".into());
         tx.send(Directory::parse(&directory())).unwrap();
         b.poll();
-        assert_eq!(b.filtered[b.selected], 3);
-        assert_eq!(b.details, Some(2));
+        assert_eq!(b.selected_id(), Some(3));
+        assert_eq!(b.pages.side_scroll.offset, 60.);
         b.groups.hidden.insert("another".into());
         b.search_preserving_selection();
-        assert_eq!(b.details, None);
+        assert_eq!(b.pages.side_scroll.offset, 0.);
     }
     #[test]
     fn pins_reorder_evict_and_roundtrip() {

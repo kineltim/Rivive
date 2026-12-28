@@ -2,16 +2,6 @@ use super::*;
 
 impl App {
     pub(super) fn general_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
-        if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 {
-            self.settings.sub = 1;
-            self.keys.reset();
-        } else if self.keys.pressed(KeyCode::PageUp) && self.settings.page == 0 {
-            self.settings.sub = 0;
-        }
-        if self.settings.sub == 1 {
-            self.option_page(r, m, 1);
-            return;
-        }
         let c = &r.canvas;
         let tr = language(self.locale);
         let w = (right - left - 24.) / 2.;
@@ -85,7 +75,8 @@ impl App {
         {
             self.set_row("cl_refresh_rate", if saving { 0 } else { 480 });
         }
-        self.theme_list(c, m, Rect::new(left, 426., w, 138.));
+        let themes = Rect::new(left, 426., w, 138.);
+        self.theme_list(c, m, themes);
         for (i, label) in [
             tr("Settings file", "Файл настроек"),
             tr("Saves file", "Сохранения"),
@@ -113,6 +104,96 @@ impl App {
                 };
                 self.settings.error = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
+        }
+        let client = [
+            "cl_streamer_mode",
+            "cl_discord_presence",
+            "cl_shownotifications",
+            "cl_save_settings",
+            "cl_show_start_menu_images",
+            "console_enable_colors",
+            "ui_colorize_gametype",
+            "ui_close_window_after_changing_setting",
+            "gfx_backgroundrender",
+            "cl_refresh_rate_inactive",
+        ];
+        let groups: &[(&str, &[&str])] = &[
+            (
+                tr("Demo", "Демо"),
+                &[
+                    "cl_auto_demo_on_connect",
+                    "cl_demo_keyboard_shortcuts",
+                    "cl_demo_show_pause",
+                    "cl_demo_show_speed",
+                    "cl_video_pausewithdemo",
+                ],
+            ),
+            (
+                tr("Menu", "Меню"),
+                &[
+                    "cl_rotation_radius",
+                    "cl_rotation_speed",
+                    "cl_camera_speed",
+                    "ui_smooth_scroll_time",
+                    "cl_confirm_disconnect_time",
+                    "cl_confirm_quit_time",
+                ],
+            ),
+            (
+                tr("Network", "Сеть"),
+                &[
+                    "cl_reconnect_full",
+                    "cl_reconnect_timeout",
+                    "conn_timeout",
+                    "conn_resend_requests_per_second",
+                    "cl_port",
+                    "cl_dummy_port",
+                    "cl_contact_port",
+                    "cl_map_download_connect_timeout_ms",
+                    "cl_map_download_low_speed_limit",
+                    "cl_map_download_low_speed_time",
+                    "dbg_http",
+                ],
+            ),
+            (
+                tr("Editor", "Редактор"),
+                &[
+                    "ed_autosave_interval",
+                    "ed_autosave_max",
+                    "ed_auto_map_reload",
+                    "cl_editor_max_history",
+                    "ed_smooth_zoom_time",
+                    "ed_limit_max_zoom_level",
+                    "ed_zoom_target",
+                    "ed_showkeys",
+                    "ed_layer_selector",
+                    "ed_show_ingame_entities",
+                    "cl_text_entities_editor",
+                    "ed_align_quads",
+                    "ed_show_quads_rect",
+                ],
+            ),
+        ];
+        let mut area = Rect::new(right - w, 64., w, 620.);
+        let total = 606.
+            + groups
+                .iter()
+                .map(|(_, keys)| 48. + keys.len() as f32 * 24.)
+                .sum::<f32>();
+        let offset = self
+            .settings
+            .content
+            .update(c, &self.keys, m, &mut area, total, 120.);
+        let m = if area.contains(m) {
+            m
+        } else {
+            Vec2::splat(-2000.)
+        };
+        c.menu_clip(Some(area));
+        let rect = |y, h| Rect::new(area.x, y - offset, area.w, h);
+        for (i, key) in client.iter().enumerate() {
+            let item = row(key);
+            self.appearance_row(c, m, item, rect(64. + 24. * i as f32, 24.), item.label);
         }
         for (i, (key, label, limit, title)) in [
             (
@@ -156,17 +237,22 @@ impl App {
         .enumerate()
         {
             let y = 334. + i as f32 * 84.;
-            self.appearance_row(c, m, row(key), Rect::new(right - w, y, w, 24.), label);
+            self.appearance_row(c, m, row(key), rect(y, 24.), label);
             let value = &self.settings.values[key];
             if value.as_bool() == Some(true) || value.as_i64() == Some(1) {
-                self.appearance_row(
-                    c,
-                    m,
-                    row(limit),
-                    Rect::new(right - w, y + 24., w, 48.),
-                    title,
-                );
+                self.appearance_row(c, m, row(limit), rect(y + 24., 48.), title);
             }
         }
+        let mut y = 670.;
+        for &(heading, keys) in groups {
+            c.outlined(heading, area.x, y + 32. - offset, 24, WHITE);
+            y += 48.;
+            for key in keys {
+                let item = row(key);
+                self.appearance_row(c, m, item, rect(y, 24.), item.label);
+                y += 24.;
+            }
+        }
+        c.menu_clip(None);
     }
 }

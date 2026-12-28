@@ -10,7 +10,6 @@ pub(super) enum Request {
     Restart,
     SwitchServer { locked: bool },
     Demos,
-    Editor,
 }
 
 fn due(minutes: i32, seconds: u32) -> bool {
@@ -29,8 +28,9 @@ impl App {
         }
         self.address = address;
         self.browser.cancel_probes();
-        self.browser.close_tools();
-        self.browser.input = 0;
+        self.browser.clear_focus();
+        self.browser.host.clone_from(&self.address);
+        self.browser.match_host();
         self.browsing = false;
         self.selected = false;
         self.error.clear();
@@ -99,12 +99,6 @@ impl App {
                     self.disconnect();
                     self.library = Some(library::Library::open());
                 }
-                Request::Editor => {
-                    self.disconnect();
-                    if let Err(e) = self.editor_command("editor", "") {
-                        self.error = e.to_string();
-                    }
-                }
                 Request::Dummy => {
                     self.keys.game_menu = false;
                     if self.dummy.is_some()
@@ -128,7 +122,6 @@ impl App {
             Request::Disconnect | Request::Dummy => tr("Disconnect", "Отключение"),
             Request::SwitchServer { .. } => tr("Change server", "Смена сервера"),
             Request::Demos => tr("Demos", "Демо"),
-            Request::Editor => tr("Editor", "Редактор"),
         };
         let question = match action {
             Request::Quit => tr(
@@ -143,10 +136,6 @@ impl App {
             Request::Dummy => tr("Disconnect Dummy?", "Отключить Dummy?"),
             Request::SwitchServer { .. } => tr("Change server?", "Сменить сервер?"),
             Request::Demos => tr("Disconnect and open demos?", "Отключиться и открыть демо?"),
-            Request::Editor => tr(
-                "Disconnect and open editor?",
-                "Отключиться и открыть редактор?",
-            ),
         };
         let m = c.menu_layout(self.keys.cursor);
         dialog::frame(

@@ -76,7 +76,6 @@ pub(super) struct Practice {
     error: String,
     options: local::Options,
     backups: bool,
-    confirm: Option<usize>,
 }
 impl Practice {
     pub fn new(app: &App, play: bool) -> Self {
@@ -158,7 +157,6 @@ impl Practice {
             .collect();
         self.row = 0;
         self.offset = 0;
-        self.confirm = None;
     }
     fn update(&mut self, c: &Canvas) {
         let index = self.indices.get(self.row).copied();
@@ -190,7 +188,6 @@ impl Practice {
             }
         }
         if self.requested != index {
-            self.confirm = None;
             self.preview = None;
             self.error.clear();
             if self.loading.is_none() {
@@ -247,11 +244,13 @@ impl Practice {
             false,
         ) || k.pressed(KeyCode::Escape)
         {
-            app.local = None;
+            if app.client.is_none() {
+                app.local = None;
+            }
             app.error.clear();
             return false;
         }
-        if app.local.is_some() {
+        if app.local.is_some() && app.client.is_none() {
             center(
                 c,
                 tr("Starting local server…", "Запуск локального сервера…"),
@@ -296,14 +295,16 @@ impl Practice {
         } else {
             &self.query
         };
-        text(
-            c,
-            &fit(c, query, 360., 19),
-            98.,
-            160.,
-            19,
-            if self.query.is_empty() { MUTED } else { WHITE },
-        );
+        if !k.draw_ime_tail(c, &self.query, self.selected, (98., 160., 360.), 19) {
+            text(
+                c,
+                &fit(c, query, 360., 19),
+                98.,
+                160.,
+                19,
+                if self.query.is_empty() { MUTED } else { WHITE },
+            );
+        }
         let count = self.indices.len();
         let delta = i32::from(k.pressed(KeyCode::ArrowDown))
             - i32::from(k.pressed(KeyCode::ArrowUp))
@@ -418,19 +419,6 @@ impl Practice {
                 tr("Open in the map editor", "Открыть в редакторе карт")
             };
             center(c, info, 721., 457., 20, MINT);
-            if app.editor.as_ref().is_some_and(|e| e.unsaved()) {
-                center(
-                    c,
-                    tr(
-                        "Current map has unsaved changes",
-                        "На текущей карте есть изменения",
-                    ),
-                    721.,
-                    510.,
-                    18,
-                    PINK,
-                );
-            }
         } else if count > 0 && !picking {
             for (y, option, label) in [
                 (415., &mut self.options.solo, tr("Solo mode", "Режим соло")),
@@ -456,9 +444,7 @@ impl Practice {
                 }
             }
         }
-        let edit = if self.confirm.is_some() {
-            tr("Discard and open", "Сбросить и открыть")
-        } else if self.backups {
+        let edit = if self.backups {
             tr("Restore", "Восстановить")
         } else {
             tr("Edit", "В редактор")
@@ -480,33 +466,27 @@ impl Practice {
                 || picking && k.enter())
         {
             let id = self.indices[self.row];
-            if self.confirm != Some(id) && app.editor.as_ref().is_some_and(|e| e.unsaved()) {
-                self.confirm = Some(id);
+            let preview = self.preview.take().unwrap();
+            let entry = &self.entries[id];
+            let result = if self.backups {
+                editor::backups::recover_document(preview.doc, entry.name.clone())
             } else {
-                let preview = self.preview.take().unwrap();
-                let entry = &self.entries[id];
-                let result = if self.backups {
-                    editor::backups::recover_document(preview.doc, entry.name.clone())
-                } else {
-                    editor::Editor::from_preview(
-                        preview.doc,
-                        &entry.name,
-                        preview.digest.filter(|_| entry.edited),
-                    )
-                };
-                match result {
-                    Ok(editor) => {
-                        app.editor = Some(editor);
-                        app.keys.reset();
-                        app.browsing = false;
-                        app.error.clear();
-                        return false;
-                    }
-                    Err(e) => {
-                        app.error = e.to_string();
-                        self.requested = None;
-                        return true;
-                    }
+                editor::Editor::from_preview(
+                    preview.doc,
+                    &entry.name,
+                    preview.digest.filter(|_| entry.edited),
+                )
+            };
+            match result {
+                Ok(editor) => {
+                    app.open_tab(editor);
+                    app.error.clear();
+                    return false;
+                }
+                Err(e) => {
+                    app.error = e.to_string();
+                    self.requested = None;
+                    return true;
                 }
             }
         } else if ready

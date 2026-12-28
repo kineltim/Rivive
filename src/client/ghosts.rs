@@ -243,6 +243,7 @@ impl Client {
         };
         let Some((id, c)) = s
             .local_id()
+            .filter(|_| self.ghost.manual || (!s.spectating() && s.spectator_view().is_none()))
             .and_then(|id| s.get(CHARACTER, id).map(|c| (id, c)))
         else {
             self.ghost.reset_run();
@@ -260,7 +261,12 @@ impl Client {
                 .get(6, 0)
                 .filter(|g| self.config.ghost_server_control && g[1] & 8 != 0)
                 .and_then(|g| g[3].checked_neg());
-            let start = self.ghost.start.detect(map, [x, y], s.tick, server);
+            let rule = self.start_rule(s, map, id);
+            if rule == race_demo::StartRule::Disabled {
+                self.ghost.reset_run();
+                return;
+            }
+            let start = self.ghost.start.detect(map, [x, y], s.tick, server, rule);
             if let Some(start) = start
                 && let Ok(sha) = self.ghost_hash()
             {

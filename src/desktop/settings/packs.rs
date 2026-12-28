@@ -123,8 +123,7 @@ pub struct Packs {
     pending: [Option<image::RgbaImage>; 6],
     choices: Vec<String>,
     tab: usize,
-    scroll: f32,
-    grab: Option<f32>,
+    scroll: Scroll,
     previews: std::collections::HashMap<String, Option<canvas::Texture>>,
     queries: [String; 6],
 }
@@ -135,8 +134,7 @@ impl Default for Packs {
             pending: Default::default(),
             choices: vec![],
             tab: 0,
-            scroll: 0.,
-            grab: None,
+            scroll: Scroll::default(),
             previews: Default::default(),
             queries: Default::default(),
         }
@@ -229,8 +227,7 @@ impl Packs {
         self.choices
             .sort_by_cached_key(|n| (n.to_lowercase(), n.clone()));
         self.choices.dedup();
-        self.scroll = 0.;
-        self.grab = None;
+        self.scroll = Scroll::default();
         self.previews.clear();
     }
 }
@@ -314,7 +311,7 @@ impl Renderer {
         }
         k.edit(filter, 48, &mut a.selected);
         if old != *filter {
-            packs.scroll = 0.;
+            packs.scroll.jump(0.);
         }
         c.outlined("\u{f002}", left + 2., 677., 12, WHITE);
         c.rounded_corners(
@@ -336,7 +333,9 @@ impl Renderer {
             filter.as_str()
         };
         let tint = WHITE.with_alpha(if filter.is_empty() { 0.75 } else { 1. });
-        c.outlined(&fit(c, hint, 207., 17), left + 26., 678., 17, tint);
+        if !k.draw_ime_tail(c, filter, a.selected, (left + 26., 678., 207.), 17) {
+            c.outlined(&fit(c, hint, 207., 17), left + 26., 678., 17, tint);
+        }
         let query = filter.to_lowercase();
         let names: Vec<_> = packs
             .choices
@@ -348,36 +347,10 @@ impl Renderer {
         let columns = ((right - left) / 192.).floor().max(1.) as usize;
         let total = names.len().div_ceil(columns) as f32 * row;
         let mut grid = Rect::new(left, 100.8, right - left, 547.2);
-        if total > grid.h {
-            let max = total - grid.h;
-            let page =
-                i32::from(k.pressed(KeyCode::PageDown)) - i32::from(k.pressed(KeyCode::PageUp));
-            packs.scroll = (packs.scroll - k.wheel * row + page as f32 * grid.h).clamp(0., max);
-            grid.w -= 24.;
-            let rail = Rect::new(right - 18., 106., 12., grid.h - 12.);
-            let h = (rail.h * grid.h / total).max(18.);
-            let y = rail.y + (rail.h - h) * packs.scroll / max;
-            if !k.left_down() {
-                packs.grab = None;
-            }
-            if k.clicked() && rail.contains(m) {
-                packs.grab = Some(if (y..=y + h).contains(&m.y) {
-                    m.y - y
-                } else {
-                    h / 2.
-                });
-            }
-            if let Some(grab) = packs.grab {
-                packs.scroll = max * ((m.y - rail.y - grab) / (rail.h - h)).clamp(0., 1.);
-            }
-            c.rounded(rail, 6., WHITE.with_alpha(0.25));
-            c.rounded(Rect::new(rail.x, y, rail.w, h), 6., WHITE.with_alpha(0.6));
-        } else {
-            packs.scroll = 0.;
-        }
+        let offset = packs.scroll.update(c, k, m, &mut grid, total, row);
         let width = grid.w / columns as f32;
-        let start = (packs.scroll / row).floor() as usize * columns;
-        let end = ((packs.scroll + grid.h) / row).ceil() as usize * columns;
+        let start = (offset / row).floor() as usize * columns;
+        let end = ((offset + grid.h) / row).ceil() as usize * columns;
         let visible = &names[start..end.min(names.len())];
         packs.previews.retain(|name, _| visible.contains(&name));
         c.menu_clip(Some(grid));
@@ -388,7 +361,7 @@ impl Renderer {
         };
         for (j, &name) in visible.iter().enumerate() {
             let x = left + (j % columns) as f32 * width;
-            let y = grid.y + ((j + start) / columns) as f32 * row - packs.scroll;
+            let y = grid.y + ((j + start) / columns) as f32 * row - offset;
             let b = Rect::new(x, y, width, row);
             let hot = grid.contains(m) && b.contains(m);
             if hot && k.clicked() {

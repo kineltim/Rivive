@@ -35,7 +35,7 @@ use crate::{
     map::{MAX_FILE, Map},
     physics::{PREINPUT, Pose, PreInputs, Prediction, Tuning},
     snapshot::{History, Snapshot},
-    transport::{Event, Transport},
+    transport::{Endpoint, Event, Transport},
 };
 use anyhow::{Context, Result, ensure};
 pub use events::{Notice, PlayerVote, Race, Split};
@@ -428,18 +428,46 @@ pub struct Client {
     pub resyncs: u64,
 }
 impl Client {
-    pub fn connect(peer: SocketAddr, mut config: Config) -> Result<Self> {
-        let ip = peer.ip().to_canonical();
-        let private = match ip {
-            std::net::IpAddr::V4(v) => v.is_private() || v.is_link_local(),
-            std::net::IpAddr::V6(v) => v.is_unique_local() || v.is_unicast_link_local(),
-        };
-        if ip.is_loopback() || private {
-            config.https = false;
-        }
-        Self::new(peer, config, true)
+    pub fn connect(peer: SocketAddr, config: Config) -> Result<Self> {
+        Self::connect_many(&[(peer, config.sixup)], config)
     }
-    fn new(peer: SocketAddr, mut config: Config, online: bool) -> Result<Self> {
+    /// Ordered resolved UDP addresses with their 0.7 flags. Like DDNet,
+    /// a mixed list uses the 0.6 handshake across all its addresses.
+    pub fn connect_many(peers: &[(SocketAddr, bool)], config: Config) -> Result<Self> {
+        let peers = peers
+            .iter()
+            .map(|&(addr, seven)| Endpoint::Udp(addr, seven))
+            .collect::<Vec<_>>();
+        Self::connect_endpoints(&peers, config)
+    }
+    pub fn connect_endpoints(peers: &[Endpoint], mut config: Config) -> Result<Self> {
+        ensure!(
+            (1..=16).contains(&peers.len()),
+            "expected 1 to 16 addresses"
+        );
+        config.sixup = peers.iter().all(|p| p.sixup());
+        for endpoint in peers {
+            let peer = endpoint.address();
+            ensure!(
+                config.bind.supports(peer.ip()),
+                "no server address matches bindaddr"
+            );
+            let ip = peer.ip().to_canonical();
+            let private = match ip {
+                std::net::IpAddr::V4(v) => v.is_private() || v.is_link_local(),
+                std::net::IpAddr::V6(v) => v.is_unique_local() || v.is_unicast_link_local(),
+            };
+            if ip.is_loopback() || private {
+                config.https = false;
+            }
+        }
+        Self::new_many(peers, config, true)
+    }
+    fn new(peer: SocketAddr, config: Config, online: bool) -> Result<Self> {
+        Self::new_many(&[Endpoint::Udp(peer, config.sixup)], config, online)
+    }
+    fn new_many(peers: &[Endpoint], mut config: Config, online: bool) -> Result<Self> {
+        let peer = peers[0].address();
         config.resolve_names();
         config.validate_profile()?;
         ensure!(
@@ -454,7 +482,7 @@ impl Client {
             net: demos::Link(
                 online
                     .then(|| {
-                        let mut net = Transport::connect(peer, &config.bind, config.sixup)?;
+                        let mut net = Transport::open(peers, &config.bind, config.sixup)?;
                         net.settings = config.connection;
                         Ok::<_, anyhow::Error>(net)
                     })
@@ -472,7 +500,7 @@ impl Client {
             peer,
             connection_id: Uuid::new_v4(),
             is_dummy: false,
-            resume: Resume::new(peer, &config.timeout_seed, config.sixup),
+            resume: Resume::new(peers, &config.timeout_seed),
             supports_timeout: false,
             any_player_flag: false,
             probes: ping::Probes::default(),
@@ -546,6 +574,9 @@ impl Client {
     pub fn server_address(&self) -> Option<SocketAddr> {
         self.net.0.as_ref().map(|_| self.peer)
     }
+    pub fn server_endpoint(&self) -> Option<Endpoint> {
+        self.net.0.as_ref().map(Transport::endpoint)
+    }
     /// Try a preferred UDP source port. A busy port falls back to automatic selection.
     pub fn connect_dummy_from(&self, port: u16) -> Result<Self> {
         self.connect_dummy_bound(self.config.bind.with_port(port))
@@ -556,7 +587,11 @@ impl Client {
         let mut config = self.config.clone();
         config.use_dummy();
         config.bind = bind;
-        let mut dummy = Self::new(self.peer, config, true)?;
+        let mut dummy = Self::new_many(
+            &[self.server_endpoint().context("no transport")?],
+            config,
+            true,
+        )?;
         for name in self.chat.ignored() {
             dummy.chat.ignore(name, true)?;
         }
@@ -992,6 +1027,7 @@ impl Client {
     }
     pub fn update(&mut self, input: &Input) -> Result<()> {
         self.update_input(input, None)
+            .inspect_err(|_| self.forget_rcon_login())
     }
     /// Update the dummy after its primary, sharing only the input timeline.
     /// Acknowledgements, transport and input histories stay independent.
@@ -1001,6 +1037,7 @@ impl Client {
             "mismatched dummy connection"
         );
         self.update_input(input, Some(main))
+            .inspect_err(|_| self.forget_rcon_login())
     }
     fn update_input(&mut self, input: &Input, main: Option<&Client>) -> Result<()> {
         if let Some(playback) = &mut self.playback {
@@ -1012,7 +1049,11 @@ impl Client {
         }
         for event in self.net.0.as_mut().context("no transport")?.poll()? {
             match event {
-                Event::Connected => {
+                Event::Connected(peer) => {
+                    self.peer = peer;
+                    // Never replay session credentials to a losing candidate.
+                    // The codes themselves retain the original list's identity.
+                    self.resume.peers = vec![self.server_endpoint().context("no transport")?];
                     self.state = State::Negotiating;
                     let version = Message::system(0)
                         .bytes(CLIENTVER.as_bytes())

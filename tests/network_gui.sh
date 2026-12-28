@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
@@ -11,6 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
@@ -30,7 +32,7 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true;wait "$server" || true;rm -rf -- "$work"' EXIT
 for attempt in {1..75}; do test ! -p test.fifo || break; sleep .1; done
 test -p test.fifo
-timeout -k 3s 85s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 85s xvfb-run -n "${XVFB_SERVER:-280}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 endpoint="tw-0.7+udp://127.0.0.1:$port"
 "$1" --info "$endpoint" --bindaddr 127.0.0.1 --port "$contact" | grep -F Tutorial
 "$1" "$endpoint" --name Runner --no-http --no-cache --bindaddr 127.0.0.1 --port "$primary" >game.log 2>&1 &
@@ -42,7 +44,9 @@ for attempt in {1..110}; do
     sleep .1
 done
 test -n "$win" && grep -Fq "'Runner' entered" server.log
-xdotool windowfocus "$win"
+xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
+source "$gui_ready"
+wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
 sleep .8
 press() { xdotool key "$1"; sleep .3; }
 console() { xdotool type --delay 24 -- "$1"; press Return; }
@@ -81,10 +85,10 @@ printf 'votes\n' >test.fifo
 sleep .3
 grep -F 'votes: add_vote "GUI option" "sv_vote_kick 0"' server.log
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-admin.png"; fi
-xdotool mousemove --window "$win" 112 686 click 1
+menu_click 112 686
 sleep .5
 grep -F 'force_vote option "GUI option"' server.log
-xdotool mousemove --window "$win" 1163 686 click 1
+menu_click 1163 686
 sleep .5
 printf 'votes\n' >test.fifo
 sleep .3

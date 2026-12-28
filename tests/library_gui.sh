@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
+export gui_ready="$PWD/tests/gui_ready.sh"
 export DDNET_SERVER="$(realpath "${DDNET_SERVER:-../local-server/DDNet-Server}")"
 test -x "$binary" && test -x "$DDNET_SERVER" || exit 1
 if test -n "${2:-}"; then export capture="$(realpath -m "$2")"; fi
@@ -11,6 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+for var in "${!XDG_@}"; do unset "$var"; done
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA_HOME="$work/data"
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
@@ -32,7 +34,7 @@ for i, (stem, map_name, sec, markers) in enumerate([
     path.write_bytes(data + bytes(256) + bytes.fromhex("6be6da4acebd380c9b5b1289c842d780") + bytes(range(32)))
     os.utime(path,(1797631200+i*120,)*2)
 PY
-timeout -k 3s 60s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+timeout -k 3s 85s xvfb-run -n "${XVFB_SERVER:-274}" -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
 "$1" --name Runner >game.log 2>&1 &
 game=$!
 trap 'kill "$game" 2>/dev/null || true' EXIT
@@ -42,12 +44,13 @@ for attempt in {1..100}; do
     sleep .1
 done
 test -n "$win" || { cat game.log; exit 1; }
-xdotool windowfocus "$win"
+xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
+source "$gui_ready"
+wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
 sleep .7
 press() { xdotool key "$1"; sleep .22; }
-click() { xdotool mousemove --window "$win" "$1" "$2"; sleep .1; xdotool click 1; sleep .12; }
+click() { menu_click "$1" "$2"; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
-press F8
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-alpha.png"; fi
 press n
 sleep .6
@@ -71,7 +74,7 @@ press F1
 kill -0 "$server"
 press r
 if kill -0 "$server" 2>/dev/null; then exit 1; fi
-press F3
+press d
 sleep .5
 press Return
 press Escape
@@ -83,7 +86,7 @@ press Home
 press Down
 press F5
 sleep .6
-xdotool mousemove --window "$win" 55 36
+menu_move 55 36
 if test -n "${capture:-}"; then import -window "$win" "$capture"; fi
 press F6
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-details.png"; fi

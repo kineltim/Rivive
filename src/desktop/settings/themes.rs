@@ -361,7 +361,7 @@ impl Theme {
     }
 }
 impl App {
-    pub(super) fn theme_list(&mut self, c: &Canvas, m: Vec2, area: Rect) {
+    pub(super) fn theme_list(&mut self, c: &Canvas, m: Vec2, mut area: Rect) {
         let tr = language(self.locale);
         let theme = &mut self.menu_theme;
         if theme.choices.is_empty() || self.keys.pressed(KeyCode::F5) {
@@ -390,7 +390,6 @@ impl App {
             if theme.failed { PINK } else { WHITE },
         );
         let total = theme.choices.len() as f32 * 24.;
-        let max = (total - area.h).max(0.);
         let scroll = &mut self.settings.theme_scroll;
         let current = theme
             .choices
@@ -418,50 +417,21 @@ impl App {
         if self.settings.theme_shown.as_ref() != Some(&theme.name) || self.keys.pressed(KeyCode::F5)
         {
             let top = next.unwrap_or_default() as f32 * 24.;
-            *scroll = scroll.clamp(top + 24. - area.h, top);
+            scroll.jump(scroll.offset.clamp(top + 24. - area.h, top));
             self.settings.theme_shown = Some(theme.name.clone());
         }
-        *scroll = scroll.clamp(0., max);
-        if area.contains(m) {
-            *scroll = (*scroll - self.keys.wheel * 72.).clamp(0., max);
-        }
-        if !self.keys.left_down() {
-            self.settings.theme_grab = None;
-        }
-        if max > 0. {
-            let rail = Rect::new(area.x + area.w - 18., area.y + 6., 12., area.h - 12.);
-            let height = (rail.h * area.h / total).max(20.);
-            let travel = rail.h - height;
-            let y = rail.y + travel * *scroll / max;
-            if rail.contains(m) && self.keys.clicked() {
-                self.settings.theme_grab = Some(if (y..=y + height).contains(&m.y) {
-                    m.y - y
-                } else {
-                    height / 2.
-                });
-            }
-            if let Some(grab) = self.settings.theme_grab {
-                *scroll = max * ((m.y - rail.y - grab) / travel).clamp(0., 1.);
-            }
-            let y = rail.y + travel * *scroll / max;
-            c.rounded(rail, 6., WHITE.with_alpha(0.25));
-            c.rounded(
-                Rect::new(rail.x, y, rail.w, height),
-                6.,
-                WHITE.with_alpha(0.75),
-            );
-        }
+        let offset = scroll.update(c, &self.keys, m, &mut area, total, 72.);
         c.menu_clip(Some(area));
         if self.keys.pressed(KeyCode::F5) {
             self.settings.theme_icons.clear();
         }
         for (i, choice) in theme.choices.iter().enumerate() {
             let name = &choice.name;
-            let b = Rect::new(area.x, area.y + i as f32 * 24. - *scroll, area.w - 24., 24.);
+            let b = Rect::new(area.x, area.y + i as f32 * 24. - offset, area.w, 24.);
             if b.y + b.h <= area.y || b.y >= area.y + area.h {
                 continue;
             }
-            let hot = area.contains(m) && b.contains(m) && self.settings.theme_grab.is_none();
+            let hot = area.contains(m) && b.contains(m) && scroll.grab.is_none();
             if hot && self.keys.clicked() {
                 theme.name.clone_from(name);
                 theme.dirty = true;
@@ -490,79 +460,8 @@ impl App {
         }
         c.menu_clip(None);
     }
-
-    pub(super) fn theme_buttons(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.locale);
-        let theme = &mut self.menu_theme;
-        if theme.choices.is_empty() {
-            theme.choices = list();
-        }
-        let label = match theme.name.as_str() {
-            "" => tr("None", "Нет"),
-            "auto" => tr("Seasonal", "По сезону"),
-            "rand" => tr("Random", "Случайная"),
-            n => n,
-        };
-        text(c, tr("Menu theme", "Фон меню"), 55., 143., 18, WHITE);
-        center(
-            c,
-            &fit(c, label, 181., 17),
-            315.,
-            143.,
-            17,
-            if theme.failed { PINK } else { MINT },
-        );
-        for (x, step, caption) in [(176., -1, "‹"), (411., 1, "›")] {
-            if button(
-                &self.keys,
-                c,
-                Rect::new(x, 116., 40., 40.),
-                caption,
-                m,
-                false,
-            ) {
-                let current = theme
-                    .choices
-                    .iter()
-                    .position(|k| k.name == theme.name)
-                    .unwrap_or_default();
-                let next =
-                    (current as isize + step).rem_euclid(theme.choices.len() as isize) as usize;
-                theme.name.clone_from(&theme.choices[next].name);
-                theme.dirty = true;
-                self.settings.error.clear();
-            }
-        }
-        if button(
-            &self.keys,
-            c,
-            Rect::new(465., 116., 161., 40.),
-            tr("Themes folder", "Папка тем"),
-            m,
-            false,
-        ) {
-            self.settings.error = directory()
-                .and_then(files::directory)
-                .err()
-                .map(|e| e.to_string())
-                .unwrap_or_default();
-        }
-        if button(
-            &self.keys,
-            c,
-            Rect::new(633., 116., 143., 40.),
-            tr("Refresh  F5", "Обновить  F5"),
-            m,
-            false,
-        ) || self.keys.pressed(KeyCode::F5)
-        {
-            theme.choices = list();
-            self.settings.theme_icons.clear();
-            theme.dirty = true;
-            self.settings.error.clear();
-        }
-    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

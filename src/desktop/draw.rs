@@ -871,12 +871,13 @@ impl Renderer {
         }
         self.fx.draw(self, view, particles::Layer::Explosion);
         self.nameplates(labels, app, c, s, view);
+        self.fx.draw(self, view, particles::Layer::Damage);
         let visible = if app.exporting {
             app.hud.cl_video_showhud != 0
         } else {
             app.hud.cl_showhud != 0
         };
-        if app.pause.child && app.reports.drawing.is_none() {
+        if app.keys.bind_open && app.reports.drawing.is_none() {
             return;
         }
         if visible {

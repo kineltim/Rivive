@@ -24,6 +24,10 @@ struct TeamScore {
     carrier: Option<i32>,
 }
 
+fn unbalanced([red, blue]: [usize; 2]) -> bool {
+    red.abs_diff(blue) >= 2
+}
+
 fn team_scores(game: &[i32], data: &[i32]) -> Option<[TeamScore; 2]> {
     let mode = *game.first()?;
     if mode & 1 == 0 {
@@ -300,23 +304,17 @@ impl Renderer {
                 );
             }
         }
-        if info.teams
-            && !info.over
-            && !app.controls.input.scoreboard
-            && app.hud.cl_warning_teambalance != 0
-        {
-            let [red, blue] = s.team_sizes();
-            if red.abs_diff(blue) >= 2 {
-                left = (left + 20.).max(71.);
-                let color = if blink { 0xffff80 } else { 0xb3b333 };
-                canvas.outlined(
-                    tr("Please balance teams!", "Выровняйте команды!"),
-                    10.,
-                    left,
-                    15,
-                    Color::from_hex(color),
-                );
-            }
+        if info.teams && app.hud.cl_warning_teambalance != 0 && unbalanced(s.team_sizes()) {
+            let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
+            let font = (6. * unit).round() as u16;
+            left = left.max(50. * unit + f32::from(font));
+            canvas.outlined(
+                tr("Please balance teams!", "Выровняйте команды!"),
+                5. * unit,
+                50. * unit + f32::from(font),
+                font,
+                Color::from_hex(if blink { 0xb3b333 } else { 0xffff80 }),
+            );
         }
         left
     }
@@ -656,6 +654,12 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn balance_threshold_is_symmetric() {
+        assert!(unbalanced([3, 1]) && unbalanced([1, 3]));
+        assert!(!unbalanced([2, 1]) && !unbalanced([1, 1]));
+    }
 
     #[test]
     fn ctf_hud_scores_and_flag_carriers_follow_game_flags() {
