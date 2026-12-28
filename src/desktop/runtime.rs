@@ -393,6 +393,7 @@ impl Session {
         app.keys.capture(
             &self.window,
             online && !app.keys.overlay_open() && app.controls.chat.is_none() && !self.hidden,
+            online && app.controls.chat.is_some() && !app.keys.overlay_open() && !self.hidden,
         );
         app.keys.finish();
         if !self.hidden
@@ -428,7 +429,7 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        self.app.keys.capture(&self.window, false);
+        self.app.keys.capture(&self.window, false, false);
         self.app.settings_input(false);
         if let Some(prefs) = self.prefs.take()
             && let Err(e) = prefs.save(&self.app)
@@ -490,11 +491,11 @@ impl ApplicationHandler for Runtime {
                 }
             }
             WindowEvent::Destroyed => el.exit(),
-            WindowEvent::Focused(false) => s.app.keys.capture(&s.window, false),
+            WindowEvent::Focused(false) => s.app.keys.capture(&s.window, false, false),
             WindowEvent::Occluded(hidden) => {
                 s.hidden = hidden;
                 if hidden {
-                    s.app.keys.capture(&s.window, false);
+                    s.app.keys.capture(&s.window, false, false);
                 }
             }
             WindowEvent::Resized(size) => {

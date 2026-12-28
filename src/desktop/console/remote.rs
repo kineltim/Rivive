@@ -96,6 +96,7 @@ impl Remote {
 }
 impl App {
     pub(in crate::desktop) fn sync_rcon(&mut self) {
+        self.chat_lines();
         let Some(mirror) = &self.remote.mirror else {
             return;
         };

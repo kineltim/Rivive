@@ -102,6 +102,9 @@ pub(super) struct Editor {
     completion: Option<Completion>,
 }
 impl Editor {
+    pub(super) fn swap_history(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.history, &mut other.history);
+    }
     pub fn begin(&mut self, prefill: &str, reset: bool) -> String {
         self.open();
         let saved = std::mem::take(&mut self.cancelled);

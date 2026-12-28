@@ -73,7 +73,8 @@ impl Output {
         }
         // Server strings and listed binds can contain control codes or secrets.
         let lower = text.to_ascii_lowercase();
-        if remote::sensitive(text)
+        if text.starts_with("[chat/whisper]:")
+            || remote::sensitive(text)
             || chat::contains_code(text)
             || [
                 "password",
@@ -207,6 +208,7 @@ mod tests {
         a.console.warn("slow");
         a.console.debug("connected");
         a.console.print("say /login secret");
+        a.console.print("[chat/whisper]: ← Player: secret");
         a.command("password secret")?;
         a.console.error("lost".into());
         assert_eq!(a.console.lines.len(), 1);

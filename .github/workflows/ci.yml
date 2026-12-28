@@ -287,7 +287,7 @@ jobs:
           cargo test --locked --test server -- --ignored --nocapture
           cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
           cargo test --locked --release --bin rivive desktop::dummy -- --include-ignored --nocapture
-          cargo test --locked --bin rivive console_on_original_server -- --ignored --nocapture
+          cargo test --locked --bin rivive -- --ignored --nocapture console_on_original_server game_consoles_on_original_server
           cargo test --locked --release --test live_demo -- --ignored
           cargo test --locked --release --test demo7 -- --nocapture
           cargo test --locked --release --test demo -- --ignored --nocapture

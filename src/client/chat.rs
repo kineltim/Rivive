@@ -31,6 +31,7 @@ impl std::ops::Deref for ChatLine {
 
 #[derive(Default)]
 pub struct Chat {
+    console: VecDeque<String>,
     pub commands: Commands,
     pending_commands: Option<Commands>,
     ignored: BTreeSet<String>,
@@ -59,6 +60,17 @@ fn mentions(text: &str, name: &str) -> bool {
 }
 
 impl Chat {
+    pub fn console_lines(&mut self) -> impl Iterator<Item = String> + '_ {
+        self.console.drain(..)
+    }
+
+    fn log(&mut self, line: String) {
+        if self.console.len() == 256 {
+            self.console.pop_front();
+        }
+        self.console.push_back(line);
+    }
+
     pub fn set_sounds(&mut self, server: bool, chat: bool, team: bool, highlight: bool) {
         self.muted_sounds = [!server, !chat, !team, !highlight];
     }
@@ -225,6 +237,7 @@ impl Client {
         self.messages.push_back(line);
     }
     pub fn echo(&mut self, text: &str) {
+        self.chat.log(format!("[chat/client]: — {text}"));
         self.push_chat(ChatLine {
             sender: -2,
             count: 1,
@@ -317,6 +330,14 @@ impl Client {
             _ => "",
         };
         for line in text.lines().take(8).filter(|l| !l.is_empty()) {
+            // DDNet logs every visible line, even when the HUD folds repeats.
+            self.chat.log(match channel {
+                2 => format!("[chat/whisper]: → {name}: {line}"),
+                3 => format!("[chat/whisper]: ← {name}: {line}"),
+                1 => format!("[chat/team]: {name}: {line}"),
+                _ if server => format!("[chat/server]: *** {line}"),
+                _ => format!("[chat/all]: {name}: {line}"),
+            });
             self.push_chat(ChatLine {
                 sender: from,
                 count: 1,
@@ -341,6 +362,41 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn console_receives_visible_chat_before_repeat_folding() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let mut c = Client::connect(socket.local_addr()?, Config::default())?;
+        let send = |c: &mut Client, channel, sender, text: &str| {
+            let m = Message::default().int(channel).int(sender).string(text);
+            c.chat_message(Reader(&m.0))
+        };
+        send(&mut c, 0, 4, "hello\nhello")?;
+        assert_eq!(c.messages.back().unwrap().count, 2);
+        send(&mut c, 1, 4, "team")?;
+        send(&mut c, 2, 4, "sent")?;
+        send(&mut c, 3, 4, "received")?;
+        send(&mut c, 0, -1, "server")?;
+        c.echo("local");
+        c.chat.set_visibility(None, false, false);
+        c.chat.set_slot_mutes(4, true, false);
+        send(&mut c, 0, -1, "hidden")?;
+        send(&mut c, 0, 4, "muted")?;
+        assert_eq!(
+            c.chat.console_lines().collect::<Vec<_>>(),
+            [
+                "[chat/all]: #4: hello",
+                "[chat/all]: #4: hello",
+                "[chat/team]: #4: team",
+                "[chat/whisper]: → #4: sent",
+                "[chat/whisper]: ← #4: received",
+                "[chat/server]: *** server",
+                "[chat/client]: — local",
+            ]
+        );
+        assert_eq!(c.chat.console_lines().count(), 0);
+        Ok(())
+    }
+
     #[test]
     fn slot_choices_do_not_follow_a_reused_id() -> Result<()> {
         let mut chat = Chat::default();

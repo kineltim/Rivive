@@ -115,7 +115,7 @@
 | `team` | F1, bind | [gameclient.cpp#L194](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/gameclient.cpp#L194) |
 | `toggle` | F1, bind | [config.cpp#L349](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config.cpp#L349) |
 | `toggle_local_console` | F1 | [console.cpp#L1818](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/console.cpp#L1818) |
-| `toggle_remote_console` | F1 | [console.cpp#L1819](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/console.cpp#L1819) |
+| `toggle_remote_console` | F1, bind | [console.cpp#L1819](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/console.cpp#L1819) |
 | `toggle_scoreboard_cursor` | bind | [scoreboard.cpp#L113](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/scoreboard.cpp#L113) |
 | `tp_dummy_to_cursor` | F1, bind | [controls.cpp#L185](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/controls.cpp#L185) |
 | `tp_to_cursor` | F1, bind | [controls.cpp#L184](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/controls.cpp#L184) |

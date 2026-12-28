@@ -234,6 +234,8 @@ impl Dummy {
             self.other.release();
         }
         std::mem::swap(current, &mut self.other);
+        // Sent lines belong to the user. Drafts and scroll positions stay with each tee.
+        current.editor.swap_history(&mut self.other.editor);
         keys.swap_aim(&mut self.aim);
         self.active = !self.active;
     }
@@ -974,6 +976,32 @@ mod tests {
         a.keys.release_key(KeyCode::KeyS);
         wait_flags(&mut a, [false, false])?;
         eprintln!("Both DDNet sockets confirmed aim flag on main, then dummy, then neither");
+        for (next, message) in [(0, "/info"), (1, "/help")] {
+            a.keys.press(KeyCode::KeyT, false, None);
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::KeyT);
+            a.keys.press(KeyCode::KeyI, false, Some(message));
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::KeyI);
+            a.keys.press(KeyCode::Enter, false, None);
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::Enter);
+            a.command(&format!("cl_dummy {next}"))?;
+            a.keys.press(KeyCode::KeyT, false, None);
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::KeyT);
+            a.keys.press(KeyCode::ArrowUp, false, None);
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::ArrowUp);
+            assert_eq!(a.controls.chat.as_deref(), Some(message));
+            a.keys.press(KeyCode::ArrowDown, false, None);
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::ArrowDown);
+            assert_eq!(a.controls.chat.as_deref(), Some(""));
+            a.keys.press(KeyCode::Escape, false, None);
+            step(&mut a)?;
+            a.keys.release_key(KeyCode::Escape);
+        }
         a.command("cl_dummy_copy_moves 1")?;
         a.keys.press(KeyCode::KeyK, false, None);
         step(&mut a)?;
@@ -1059,6 +1087,54 @@ mod tests {
             step(&mut app)?;
         }
         app.keys.release_key(KeyCode::Digit1);
+        // Closing chat with the mouse still down must not send a release tick.
+        app.keys.press(KeyCode::KeyT, false, None);
+        step(&mut app)?;
+        app.keys.release_key(KeyCode::KeyT);
+        app.keys.press(KeyCode::Escape, false, None);
+        step(&mut app)?;
+        app.keys.release_key(KeyCode::Escape);
+        assert!(
+            app.controls.input.hook,
+            "held hook dropped when leaving chat"
+        );
+        app.keys.press(KeyCode::KeyT, false, None);
+        step(&mut app)?;
+        app.keys.release_key(KeyCode::KeyT);
+        assert!(app.controls.chat.is_some());
+        mouse(&mut app.keys, Right, false);
+        let opened = Instant::now();
+        while opened.elapsed() < Duration::from_millis(220) {
+            step(&mut app)?;
+        }
+        let c = app.active_client();
+        let id = c.snapshot().unwrap().local_id().unwrap();
+        assert_eq!(main(&app).0, 5, "server dropped the hook in chat");
+        assert!(
+            c.render_pose(id, Instant::now()).unwrap().hook.is_some(),
+            "client hid server-held hook in chat"
+        );
+        app.keys.press(KeyCode::Escape, false, None);
+        step(&mut app)?;
+        app.keys.release_key(KeyCode::Escape);
+        assert!(app.controls.chat.is_none());
+        let closed = Instant::now();
+        while main(&app).0 > 0 {
+            ensure!(
+                closed.elapsed() < Duration::from_secs(1),
+                "hook stuck after chat"
+            );
+            step(&mut app)?;
+        }
+        mouse(&mut app.keys, Right, true);
+        let start = Instant::now();
+        while main(&app).0 != 5 {
+            ensure!(
+                start.elapsed() < Duration::from_secs(2),
+                "reattach after chat"
+            );
+            step(&mut app)?;
+        }
         let before = main(&app).3;
         app.keys.press(KeyCode::KeyD, false, None);
         mouse(&mut app.keys, Left, true);
@@ -1105,6 +1181,30 @@ mod tests {
         println!(
             "Server confirmed attached hook, held direction, hammer and independent release after two swaps"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn chat_recall_follows_the_user_across_swaps() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let mut d = Dummy::new(Client::connect(socket.local_addr()?, Config::default())?);
+        let mut keys = Keys::new(vec2(800., 600.));
+        keys.focused = true;
+        let mut current = Controls::default();
+        for line in ["/team 17", "/lock"] {
+            current.editor.remember(line);
+            d.swap(&mut current, &mut keys);
+            current.start_chat(false, "draft", false);
+            keys.press(KeyCode::ArrowUp, false, None);
+            current
+                .editor
+                .edit(current.chat.as_mut().unwrap(), &keys, &d.client);
+            assert_eq!(current.chat.as_deref(), Some(line));
+            keys.release_key(KeyCode::ArrowUp);
+            keys.finish();
+            current.chat = None;
+            current.input.chatting = false;
+        }
         Ok(())
     }
 

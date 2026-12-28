@@ -612,6 +612,9 @@ impl Console {
         if !keys.enter() {
             return None;
         }
+        if self.prompt == Prompt::Password && self.input.is_empty() {
+            return None;
+        }
         if login {
             let value = std::mem::take(&mut self.input);
             self.replace(String::new());
@@ -834,6 +837,21 @@ impl App {
         self.keys.reset();
         self.controls.release();
     }
+    pub(super) fn chat_lines(&mut self) {
+        let dummy_active = self.dummy.as_ref().is_some_and(|d| d.active);
+        for (client, active) in [
+            (self.client.as_mut(), !dummy_active),
+            (self.dummy.as_mut().map(|d| &mut d.client), dummy_active),
+        ] {
+            if let Some(client) = client {
+                for line in client.chat.console_lines() {
+                    if active {
+                        self.console.print(line);
+                    }
+                }
+            }
+        }
+    }
     fn remote_lines(&mut self) {
         if let Some(client) = &mut self.client {
             for line in client.rcon.lines.drain(..) {
@@ -851,7 +869,7 @@ impl App {
     pub(super) fn console_key_input(&mut self) {
         if (self.keys.console_open
             || (self.keys.pressed(KeyCode::F1) && !self.keys.ctrl_pressed(KeyCode::F1))
-            || self.keys.pressed(KeyCode::F2))
+            || self.keys.remote_console_pressed())
             && !self.keys.other_overlay_open()
             && !self.demo_panel.editing()
             && self.controls.chat.is_none()
@@ -861,7 +879,9 @@ impl App {
     }
 
     pub fn console_input(&mut self) {
-        let remote_key = self.keys.pressed(KeyCode::F2)
+        self.chat_lines();
+        self.remote_lines();
+        let remote_key = self.keys.remote_console_pressed()
             && self
                 .client
                 .as_ref()
@@ -884,7 +904,6 @@ impl App {
             return;
         }
         if self.remote.open {
-            self.remote_lines();
             if self.remote.dummy != self.dummy.as_ref().is_some_and(|d| d.active) {
                 // Do not carry a half-entered command or password to another connection.
                 self.toggle_console(true, true);
@@ -1376,6 +1395,7 @@ impl App {
                 } else {
                     self.console.print(text)
                 }
+                self.chat_lines();
             }
             "clear_chat" => {
                 ensure!(arg.is_empty(), "{cmd}");
@@ -2281,6 +2301,36 @@ mod tests {
     }
 
     #[test]
+    fn remote_console_binding() -> Result<()> {
+        let mut a = app();
+        assert!(
+            a.keys
+                .bindings
+                .describe("f2")?
+                .contains("toggle_remote_console")
+        );
+        a.command("unbind f2")?;
+        a.keys.press(KeyCode::F2, false, None);
+        assert!(!a.keys.remote_console_pressed());
+        a.keys.reset();
+        a.command("bind r toggle_remote_console")?;
+        a.keys.press(KeyCode::KeyR, false, Some("r"));
+        assert!(a.keys.remote_console_pressed());
+        a.keys.console_open = true;
+        assert!(!a.keys.remote_console_pressed());
+        a.console_input();
+        assert_eq!(a.console.input, "r");
+        a.command("bind f2 toggle_remote_console")?;
+        assert!(
+            a.keys
+                .bindings
+                .describe("f2")?
+                .contains("toggle_remote_console")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn ctrl_f1_reaches_controls_before_the_console() {
         let mut a = app();
         a.keys.press(KeyCode::ControlLeft, false, None);
@@ -2884,6 +2934,83 @@ mod tests {
             assert_eq!(app.active_client().map_name, "LearnToPlay");
             assert!(app.dummy.as_ref().unwrap().active);
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn game_consoles_on_original_server() -> Result<()> {
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        let (_server, addr) =
+            crate::test_server::start_with(&[&format!("auth_add pilot admin {password}")])?;
+        let mut a = app();
+        a.config.cache = None;
+        a.keys.focused = true;
+        a.command(&format!("connect {addr}"))?;
+        let view = View::new(Vec2::ZERO, 1., a.keys.size);
+        let until = |a: &mut App, done: fn(&App) -> bool| -> Result<()> {
+            let start = Instant::now();
+            while !done(a) {
+                ensure!(start.elapsed() < Duration::from_secs(8), "server timeout");
+                a.update_players(view)?;
+                a.console_input();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(())
+        };
+        until(&mut a, |a| a.active_client().state() == State::Online)?;
+        a.command("say console probe")?;
+        until(&mut a, |a| {
+            a.active_client()
+                .messages
+                .iter()
+                .any(|m| m.ends_with("console probe"))
+        })?;
+        key(&mut a, KeyCode::F2, None);
+        assert!(a.remote.open && a.remote.console.prompt == Prompt::Username);
+        key(&mut a, KeyCode::KeyP, Some("pilot"));
+        key(&mut a, KeyCode::Enter, None);
+        key(&mut a, KeyCode::Enter, None);
+        assert!(a.remote.console.prompt == Prompt::Password);
+        key(&mut a, KeyCode::KeyA, Some(&password));
+        key(&mut a, KeyCode::Enter, None);
+        a.console_input();
+        assert!(a.remote.console.prompt == Prompt::Username);
+        until(&mut a, |a| a.active_client().rcon.authenticated)?;
+        key(&mut a, KeyCode::KeyS, Some("status"));
+        key(&mut a, KeyCode::Enter, None);
+        key(&mut a, KeyCode::F1, None);
+        assert!(
+            a.console
+                .lines
+                .iter()
+                .any(|(s, _)| s.contains("[chat/all]: Rust tee: console probe"))
+        );
+        until(&mut a, |a| {
+            a.remote
+                .console
+                .lines
+                .iter()
+                .any(|(s, _)| s.contains("Rust tee"))
+        })?;
+        assert!(!a.remote.open && a.keys.console_open);
+        key(&mut a, KeyCode::F2, None);
+        assert!(a.remote.open && a.remote.console.prompt == Prompt::Remote);
+        assert!(
+            a.remote
+                .console
+                .history
+                .iter()
+                .map(String::as_str)
+                .eq(["status"])
+        );
+        assert!(
+            a.remote
+                .console
+                .lines
+                .iter()
+                .all(|(s, _)| !s.contains(&password))
+        );
         Ok(())
     }
 

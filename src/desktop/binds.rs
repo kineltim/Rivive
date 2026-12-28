@@ -264,6 +264,7 @@ pub enum Action {
     ShowChat,
     Echo(String),
     ClearChat,
+    RemoteConsole,
     Icon(i32),
     SwitchTeam(i32),
 }
@@ -295,6 +296,7 @@ const ACTIONS: &[(Action, &str, &[Button])] = &[
     (TeamChat, "chat team", &[Key(KeyY)]),
     (ShowChat, "+show_chat", &[Key(KeyU)]),
     (ClearChat, "clear_chat", &[]),
+    (RemoteConsole, "toggle_remote_console", &[Key(F2)]),
     (Kill, "kill", &[Key(KeyK)]),
     (Ready, "ready_change", &[]),
     (Yes, "vote yes", &[Key(F3)]),

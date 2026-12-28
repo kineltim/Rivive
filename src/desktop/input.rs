@@ -226,6 +226,19 @@ impl Keys {
     pub fn hit(&self, action: Action) -> bool {
         self.actions().any(|a| a == &action)
     }
+    pub(super) fn remote_console_pressed(&self) -> bool {
+        if !self.console_open {
+            return self.hit(Action::RemoteConsole);
+        }
+        // A printable binding must remain ordinary text in a command or password.
+        use KeyCode::*;
+        self.pressed.iter().any(|&key| {
+            matches!(key, F2 | F3 | F4 | F5 | F6 | F7 | F9 | F12)
+                && self
+                    .bound(Button::Key(key))
+                    .contains(&Action::RemoteConsole)
+        })
+    }
     fn bound(&self, b: Button) -> &[Action] {
         self.bindings
             .get(b, self.masks.get(&b).copied().unwrap_or_default())
@@ -421,7 +434,7 @@ impl Keys {
     pub fn selected_eye(&self) -> Option<u8> {
         super::draw::emote::selected_eye(self.emote_cursor)
     }
-    pub fn capture(&mut self, w: &Window, active: bool) {
+    pub fn capture(&mut self, w: &Window, active: bool, chatting: bool) {
         let enabled = active && self.focused && !self.released;
         if !enabled {
             self.failed = false;
@@ -430,7 +443,16 @@ impl Keys {
                 let _ = w.set_cursor_grab(CursorGrabMode::None);
                 w.set_cursor_visible(true);
                 self.grab = CursorGrabMode::None;
-                self.buttons.clear();
+                if chatting && self.focused && !self.released {
+                    // Dropping the cursor grab is not a physical hook release.
+                    self.buttons.retain(|&mouse| {
+                        let button = Button::Mouse(mouse);
+                        let mask = self.masks.get(&button).copied().unwrap_or_default();
+                        self.bindings.get(button, mask).contains(&Action::Hook)
+                    });
+                } else {
+                    self.buttons.clear();
+                }
                 self.clicks.clear();
             }
         } else if self.grab == CursorGrabMode::None && !self.failed {

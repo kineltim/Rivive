@@ -194,6 +194,9 @@ impl Controls {
         self.stats = false;
         self.input.scoreboard = false;
         if let Some(text) = &mut self.chat {
+            for action in &keys.released_actions {
+                self.latched.release(action);
+            }
             self.editor.edit(text, keys, c);
             if keys.enter() || keys.pressed(KeyCode::Escape) {
                 if keys.enter() && !text.trim().is_empty() {
@@ -207,6 +210,8 @@ impl Controls {
                 };
                 self.chat = None;
                 self.input.chatting = false;
+                let held = self.latched.hook || keys.held(Action::Hook);
+                self.input.hook = self.hook_button.sample(held, false, false);
             }
             return Ok(());
         }

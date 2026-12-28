@@ -824,6 +824,25 @@ impl Client {
             )
         })
     }
+    fn keeps_hook_in_chat(&self) -> bool {
+        // GAMEINFOFLAG_BUG_DDRACE_INPUT. Older servers only advertise the mod.
+        match self
+            .snapshot()
+            .and_then(|s| s.extended(crate::snapshot::GAME_INFO_EX).next())
+        {
+            Some((_, [flags, version, ..])) if *version >= 2 => flags & (1 << 18) != 0,
+            Some((_, [flags, ..])) => flags & ((1 << 4) | (1 << 5)) != 0,
+            _ => {
+                self.supports_timeout
+                    || self.server_info.as_ref().is_some_and(|s| {
+                        let mode = s.game_type.to_ascii_lowercase();
+                        ["ddrace", "ddnet", "mkrace"]
+                            .iter()
+                            .any(|name| mode.contains(name))
+                    })
+            }
+        }
+    }
     pub fn projectiles(&self) -> impl Iterator<Item = [f32; 2]> {
         self.projectile_sprites().map(|(_, p)| p)
     }
@@ -1099,11 +1118,16 @@ impl Client {
             };
             if let Some(tick) = next {
                 self.prediction.take();
-                self.inputs.push_back((tick, *input));
+                let mut wire = *input;
+                // DDNet ignores releases while typing. Predict the same held
+                // hook on every tick, including ticks between rendered frames.
+                if wire.chatting && self.keeps_hook_in_chat() {
+                    wire.hook = self.inputs.back().is_some_and(|(_, prev)| prev.hook);
+                }
+                self.inputs.push_back((tick, wire));
                 if self.inputs.len() > 64 {
                     self.inputs.pop_front();
                 }
-                let mut wire = *input;
                 wire.show_hook &= self.any_player_flag;
                 self.net.send(wire.pack(self.ack, tick), false)?;
             }
