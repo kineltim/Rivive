@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     fs,
     io::Write,
+    net::IpAddr,
     path::PathBuf,
 };
 use winit::event::MouseButton;
@@ -60,6 +61,25 @@ fn name(value: &str) -> Result<&str> {
 }
 fn path(s: &str) -> Result<PathBuf> {
     Ok(directory()?.join(format!("{}.map", name(s)?)))
+}
+// DDNet net_addr_is_local excludes IPv4 link-local addresses.
+fn local_server(ip: IpAddr) -> bool {
+    ip.is_loopback()
+        || match ip {
+            IpAddr::V4(v) => v.is_private(),
+            IpAddr::V6(v) => v.is_unique_local() || v.is_unicast_link_local(),
+        }
+}
+
+fn reload_client(enabled: i32, client: Option<&mut Client>) -> Option<&mut Client> {
+    client.filter(|c| {
+        enabled != 0
+            && c.state() == State::Online
+            && c.playback().is_none()
+            && c.rcon.authenticated
+            && c.server_address()
+                .is_some_and(|addr| local_server(addr.ip()))
+    })
 }
 pub(super) fn read(path: &PathBuf) -> Result<Vec<u8>> {
     let meta = fs::symlink_metadata(path)?;
@@ -213,10 +233,12 @@ impl Editor {
             last_pick: None,
         }
     }
-    fn save(&mut self, as_name: Option<&str>) -> Result<()> {
-        self.write_map(as_name, false)
-    }
-    fn write_map(&mut self, as_name: Option<&str>, copy: bool) -> Result<()> {
+    fn write_map(
+        &mut self,
+        as_name: Option<&str>,
+        copy: bool,
+        reload: Option<&mut Client>,
+    ) -> Result<()> {
         self.commit();
         let target = name(as_name.unwrap_or(&self.name))?.to_owned();
         ensure!(
@@ -247,16 +269,21 @@ impl Editor {
         })();
         let _ = fs::remove_file(temp);
         result?;
-        if copy {
-            self.status = output.display().to_string();
-            return Ok(());
+        if !copy {
+            self.name = target;
+            self.saved = Some(digest(&data));
+            self.timer = Default::default();
+            self.dirty = false;
+            self.confirm = false;
         }
-        self.name = target;
-        self.saved = Some(digest(&data));
-        self.timer = Default::default();
-        self.dirty = false;
-        self.confirm = false;
         self.status = output.display().to_string();
+        if let Some(client) = reload
+            && let Some(info) = &client.server_info
+            && output.file_stem() == Some(info.map.as_ref())
+            && let Err(err) = client.rcon_command("hot_reload")
+        {
+            self.status.push_str(&format!(" (hot_reload: {err:#})"));
+        }
         Ok(())
     }
     fn write_cell(&mut self, i: usize, brush: Cell) -> Result<()> {
@@ -549,11 +576,20 @@ impl Editor {
 }
 
 impl App {
-    pub(super) fn editor_command(&mut self, cmd: &str, arg: &str) -> Result<()> {
+    fn ensure_editor_available(&self) -> Result<()> {
         ensure!(
-            self.client.is_none() && self.pending.is_none() && self.local.is_none(),
+            self.pending.is_none()
+                && self.local.is_none()
+                && self
+                    .client
+                    .as_ref()
+                    .is_none_or(|c| c.state() == State::Online && c.playback().is_none()),
             "disconnect first"
         );
+        Ok(())
+    }
+    pub(super) fn editor_command(&mut self, cmd: &str, arg: &str) -> Result<()> {
+        self.ensure_editor_available()?;
         if cmd == "editor_backups" {
             return backups::list(self, arg);
         }
@@ -569,7 +605,11 @@ impl App {
                 .editor
                 .as_mut()
                 .context("open the editor first")?
-                .write_map(Some(arg), cmd == "editor_save_copy");
+                .write_map(
+                    Some(arg),
+                    cmd == "editor_save_copy",
+                    reload_client(self.options.ed_auto_map_reload, self.client.as_mut()),
+                );
         }
         if cmd == "editor_test" {
             ensure!(
@@ -626,8 +666,10 @@ impl App {
         };
         self.editor = Some(editor);
         self.browsing = false;
-        self.keys.console_open = false;
-        self.keys.reset();
+        if self.client.is_none() {
+            self.keys.console_open = false;
+            self.keys.reset();
+        }
         Ok(())
     }
 }
@@ -942,7 +984,16 @@ impl Renderer {
         );
         if let Some(mut dialog) = e.dialog.take() {
             let mouse = c.menu_layout(k.cursor);
-            if k.overlay_open() || dialog.show(c, k, mouse, e, app.ru) {
+            if k.overlay_open()
+                || dialog.show(
+                    c,
+                    k,
+                    mouse,
+                    e,
+                    app.ru,
+                    reload_client(app.options.ed_auto_map_reload, app.client.as_mut()),
+                )
+            {
                 e.dialog = Some(dialog);
             } else {
                 app.keys.reset();
@@ -1009,7 +1060,11 @@ impl Renderer {
             }
             Some(0 | 1) => e.history(action == Some(1)),
             Some(2) => {
-                if let Err(err) = e.save(None) {
+                if let Err(err) = e.write_map(
+                    None,
+                    false,
+                    reload_client(app.options.ed_auto_map_reload, app.client.as_mut()),
+                ) {
                     e.status = format!("{err:#}");
                 }
             }
@@ -1035,6 +1090,164 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_reload_local_ranges_match_ddnet() {
+        for ip in [
+            "127.1.2.3",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.2",
+            "::1",
+            "fc00::1",
+            "fdff::1",
+            "fe80::1",
+            "febf::1",
+        ] {
+            assert!(local_server(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "0.0.0.0",
+            "169.254.1.2",
+            "172.15.255.255",
+            "172.32.0.0",
+            "192.0.2.1",
+            "::",
+            "::ffff:127.0.0.1",
+            "fe7f::1",
+            "fec0::1",
+            "2001:db8::1",
+        ] {
+            assert!(!local_server(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn auto_reload_setting_round_trip() -> Result<()> {
+        let mut opts = settings::Options::default();
+        assert_eq!(opts.ed_auto_map_reload, 1);
+        for invalid in ["-1", "2"] {
+            assert!(opts.command("ed_auto_map_reload", invalid).is_err());
+        }
+        opts.command("ed_auto_map_reload", "0")?;
+        let mut saved = serde_json::json!({});
+        opts.save(&mut saved);
+        let mut restored = settings::Options::default();
+        restored.load(&saved);
+        assert_eq!(restored.ed_auto_map_reload, 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn auto_reload_on_save() -> Result<()> {
+        use std::{env, net::UdpSocket, process::Command, thread};
+        // Run in a child so other tests never see the temporary map directory.
+        if env::var_os("RIVIVE_RELOAD_CHILD").is_none() {
+            let root = env::temp_dir().join(format!("rivive-reload-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&root)?;
+            let result = Command::new(env::current_exe()?)
+                .args(["--ignored", "--exact", thread::current().name().unwrap()])
+                .env("RIVIVE_RELOAD_CHILD", &root)
+                .env("HOME", &root)
+                .env("XDG_DATA_HOME", &root)
+                .status();
+            fs::remove_dir_all(root)?;
+            ensure!(result?.success(), "reload test failed");
+            return Ok(());
+        }
+        let root = PathBuf::from(env::var_os("RIVIVE_RELOAD_CHILD").unwrap());
+        assert_eq!(directory()?, root.join("rivive/maps"));
+        let mut app = App::new(
+            vec2(1280., 800.),
+            Config {
+                cache: None,
+                ..Default::default()
+            },
+            None,
+            true,
+        );
+        app.command("editor_new Reload")?;
+        app.command("editor_save_as Reload")?;
+        app.command("cl_editor 0")?;
+        let peer = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+        let dir = root.join("rivive");
+        fs::write(
+            dir.join("storage.cfg"),
+            "add_path $CURRENTDIR\nadd_path $DATADIR\n",
+        )?;
+        fs::write(
+            dir.join("autoexec_server.cfg"),
+            format!(
+                "sv_register 0\nbindaddr 127.0.0.1\nsv_sixup 0\nsv_map Reload\nsv_port {}\nsv_test_cmds 1\nsv_rcon_password test\n",
+                peer.port()
+            ),
+        )?;
+        struct Server(std::process::Child);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let _server = Server(
+            Command::new(fs::canonicalize(env::var("DDNET_SERVER")?)?)
+                .current_dir(dir)
+                .stdout(std::process::Stdio::null())
+                .spawn()?,
+        );
+        let start = Instant::now();
+        while rivive::server_info::query(peer).is_err() {
+            ensure!(start.elapsed() < Duration::from_secs(8), "server timeout");
+        }
+        app.client = Some(Client::connect(peer, app.config.clone())?);
+        fn wait(app: &mut App, done: impl Fn(&Client) -> bool) -> Result<()> {
+            let c = app.client.as_mut().unwrap();
+            let start = Instant::now();
+            while !done(c) {
+                ensure!(start.elapsed() < Duration::from_secs(8), "client timeout");
+                c.update(&Input::default())?;
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        }
+        wait(&mut app, |c| {
+            c.state() == State::Online && c.server_info.is_some()
+        })?;
+        app.command("editor Reload")?;
+        app.command("editor_save_as Reload")?;
+        app.client.as_mut().unwrap().rcon_auth("", "test")?;
+        wait(&mut app, |c| c.rcon.authenticated)?;
+        let generation = app.client.as_ref().unwrap().map_generation();
+        app.command("ed_auto_map_reload 0")?;
+        app.command("editor_save_as Reload")?;
+        app.command("ed_auto_map_reload 1")?;
+        app.command("editor_save_copy reload")?;
+        let start = Instant::now();
+        wait(&mut app, |_| start.elapsed() > Duration::from_millis(500))?;
+        assert_eq!(app.client.as_ref().unwrap().map_generation(), generation);
+        app.editor
+            .as_mut()
+            .unwrap()
+            .paint([3, 5], [2, 0, 0, 0, 0, 0]);
+        app.command("editor_save_as Reload.map")?;
+        wait(&mut app, |c| {
+            c.state() == State::Online && c.map_generation() > generation
+        })?;
+        assert_eq!(
+            app.client
+                .as_ref()
+                .unwrap()
+                .map
+                .as_ref()
+                .unwrap()
+                .tile(3, 5),
+            2
+        );
+        app.command("cl_editor 0")?;
+        Ok(())
+    }
+
     #[test]
     fn closing_menu_over_map_does_not_start_a_stroke() {
         let mut toolbar = toolbar::Toolbar::default();

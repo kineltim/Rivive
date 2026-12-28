@@ -128,6 +128,14 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     visit offline 1020 345
     visit info 1120 195
     visit selected 280 96
+    if [[ $kind == rivive ]]; then
+        xdotool mousemove 1100 490 click 5
+        shot players-scrolled
+        xdotool key F6
+        shot player-details
+        xdotool key Escape
+        sleep .5
+    fi
     visit copy 1100 321
     visit filters 1020 200
     exit

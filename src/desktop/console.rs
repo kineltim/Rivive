@@ -1684,10 +1684,7 @@ impl App {
                 match arg {
                     "1" if self.editor.is_none() => self.editor_command("editor", "")?,
                     "0" if self.editor.is_some() => {
-                        ensure!(
-                            self.client.is_none() && self.local.is_none(),
-                            "stop playtesting first"
-                        );
+                        ensure!(self.local.is_none(), "stop playtesting first");
                         ensure!(
                             self.editor.as_mut().unwrap().confirm_close(),
                             "unsaved changes, repeat cl_editor 0 to discard"

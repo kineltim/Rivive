@@ -54,11 +54,11 @@ impl Dialog {
         self.cursor = self.fields[field].len();
     }
 
-    fn submit(&mut self, e: &mut Editor) -> Result<bool> {
+    fn submit(&mut self, e: &mut Editor, reload: Option<&mut Client>) -> Result<bool> {
         let title = self.fields[0].trim();
         ensure!(!title.is_empty(), "enter a map name");
         if self.mode != Mode::New {
-            e.write_map(Some(title), self.mode == Mode::Copy)?;
+            e.write_map(Some(title), self.mode == Mode::Copy, reload)?;
             return Ok(false);
         }
         let title = name(title)?;
@@ -84,6 +84,7 @@ impl Dialog {
         mouse: Vec2,
         e: &mut Editor,
         ru: bool,
+        reload: Option<&mut Client>,
     ) -> bool {
         let tr = language(ru);
         c.draw_rectangle(0., 0., 1024., 720., BLACK.with_alpha(0.65));
@@ -195,7 +196,7 @@ impl Dialog {
             tr("Save   Enter", "Сохранить   Enter")
         };
         if button(k, c, Rect::new(471., 469., 294., 46.), confirm, mouse, true) || k.enter() {
-            match self.submit(e) {
+            match self.submit(e, reload) {
                 Ok(keep) => return keep,
                 Err(err) => self.error = format!("{err:#}"),
             }

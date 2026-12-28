@@ -8,12 +8,14 @@ use masters::fetch_from;
 mod ordering;
 mod pages;
 mod ranks;
+mod roster;
 use anyhow::{Context, Result, bail, ensure};
 use communities::{Groups, Tag};
 use favorites::Favorites;
 pub(super) use filters::{Filters, NAMES};
 use ordering::Location;
 pub use ordering::Sort;
+pub(super) use roster::{Player, PlayerSkin};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rivive::server_info::{LanProtocol, LanServer, Player};
+use rivive::server_info::{LanProtocol, LanServer};
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Ping {
     #[default]
@@ -50,7 +52,7 @@ fn local(server: LanServer) -> Entry {
         addresses: vec![address],
         direct: false,
         group: Default::default(),
-        clients: info.roster,
+        clients: info.roster.into_iter().map(Player::from).collect(),
         address,
         name: info.name,
         version: info.version,
@@ -319,6 +321,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
             .flatten()
             .take(128)
             .map(|p| Player {
+                skin: PlayerSkin::parse(&p["skin"]),
+                afk: p["afk"].as_bool().unwrap_or(false),
                 name: clean(&p["name"]),
                 clan: clean(&p["clan"]),
                 country: p["country"]
@@ -1019,6 +1023,12 @@ mod tests {
     #[ignore = "uses the official DDNet master list"]
     fn live_master() {
         let list = fetch().unwrap();
-        println!("{} compatible servers", list.len());
+        let skins = list
+            .iter()
+            .flat_map(|s| &s.clients)
+            .filter(|p| p.skin.is_some())
+            .count();
+        println!("{} compatible servers, {skins} player skins", list.len());
+        assert!(skins > 0);
     }
 }

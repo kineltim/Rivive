@@ -361,6 +361,14 @@ pub(in crate::desktop) struct Downloads {
     agent: Option<ureq::Agent>,
 }
 impl Downloads {
+    pub fn browser_preview(&self, name: &str) {
+        if self.settings.enabled && !self.settings.vanilla && valid(name) {
+            let mut visible = self.visible.borrow_mut();
+            visible.extend(self.settings.prefixed(name));
+            visible.insert(name.to_owned());
+        }
+    }
+
     pub fn lookup(&self, name: &str) -> Option<&Sheets> {
         if self.local.contains_key(name) {
             self.visible.borrow_mut().insert(name.to_owned());
@@ -491,9 +499,11 @@ impl Renderer {
         if d.settings.vanilla {
             return;
         }
-        // Catalog previews also request local textures when HTTP is disabled.
+        // Local catalog and visible server browser previews share the job limit.
         for name in std::mem::take(d.visible.get_mut()) {
-            d.request(name, now, &app.config);
+            if !self.local_skins.contains_key(&name) && !self.skins.contains_key(name.as_str()) {
+                d.request(name, now, &app.config);
+            }
         }
         if d.next.is_some_and(|at| now < at) {
             return;
@@ -535,6 +545,26 @@ mod tests {
         net::TcpListener,
     };
     const PNG: &[u8] = include_bytes!("../../../assets/skins/default.png");
+
+    #[test]
+    fn browser_preview_respects_download_settings_and_deduplicates_names() {
+        let mut d = Downloads::default();
+        d.settings.events = false;
+        d.settings.prefix = "blue".into();
+        d.settings.enabled = false;
+        d.browser_preview("offline");
+        d.settings.enabled = true;
+        d.settings.vanilla = true;
+        d.browser_preview("custom");
+        d.settings.vanilla = false;
+        d.browser_preview("../invalid");
+        d.browser_preview("kitty");
+        d.browser_preview("kitty");
+        assert_eq!(
+            d.visible.into_inner(),
+            ["blue_kitty".into(), "kitty".into()].into()
+        );
+    }
 
     #[test]
     fn local_catalog_loads_late_entries_without_network_or_cache_writes() -> Result<()> {

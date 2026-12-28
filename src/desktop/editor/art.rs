@@ -309,10 +309,7 @@ impl App {
         cmd: &str,
         arg: &str,
     ) -> Result<String> {
-        ensure!(
-            self.client.is_none() && self.pending.is_none() && self.local.is_none(),
-            "disconnect first"
-        );
+        self.ensure_editor_available()?;
         let editor = self.editor.as_mut().context("open the editor first")?;
         let msg = editor.art_command(cmd, arg)?;
         if cmd != "editor_zone_list" {

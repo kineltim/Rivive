@@ -1,6 +1,10 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|DDNet skins and settings|
+The Players tab and F6 window show player skins. Click a name to add or remove a friend.
+In the F1 console, run assets_sync_ddnet to import selected packs. Use binds_sync_ddnet preview to list available bindings and binds_sync_ddnet to add them.
+
 |Tutorial|
 The Tutorial button picks a server by latency and available player slots. Hold Shift while clicking to play locally. Local play requires DDNet-Server and Tutorial.map.
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::browser::PlayerSkin;
 
 // Keep the list, filter column and input fields in the same menu coordinates.
 pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, right: f32) -> bool {
@@ -374,6 +375,26 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
     false
 }
 
+pub(super) fn player_preview<'a>(
+    renderer: &Renderer,
+    player: &'a crate::desktop::browser::Player,
+    pos: Vec2,
+    scale: f32,
+) -> Option<&'a str> {
+    let eye = if player.afk { 5 } else { 0 };
+    match player.skin.as_ref()? {
+        PlayerSkin::Legacy(name, colors) => {
+            renderer.downloads.browser_preview(name);
+            renderer.tee((name, *colors, 1.), pos, scale, 0., Default::default(), eye);
+            Some(name)
+        }
+        PlayerSkin::Seven(skin) => {
+            renderer.preview7(skin, pos, scale, 0., eye);
+            None
+        }
+    }
+}
+
 fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
     let c = &renderer.canvas;
     let b = &mut app.browser;
@@ -437,29 +458,50 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
         b.copy_text(text);
         return;
     }
-    if !s.clients.is_empty() {
-        center(
-            c,
-            tr(
-                "Click a name to add/remove",
-                "Клик по имени: в друзья / убрать",
-            ),
-            x + 115.,
-            top + 117.,
-            13,
-            MINT,
-        );
-    }
+    let mut hint = tr(
+        "Click a name to add/remove",
+        "Клик по имени: в друзья / убрать",
+    );
+    let has_skins = s.clients.iter().any(|p| p.skin.is_some());
+    let text_x = if has_skins { 65. } else { 44. };
     let start = top + 123.;
-    let n = ((689. - start) / 34.) as usize;
+    let n = ((689. - start) / 30.) as usize;
     let offset = &mut b.pages.side_scroll;
-    if m.x >= x && m.y >= start && app.keys.wheel != 0. {
+    let list = Rect::new(x, start, 230., n as f32 * 30.);
+    if list.contains(m) && app.keys.wheel != 0. {
         *offset = offset.saturating_add_signed(-3 * app.keys.wheel.signum() as isize);
     }
-    *offset = (*offset).min(s.clients.len().saturating_sub(n));
+    let max = s.clients.len().saturating_sub(n);
+    *offset = (*offset).min(max);
+    let mut width = list.w;
+    if max > 0 {
+        width -= 12.;
+        let rail = Rect::new(x + width, start, 12., list.h);
+        let thumb = (list.h * n as f32 / s.clients.len() as f32).max(12.);
+        let travel = list.h - thumb;
+        if rail.contains(m) && (app.keys.left_down() || app.keys.clicked()) {
+            *offset =
+                (((m.y - start - thumb / 2.) / travel).clamp(0., 1.) * max as f32).round() as usize;
+        }
+        c.rounded(
+            Rect::new(rail.x + 3., start, 6., list.h),
+            3.,
+            WHITE.with_alpha(0.22),
+        );
+        c.rounded(
+            Rect::new(
+                rail.x + 3.,
+                start + travel * *offset as f32 / max as f32,
+                6.,
+                thumb,
+            ),
+            3.,
+            WHITE.with_alpha(0.75),
+        );
+    }
     for (i, p) in s.clients.iter().skip(*offset).take(n).enumerate() {
-        let y = start + i as f32 * 34.;
-        let r = Rect::new(x, y, 230., 33.);
+        let y = start + i as f32 * 30.;
+        let r = Rect::new(x, y, width, 28.8);
         let hot = r.contains(m);
         let friend = b.friends.contains(&p.name, &p.clan);
         c.rounded(
@@ -470,30 +512,51 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
             } else if friend {
                 MINT.with_alpha(0.22)
             } else {
-                BLACK.with_alpha(0.24)
+                WHITE.with_alpha(0.12)
             },
         );
         if p.playing {
             let score = s.score_label(p.score);
             center(
                 c,
-                &fit(c, score.strip_prefix("00:").unwrap_or(&score), 50., 12),
-                x + 26.,
-                y + 21.,
-                12,
+                &fit(c, score.strip_prefix("00:").unwrap_or(&score), 41., 11),
+                x + 21.,
+                y + 19.,
+                11,
                 WHITE,
             );
         }
-        c.outlined(&fit(c, &p.name, 135., 14), x + 54., y + 15., 14, WHITE);
-        c.outlined(&fit(c, &p.clan, 135., 12), x + 54., y + 29., 12, MUTED);
+        let pos = vec2(x + 53., y + 14.);
+        if let Some(name) = player_preview(renderer, p, pos, 0.35)
+            && Rect::new(x + 42., y, 22., 29.).contains(m)
+        {
+            hint = name;
+        }
+        c.outlined(
+            &fit(c, &p.name, width - 32. - text_x, 12),
+            x + text_x,
+            y + 12.,
+            12,
+            WHITE,
+        );
+        c.outlined(
+            &fit(c, &p.clan, width - 32. - text_x, 10),
+            x + text_x,
+            y + 25.,
+            10,
+            MUTED,
+        );
         renderer
             .flags
-            .draw(c, p.country, vec2(x + 210., y + 16.), 34.);
+            .draw(c, p.country, vec2(x + width - 16., y + 14.), 28.);
         if hot && app.keys.clicked() {
             let pair = (p.name.clone(), p.clan.clone());
             b.toggle_friend(&pair.0, &pair.1);
             b.search_preserving_selection();
             return;
         }
+    }
+    if !s.clients.is_empty() {
+        center(c, &fit(c, hint, 230., 13), x + 115., top + 117., 13, MINT);
     }
 }

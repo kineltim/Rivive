@@ -42,3 +42,9 @@ Using the classification from [04: Research missing console commands and 38 sett
 **Presentation and menus.** Weston at 3440x1440 and 144 Hz reproduced the OpenGL cap. Both desktop GL and GLES exceeded 600 submitted frames per second with VSync off on the RX 580. Compared all 11 settings tabs and the editor on isolated 1280x800 displays. `editor_gui.sh` now saves through File and verifies the portal by replaying the edited map on a local server. The editor still uses a tile palette instead of the original group tree. Language coverage, envelope editing and browser filters remain partial.
 
 **Menu traversal.** Compared settings, six appearance sections, six asset tabs, browser toolboxes and six pause tabs by mouse on separate 1280x800 displays. Tested the compact filter buttons, favorite tab reset, friend entry and server info clipboard. Browser player skins, country and type ordering, language catalog and editor panels still differ. The pause comparison used an empty ghost list and did not cast a vote.
+
+## Comments
+
+**Server details and editor.** The player list and F6 dialog now use skins from master data. Checked both views on a dedicated display, including a 128-player roster. `ed_auto_map_reload` reloaded an edited tile on an authenticated local server. The connected editor still requires console commands. The inventory covers 398 of 423 setting names and 113 of 113 command names. Defaults and both limits match for 229 of 236 tested integer settings.
+
+**Registry review.** Groups 7, 11, 15 and 37 have server evidence in `docs/PORT-LOG.md`. The registry now marks 12 groups verified for their listed scenarios. Keep this issue open for remaining menu differences and settings.

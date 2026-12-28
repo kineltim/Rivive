@@ -77,6 +77,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_video_pausewithdemo,"Pause video with demo","Ставить запись на паузу вместе с демо";
                 ed_autosave_interval,"Editor autosave (minutes, 0 = off)","Автосохранение карт (мин, 0 — выкл.)",0,240;
                 ed_autosave_max,"Backups per map (0 = unlimited)","Копий на карту (0 — без лимита)",0,1000;
+                ed_auto_map_reload,"Reload local map on save (RCON)","Перезагрузка локальной карты при сохранении (RCON)";
                 cl_editor_max_history,"Editor undo limit","Действий для отмены в редакторе",1,500;
                 ed_smooth_zoom_time,"Editor zoom duration (ms)","Плавность зума редактора (мс)",0,5000;
                 ed_limit_max_zoom_level,"Limit editor zoom","Ограничивать зум редактора";

@@ -1028,6 +1028,62 @@ mod tests {
             added.resolve(a.client.as_ref().unwrap()).is_none()
         })?;
         assert!(admin::remove_option(a.client.as_mut().unwrap(), &panel.description).is_err());
+        a.command("cl_dummy 0")?;
+        let main = a.client.as_mut().unwrap();
+        // DDNet 20.4 translates sixup IDs and rejects RCON by player ID.
+        let (id, name) = main.vote_players().pop().unwrap();
+        Proposal::Player(Spectate, id, name).force(main, "test")?;
+        until(&mut a, "sixup ID restriction", &|a| {
+            a.active_client()
+                .rcon
+                .lines
+                .iter()
+                .any(|s| s.contains("Access for command set_team denied"))
+        })?;
+        assert_eq!(a.active_client().vote_players().len(), 1);
+        a.disconnect();
+
+        let (_legacy, addr) = crate::test_server::start_with(&[
+            "sv_vote_kick_bantime 0",
+            "sv_vote_kick 1",
+            "sv_vote_spectate 1",
+            &format!("sv_rcon_password {password}"),
+        ])?;
+        a.command(&format!("connect {addr}"))?;
+        until(&mut a, "legacy main", &|a| {
+            a.active_client().state() == State::Online
+        })?;
+        a.client.as_mut().unwrap().rcon_auth("", &password)?;
+        a.command("dummy_connect")?;
+        a.command("cl_dummy 0")?;
+        until(&mut a, "legacy RCON and target", &|a| {
+            a.active_client().rcon.authenticated && !a.active_client().vote_players().is_empty()
+        })?;
+        let main = a.client.as_mut().unwrap();
+        let (id, name) = main.vote_players().pop().unwrap();
+        Proposal::Player(Spectate, id, name.clone()).force(main, "test")?;
+        until(&mut a, "forced spectator", &|a| {
+            a.dummy
+                .as_ref()
+                .unwrap()
+                .client
+                .snapshot()
+                .is_some_and(|s| s.spectating())
+                && a.active_client().vote_players().is_empty()
+        })?;
+        let kick = Proposal::Player(Kick, id, name);
+        assert!(kick.force(a.client.as_mut().unwrap(), "test").is_err());
+        a.client
+            .as_mut()
+            .unwrap()
+            .rcon_command(&format!("set_team {id} 0"))?;
+        until(&mut a, "target back in play", &|a| {
+            kick.resolve(a.active_client()).is_some()
+        })?;
+        kick.force(a.client.as_mut().unwrap(), "test")?;
+        until(&mut a, "forced kick", &|a| a.dummy.is_none())?;
+        assert_eq!(a.active_client().state(), State::Online);
+        assert!(a.active_client().vote.is_none());
         a.disconnect();
         Ok(())
     }

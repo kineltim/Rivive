@@ -279,6 +279,8 @@ jobs:
           DDNET_DEMO_EXTRACT_CHAT: /tmp/rv-demo-tools/demo_extract_chat
         run: |
           cargo test --locked --release --lib client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
+          cargo test --locked --release --lib -- --ignored --test-threads=1 stalled_https_mirror interrupted_mirror
+          cargo test --locked --release --bin rivive -- --ignored --test-threads=1 auto_reload_on_save roster_filters_follow
           # Redirects close and rebind fixed UDP ports while other tests spawn servers.
           cargo test --locked --release --bin rivive desktop::network -- --include-ignored --test-threads=1 --nocapture
           cargo test --locked --release --bin rivive desktop::voting -- --include-ignored --nocapture

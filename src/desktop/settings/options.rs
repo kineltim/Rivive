@@ -96,6 +96,7 @@ options! {
     cl_editor_max_history,50,500;
     ed_autosave_interval,10,240;
     ed_autosave_max,10,1000;
+    ed_auto_map_reload,1,1;
     ed_smooth_zoom_time,250,5000;
     ed_limit_max_zoom_level,1,1;
     ed_zoom_target,0,1;

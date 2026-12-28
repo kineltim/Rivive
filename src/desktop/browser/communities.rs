@@ -36,6 +36,7 @@ impl Default for Tag {
 }
 #[derive(Default)]
 struct Directory {
+    map_mirror: Option<String>,
     icons: Vec<icons::Spec>,
     location: Location,
     servers: BTreeMap<SocketAddr, Arc<Tag>>,
@@ -46,6 +47,10 @@ impl Directory {
         ensure!(bytes.len() as u64 <= LIMIT, "community directory too large");
         let root: Value = serde_json::from_slice(bytes)?;
         let mut dir = Self {
+            map_mirror: root["map-download-url"]
+                .as_str()
+                .filter(|s| s.len() < 100)
+                .map(str::to_owned),
             location: Location::parse(root["location"].as_str().unwrap_or("")),
             ..Default::default()
         };
@@ -187,6 +192,9 @@ pub struct Row {
     pub players: usize,
 }
 impl Groups {
+    pub fn map_mirror(&self) -> Option<&str> {
+        self.directory.map_mirror.as_deref()
+    }
     pub(super) fn tutorial(&self, addr: &SocketAddr) -> bool {
         self.directory
             .servers
@@ -547,6 +555,7 @@ mod tests {
     use super::*;
     fn directory() -> Vec<u8> {
         serde_json::to_vec(&json!({
+            "map-download-url":"https://mirror.ddnet.org/maps",
             "news":"New maps",
             "communities":[
                 {"id":"ddnet","name":"Network"},
@@ -576,6 +585,7 @@ mod tests {
             ..Default::default()
         };
         b.groups.directory = Directory::parse(&directory()).unwrap();
+        assert_eq!(b.groups.map_mirror(), Some("https://mirror.ddnet.org/maps"));
         b.groups.assign(&mut b.entries);
         b.search();
         b

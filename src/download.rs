@@ -58,6 +58,7 @@ pub fn store(path: &Path, bytes: &[u8]) -> Result<()> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapDownloadSettings {
     base: String,
+    directory_base: Option<String>,
     pub connect_ms: u32,
     pub low_speed_limit: u32,
     pub low_speed_time: u32,
@@ -65,7 +66,8 @@ pub struct MapDownloadSettings {
 impl Default for MapDownloadSettings {
     fn default() -> Self {
         Self {
-            base: "https://maps.ddnet.org".into(),
+            base: Self::DEFAULT_BASE.into(),
+            directory_base: None,
             connect_ms: 2000,
             low_speed_limit: 4000,
             low_speed_time: 3,
@@ -73,8 +75,31 @@ impl Default for MapDownloadSettings {
     }
 }
 impl MapDownloadSettings {
+    const DEFAULT_BASE: &str = "https://maps.ddnet.org";
+    /// Session-only hint from the official directory. Never use a host
+    /// supplied by a game server or write the hint back to the profile.
+    pub fn set_directory_base(&mut self, hint: Option<&str>) {
+        self.directory_base = hint.and_then(|raw| {
+            let mut mirror = Self::default();
+            mirror.set_base(raw).ok()?;
+            let parsed = url::Url::parse(mirror.base()).ok()?;
+            let host = parsed.domain()?;
+            (host.ends_with(".ddnet.org") && parsed.port().is_none()).then_some(mirror.base)
+        });
+    }
+    pub fn effective_base(&self) -> &str {
+        if self.base == Self::DEFAULT_BASE {
+            self.directory_base.as_deref().unwrap_or(&self.base)
+        } else {
+            &self.base
+        }
+    }
     pub fn base(&self) -> &str {
         &self.base
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn loopback_mirror(&mut self, port: u16) {
+        self.base = format!("http://127.0.0.1:{port}");
     }
     pub fn set_base(&mut self, raw: &str) -> Result<()> {
         ensure!(
@@ -106,7 +131,7 @@ impl MapDownloadSettings {
             .remove(b'~');
         format!(
             "{}/{}_{}.map",
-            self.base,
+            self.effective_base(),
             utf8_percent_encode(name, ESCAPE),
             digest_hex(sha)
         )
@@ -254,6 +279,31 @@ impl Fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directory_mirror_is_temporary_and_never_overrides_user_choice() -> Result<()> {
+        let mut cfg = MapDownloadSettings::default();
+        cfg.set_directory_base(Some("https://mirror.ddnet.org/maps/"));
+        assert_eq!(cfg.base(), "https://maps.ddnet.org");
+        assert!(
+            cfg.url("A B", &[1; 32])
+                .starts_with("https://mirror.ddnet.org/maps/A%20B_")
+        );
+        cfg.set_base("https://example.org/maps")?;
+        assert_eq!(cfg.effective_base(), cfg.base());
+        cfg.set_base(MapDownloadSettings::DEFAULT_BASE)?;
+        assert_eq!(cfg.effective_base(), "https://mirror.ddnet.org/maps");
+        for bad in [
+            "http://maps.ddnet.org",
+            "https://maps.ddnet.org.invalid",
+            "https://127.0.0.1",
+            "https://x.ddnet.org:8080",
+            "https://x.ddnet.org/?secret",
+        ] {
+            cfg.set_directory_base(Some(bad));
+            assert_eq!(cfg.effective_base(), cfg.base());
+        }
+        Ok(())
+    }
     #[test]
     fn custom_mirror_only_accepts_local_https_configuration() -> Result<()> {
         let mut cfg = MapDownloadSettings::default();

@@ -1743,6 +1743,85 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback sockets"]
+    fn interrupted_mirror_then_new_mirror_on_original_server() -> Result<()> {
+        use std::io::{BufRead, BufReader, Write};
+        let (server, addr) = crate::test_server::start()?;
+        let mut settings = crate::MapDownloadSettings::default();
+        let mut tutorial = Vec::new();
+        for attempt in 0..2 {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            listener.set_nonblocking(true)?;
+            settings.loopback_mirror(listener.local_addr()?.port());
+            let cache = server.1.join(format!("mirror-{attempt}"));
+            let mut client = Client::new(
+                addr,
+                Config {
+                    maps: None,
+                    cache: Some(cache.clone()),
+                    https: true,
+                    map_download: settings.clone(),
+                    ..Default::default()
+                },
+                true,
+            )?;
+            let start = Instant::now();
+            let mut served = false;
+            let mut udp = false;
+            while client.snapshots < 3 {
+                ensure!(
+                    start.elapsed() < Duration::from_secs(12),
+                    "stuck in {:?}",
+                    client.state()
+                );
+                client.update(&Input::default())?;
+                if let Ok((mut socket, _)) = listener.accept() {
+                    ensure!(!served && client.map_download_https());
+                    let download = client.download.as_ref().unwrap();
+                    let hash = crate::download::digest_hex(&download.sha.unwrap());
+                    socket.set_nonblocking(false)?;
+                    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+                    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+                    let mut reader = BufReader::new(&socket);
+                    let mut line = String::new();
+                    reader.read_line(&mut line)?;
+                    assert!(line.starts_with(&format!("GET /Tutorial_{hash}.map ")));
+                    while line != "\r\n" {
+                        line.clear();
+                        ensure!(reader.read_line(&mut line)? > 0);
+                    }
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        download.id.size
+                    )?;
+                    if attempt == 0 {
+                        socket.write_all(b"truncated map")?;
+                    } else {
+                        socket.write_all(&tutorial)?;
+                    }
+                    served = true;
+                }
+                udp |= client.state() == State::Downloading && !client.map_download_https();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(served);
+            assert_eq!(udp, attempt == 0);
+            let files = std::fs::read_dir(cache)?.collect::<std::io::Result<Vec<_>>>()?;
+            assert_eq!(files.len(), 1);
+            let bytes = std::fs::read(files[0].path())?;
+            assert_eq!(bytes, client.raw_map.as_deref().unwrap());
+            if attempt == 0 {
+                tutorial = bytes;
+            } else {
+                assert_eq!(bytes, tutorial);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn disabling_dummy_prediction_drops_only_shared_input() -> Result<()> {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;

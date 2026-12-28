@@ -1501,8 +1501,13 @@ fn server_details(
         b.search_preserving_selection();
         return;
     }
+    let name_x = if server.clients.iter().any(|p| p.skin.is_some()) {
+        215.
+    } else {
+        183.
+    };
     for (x, title) in [
-        (183., tr("Player", "Игрок")),
+        (name_x, tr("Player", "Игрок")),
         (500., tr("Clan", "Клан")),
         (
             715.,
@@ -1544,10 +1549,11 @@ fn server_details(
             19,
             color,
         );
+        server_list::player_preview(renderer, p, vec2(195., y + 15.5), 0.5);
         text(
             canvas,
-            &fit(canvas, &p.name, 300., 17),
-            183.,
+            &fit(canvas, &p.name, 483. - name_x, 17),
+            name_x,
             y + 21.,
             17,
             color,

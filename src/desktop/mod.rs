@@ -636,6 +636,7 @@ impl App {
         self.browsing = false;
         self.map = None;
         self.config.sixup = self.address.trim().starts_with("tw-0.7+udp://");
+        self.sync_map_download();
         match super::resolve(&self.address, &self.config.bind)
             .and_then(|peer| Client::connect(peer, self.config.clone()))
         {

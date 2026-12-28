@@ -20,6 +20,7 @@ pub(super) enum Command {
     Items,
     Align,
     Keys,
+    AutoReload,
 }
 
 use Command::*;
@@ -47,6 +48,12 @@ const SETTINGS: &[Item] = &[
     (Items, "Ingame entities", "Игровые объекты", ""),
     (Align, "Align quads", "Привязка квадов", ""),
     (Keys, "Show keys", "Показывать клавиши", ""),
+    (
+        AutoReload,
+        "Reload local map on save (RCON)",
+        "Перезагрузка при записи (RCON)",
+        "",
+    ),
 ];
 
 pub(super) struct Toolbar {
@@ -229,6 +236,7 @@ impl Editor {
                     Items => opts.ed_show_ingame_entities != 0,
                     Align => opts.ed_align_quads != 0,
                     Keys => opts.ed_showkeys != 0,
+                    AutoReload => opts.ed_auto_map_reload != 0,
                     _ => false,
                 };
                 if hot || active {
@@ -250,6 +258,7 @@ impl Editor {
             Items => opts.ed_show_ingame_entities ^= 1,
             Align => opts.ed_align_quads ^= 1,
             Keys => opts.ed_showkeys ^= 1,
+            AutoReload => opts.ed_auto_map_reload ^= 1,
             Center => {
                 self.center = vec2(dimensions.0 as f32, dimensions.1 as f32) * 16.;
                 self.zoom_anchor = None;
