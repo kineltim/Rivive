@@ -118,7 +118,7 @@ impl App {
         if alpha <= 0. {
             return;
         }
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let title = if a.moderator {
             tr("Moderator alert", "Сообщение модератора")
         } else {

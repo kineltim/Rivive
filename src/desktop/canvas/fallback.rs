@@ -8,6 +8,7 @@ use std::{
 };
 
 static FALLBACK: OnceLock<Option<FontVec>> = OnceLock::new();
+static CATALOG: OnceLock<FontVec> = OnceLock::new();
 static ICONS: OnceLock<FontVec> = OnceLock::new();
 
 fn open(path: &Path) -> Option<FontVec> {
@@ -52,6 +53,13 @@ fn load() -> Option<FontVec> {
 
 const ICON_RANGE: std::ops::RangeInclusive<char> = '\u{e000}'..='\u{f8ff}';
 
+fn catalog() -> &'static FontVec {
+    CATALOG.get_or_init(|| {
+        FontVec::try_from_vec(include_bytes!("../../../assets/fonts/RiviveCatalog.otf").to_vec())
+            .expect("bundled DDNet catalog font")
+    })
+}
+
 fn lookup(ch: char) -> Option<(&'static FontVec, GlyphId)> {
     if ch.is_control() {
         return None;
@@ -62,6 +70,12 @@ fn lookup(ch: char) -> Option<(&'static FontVec, GlyphId)> {
                 .expect("bundled Font Awesome Free 6.7.2")
         })
     } else {
+        // Only probe the filesystem for text outside the shipped translations.
+        let face = catalog();
+        let id = face.glyph_id(ch);
+        if id.0 != 0 {
+            return Some((face, id));
+        }
         FALLBACK.get_or_init(load).as_ref()?
     };
     let id = face.glyph_id(ch);
@@ -122,6 +136,45 @@ fn rasterize_outline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_fonts_draw_every_catalog_character() {
+        let font = fontdue::Font::from_bytes(
+            include_bytes!("../../../assets/DejaVuSans.ttf").as_slice(),
+            Default::default(),
+        )
+        .unwrap();
+        let mut chars = std::collections::BTreeSet::new();
+        let index = include_str!("../../../assets/languages/index.txt");
+        for line in index.lines() {
+            if let Some(value) = line.strip_prefix("== ") {
+                chars.extend(value.chars());
+            } else if !line.is_empty() && !line.starts_with('#') {
+                let text = fs::read_to_string(format!("assets/languages/{line}.txt")).unwrap();
+                for value in text.lines().filter_map(|s| s.strip_prefix("== ")) {
+                    chars.extend(value.chars());
+                }
+            }
+        }
+        assert_eq!(chars.len(), 2049);
+        for ch in chars {
+            assert!(
+                font.lookup_glyph_index(ch) != 0 || catalog().glyph_id(ch).0 != 0,
+                "missing {ch:?}"
+            );
+            let (metrics, pixels) = rasterize(&font, ch, 20);
+            assert!(
+                (metrics.advance_width - advance(&font, ch, 20)).abs() < 0.01,
+                "{ch:?}"
+            );
+            if ch == '\u{200c}' {
+                assert_eq!(metrics.advance_width, 0.);
+            } else if !ch.is_whitespace() {
+                assert!(pixels.iter().any(|&p| p > 0), "blank {ch:?}");
+            }
+        }
+    }
+
     #[test]
     fn original_cjk_ink_baseline_and_scale() {
         let face = open(Path::new("tests/fixtures/RiviveTestCJK.otf")).unwrap();

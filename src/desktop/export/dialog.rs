@@ -40,7 +40,7 @@ pub(super) struct Live {
     backend: crate::desktop::vulkan::Backend,
     gpu_name: String,
     zoom: f32,
-    ru: bool,
+    locale: crate::desktop::Locale,
 }
 impl Live {
     pub(super) fn apply(self, app: &mut App) -> Arc<Progress> {
@@ -52,7 +52,7 @@ impl Live {
         let _ = app.entity_background.select(&self.background);
         app.display.gpu_name = self.gpu_name;
         app.display.backend = self.backend;
-        app.ru = self.ru;
+        app.locale = self.locale;
         self.progress
     }
 }
@@ -127,7 +127,7 @@ impl Dialog {
     fn start(&mut self, app: &App) -> Result<()> {
         let dir = demos::directory()?.with_file_name("videos");
         fs::create_dir_all(&dir)?;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let target = dir
             .join(video_filename(&self.name).map_err(|_| {
                 anyhow::anyhow!(tr("Invalid video name", "Недопустимое имя видео"))
@@ -161,7 +161,7 @@ impl Dialog {
                 backend: app.display.active_backend,
                 gpu_name: app.display.gpu_name.clone(),
                 zoom: app.zoom,
-                ru: app.ru,
+                locale: app.locale,
             }),
             ..Default::default()
         };
@@ -205,7 +205,7 @@ impl Dialog {
     }
     pub fn show(&mut self, c: &Canvas, app: &App, mouse: Vec2) -> bool {
         let k = &app.keys;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         dialog::frame(
             c,
             tr("Render demo", "Создание видео"),

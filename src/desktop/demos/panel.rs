@@ -108,7 +108,7 @@ impl App {
                     Ok(path) => {
                         let msg = format!(
                             "{}  {}",
-                            language(self.ru)("Clip saved", "Фрагмент сохранён"),
+                            language(self.locale)("Clip saved", "Фрагмент сохранён"),
                             path.display()
                         );
                         self.console.print(&msg);
@@ -194,7 +194,7 @@ impl App {
             let end = b.unwrap_or(info.duration);
             if end <= begin && !(!marked && info.seven) {
                 self.notice = Some((
-                    language(self.ru)("Empty interval", "Пустой интервал").into(),
+                    language(self.locale)("Empty interval", "Пустой интервал").into(),
                     Instant::now(),
                 ));
                 return Ok(false);
@@ -276,7 +276,7 @@ impl Panel {
         }
     }
     pub(super) fn draw_header(&self, c: &Canvas, app: &App, area: Rect) {
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let m = app.keys.cursor;
         let [keys, save, close] = header(area);
         let z = area.w / 600.;
@@ -339,7 +339,7 @@ impl Panel {
             {
                 format!(
                     "{}   ·   {}",
-                    spectator::flag_label(flag, app.ru),
+                    spectator::flag_label(flag, app.locale),
                     self.name
                 )
             } else {
@@ -404,7 +404,7 @@ impl Panel {
     pub(super) fn draw_cut(&self, c: &Canvas, app: &App) {
         let Some(cut) = &self.cut else { return };
         let d = Dialog::new(c.size, cut.legacy.is_some());
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let m = app.keys.cursor;
         let (x, y, w) = (d.outer.x, d.outer.y, d.outer.w);
         c.draw_rectangle(0., 0., c.size.x, c.size.y, BLACK.with_alpha(0.5));

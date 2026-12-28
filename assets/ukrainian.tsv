@@ -1,0 +1,71 @@
+Credits	Автори
+may cause delay	можлива затримка
+Welcome to Rivive!	Вітаємо в Rivive!
+Join	Увійти
+Connect	Підключитися
+Tab  Quick connect     F5  Local maps     F6  Skins     F9  Sound	Tab  Швидке підключення     F5  Локальні мапи     F6  Скіни     F9  Звук
+Main	Основний
+Dummy name	Ім’я даммі
+Auto (+2)	Авто (+2)
+Server full	Сервер заповнений
+Connection timed out	Час очікування підключення минув
+Trying again in	Повторне підключення через
+s	с
+Connecting	Підключення
+Negotiating	Узгодження протоколу
+Waiting for map	Очікування мапи
+Map loaded	Мапу завантажено
+Entering game	Вхід у гру
+Searching the local network…	Пошук у локальній мережі…
+No favorite servers found	Вибраних серверів не знайдено
+Clipboard unavailable	Буфер обміну недоступний
+Map name copied	Назву мапи скопійовано
+Server address copied	Адресу сервера скопійовано
+Loading servers…	Завантаження серверів…
+Filters	Фільтри
+Friends only	Лише друзі
+Add friend	Додати
+Server regions	Регіони
+of	з
+servers	серверів
+Practice	Тренування
+Teleport to cursor	Телепорт до курсора
+Bars inside freeze (%)	Смужки в заморозці (%)
+Use 0.6 skin	Скін 0.6
+Edit parts	Редагувати частини
+Additional HUD settings	Додаткові налаштування HUD
+Cannot locate Rivive	Не знайдено каталог Rivive
+Missing windows/rivive.exe	Немає файла windows/rivive.exe
+Missing DLLs in windows/angle	Немає DLL у windows/angle
+Could not start Wine	Не вдалося запустити Wine
+Windows client running	Клієнт Windows запущено
+Launch in a separate window	Запустити в окремому вікні
+Uses the Windows profile	Використовує профіль Windows
+Driver only offers synchronized output	Драйвер підтримує лише синхронний вивід
+Renderer set via RIVIVE_BACKEND	Рендерер задано через RIVIVE_BACKEND
+Using fallback renderer	Використовується резервний рендерер
+Settings saving disabled	Збереження налаштувань вимкнено
+Wine failed. See terminal.	Помилка Wine. Перевірте термінал.
+Closest mode	Найближчий режим
+Exclusive unavailable. Using desktop mode	Ексклюзивний режим недоступний. Увімкнено режим робочого столу
+Current display	Поточний монітор
+Video mode	Відеорежим
+Window size	Розмір вікна
+GPU after restart	GPU після перезапуску
+Wait	Зачекайте
+Full	Заповнено
+Always	Завжди
++ Frozen	+ Заморожені
+Unlimited	Без обмежень
+ms	мс
+Local movement prediction	Передбачення власного руху
+Early player inputs	Раннє введення гравців
+Local firing effects	Локальні ефекти пострілів
+Prediction amount	Величина передбачення
+Extra delay (overrides %)	Додаткова затримка (замість %)
+Smooth player corrections	Згладжувати поправки позицій
+Zoom level · lower is farther	Масштаб (менше значення віддаляє камеру)
+Zoom transition	Плавність зміни масштабу
+Switch target with mouse	Змінювати ціль мишею
+HUD scale	Масштаб HUD
+Prediction time	Час передбачення

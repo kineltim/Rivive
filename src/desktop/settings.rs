@@ -13,6 +13,7 @@ mod display;
 pub(super) use background::Background;
 mod files;
 mod general;
+mod languages;
 pub(super) use display::Display;
 pub(super) use files::{directory as open_directory, open as open_link};
 mod options;
@@ -30,6 +31,7 @@ pub(super) use themes::{MenuCamera, Theme};
 #[derive(Default)]
 pub(super) struct Panel {
     page: usize,
+    languages: languages::List,
     sub: usize,
     drag: Option<(&'static str, usize)>,
     slider_grab_offset: f32,
@@ -162,7 +164,7 @@ impl App {
     }
     pub(super) fn settings_menu(&mut self, r: &Renderer, m: Vec2) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let tab = self.options.ui_settings_page as usize;
         if let Some(key) = self.settings.swatch {
             if self.keys.pressed(KeyCode::Escape)
@@ -297,10 +299,14 @@ impl App {
             } else {
                 tr(en, ru)
             };
-            let size = if c.width(label, 21) > 138. { 17 } else { 21 };
+            let size = (12..=21)
+                .rev()
+                .find(|&s| c.width(label, s) <= 138.)
+                .unwrap_or(12);
+            let label = fit(c, label, 138., size);
             c.outlined(
-                label,
-                sidebar + (144. - c.width(label, size)) * 0.5,
+                &label,
+                sidebar + (144. - c.width(&label, size)) * 0.5,
                 rect.y + 23.,
                 size,
                 WHITE,
@@ -316,63 +322,7 @@ impl App {
             self.settings.drag = None;
         }
         match tab {
-            0 => {
-                if self.keys.pressed(KeyCode::Home) || self.keys.pressed(KeyCode::ArrowUp) {
-                    self.ru = false;
-                } else if self.keys.pressed(KeyCode::End) || self.keys.pressed(KeyCode::ArrowDown) {
-                    self.ru = true;
-                }
-                c.rounded(
-                    Rect::new(left + 24., 64., sidebar - left - 48., 523.),
-                    7.,
-                    BLACK.with_alpha(0.15),
-                );
-                for (i, (label, code)) in
-                    [("English", 826), ("Русский", 643)].into_iter().enumerate()
-                {
-                    let rect = Rect::new(
-                        left + 24.,
-                        64. + i as f32 * 28.8,
-                        sidebar - left - 48.,
-                        28.8,
-                    );
-                    let hot = rect.contains(m);
-                    if hot && self.keys.clicked() {
-                        self.ru = i == 1;
-                    }
-                    let active = usize::from(self.ru) == i;
-                    c.rounded(
-                        rect,
-                        7.,
-                        WHITE.with_alpha(if active {
-                            0.5
-                        } else if hot {
-                            0.15
-                        } else {
-                            0.
-                        }),
-                    );
-                    r.flags
-                        .draw(c, code, vec2(rect.x + 28.8, rect.y + 14.4), 43.2);
-                    c.outlined(label, rect.x + 60., rect.y + 20., 19, WHITE);
-                }
-                c.rounded(
-                    Rect::new(left + 24., 591., sidebar - left - 48., 93.),
-                    7.,
-                    BLACK.with_alpha(0.3),
-                );
-                text(
-                    c,
-                    tr(
-                        "English translation by the DDNet Team",
-                        "Русский перевод Rivive",
-                    ),
-                    left + 38.,
-                    618.,
-                    16,
-                    WHITE,
-                );
-            }
+            0 => self.language_page(r, m, left + 24., sidebar - 24.),
             1 => self.general_page(r, m, left + 24., sidebar - 24.),
             2 => self.player_page(r, m, left + 24., sidebar - 24.),
             3 => self.tee_page(r, m, left + 24., sidebar - 24.),
@@ -384,7 +334,7 @@ impl App {
             9 => r.assets_page(self, m, left + 24., sidebar - 24.),
             10 => credits(
                 c,
-                self.ru,
+                self.locale,
                 &self.keys,
                 m,
                 &mut self.settings,
@@ -407,7 +357,7 @@ impl App {
 
     fn profile_page(&mut self, r: &Renderer, m: Vec2) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let d = self.edit_dummy;
         let cfg = &self.config;
         let (name, clan, code, skin, colors) = if d {
@@ -526,7 +476,7 @@ impl App {
         }
     }
     fn profile_switch(&mut self, c: &Canvas, m: Vec2) -> bool {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         for (i, label) in [tr("Main player", "Основной игрок"), tr("Dummy", "Дамми")]
             .into_iter()
             .enumerate()
@@ -592,7 +542,7 @@ impl App {
 
     fn option_page(&mut self, r: &Renderer, m: Vec2, tab: i32) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let mut y = 114.;
         if tab == 1 {
             self.theme_buttons(c, m);
@@ -790,7 +740,7 @@ impl App {
             &fit(
                 c,
                 if self.settings.swatch.is_some() {
-                    language(self.ru)("Color", "Цвет")
+                    language(self.locale)("Color", "Цвет")
                 } else {
                     row.label
                 },
@@ -804,7 +754,7 @@ impl App {
         );
         if row.key == "gfx_fsaa_samples" {
             let label = if value <= 1 {
-                language(self.ru)("Off", "Выкл.").to_owned()
+                language(self.locale)("Off", "Выкл.").to_owned()
             } else {
                 format!("×{value}")
             };
@@ -813,7 +763,7 @@ impl App {
                 .then_some([2, 4, 8, 16].into_iter().find(|&n| n > value).unwrap_or(0));
         }
         if row.key == "gfx_fullscreen" {
-            let tr = language(self.ru);
+            let tr = language(self.locale);
             let mode = [
                 tr("Windowed", "Оконный"),
                 tr("Exclusive", "Эксклюзивный"),
@@ -832,7 +782,7 @@ impl App {
             "cl_hook_coll_tip_color" | "cl_chat_background_color" | "ui_color"
         );
         if row.max == 0xffffff || tip {
-            let tr = language(self.ru);
+            let tr = language(self.locale);
             if button(
                 k,
                 c,
@@ -976,8 +926,16 @@ fn default_color(key: &str) -> i32 {
     }
 }
 
-fn credits(c: &Canvas, ru: bool, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) {
-    let tr = language(ru);
+fn credits(
+    c: &Canvas,
+    locale: crate::desktop::Locale,
+    k: &Keys,
+    m: Vec2,
+    p: &mut Panel,
+    left: f32,
+    right: f32,
+) {
+    let tr = language(locale);
     let mut link = |y: f32, prefix: &str, label: &str, suffix: &str, url: &str| {
         let x = left + c.width(prefix, 19);
         let width = c.width(label, 19);
@@ -1020,7 +978,7 @@ fn credits(c: &Canvas, ru: bool, k: &Keys, m: Vec2, p: &mut Panel, left: f32, ri
         .next()
         .unwrap();
     let mut y = 137.;
-    let names = if ru {
+    let names = if locale.is_russian() {
         names
             .replacen("Help and code by ", "Код и помощь: ", 1)
             .replace(" & others", " и другие")

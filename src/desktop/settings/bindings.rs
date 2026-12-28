@@ -29,7 +29,7 @@ impl App {
             self.option_page(r, m, 5);
             return;
         }
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let c = &r.canvas;
         let click = self.keys.clicked();
         let area = Rect::new(left, 64.8, right - left - 24., 583.2);

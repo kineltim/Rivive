@@ -238,7 +238,7 @@ impl Session {
             );
         }
         if app.keys.pressed(KeyCode::F8) {
-            app.ru = !app.ru;
+            app.locale = Locale::legacy(!app.locale.is_russian());
         }
         if app.keys.pressed(KeyCode::F11) {
             app.toggle_fullscreen();
@@ -292,7 +292,7 @@ impl Session {
                 app.notice = Some((
                     format!(
                         "{}   {:.0}%",
-                        language(app.ru)("Mouse sensitivity", "Чувствительность мыши"),
+                        language(app.locale)("Mouse sensitivity", "Чувствительность мыши"),
                         app.keys.sensitivity * 100.
                     ),
                     now,
@@ -333,13 +333,13 @@ impl Session {
                 match reply {
                     Ok(t) => app.console.print(format!(
                         "{}  {:.2} {}",
-                        language(app.ru)("Latency", "Задержка"),
+                        language(app.locale)("Latency", "Задержка"),
                         t.as_secs_f64() * 1000.,
-                        language(app.ru)("ms", "мс")
+                        language(app.locale)("ms", "мс")
                     )),
                     Err(_) => app
                         .console
-                        .warn(language(app.ru)("Ping timed out", "Нет ответа на ping")),
+                        .warn(language(app.locale)("Ping timed out", "Нет ответа на ping")),
                 }
             }
         }
@@ -360,12 +360,12 @@ impl Session {
             Ok(None) => None,
             Ok(Some(path)) => Some(format!(
                 "{}  {}",
-                language(app.ru)("Screenshot", "Снимок"),
+                language(app.locale)("Screenshot", "Снимок"),
                 path.display()
             )),
             Err(e) => Some(format!(
                 "{}  {e:#}",
-                language(app.ru)("Screenshot failed", "Ошибка снимка")
+                language(app.locale)("Screenshot failed", "Ошибка снимка")
             )),
         };
         if let Some(line) = status {
@@ -392,7 +392,12 @@ impl Session {
             } else {
                 &mut app.console
             };
-            console.draw(&self.renderer.canvas, app.ru, app.keys.cursor, &app.options);
+            console.draw(
+                &self.renderer.canvas,
+                app.locale,
+                app.keys.cursor,
+                &app.options,
+            );
         }
         app.draw_back(&self.renderer.canvas);
         let hidden = app.demo_panel.hidden && app.keys.focused && !app.keys.overlay_open();

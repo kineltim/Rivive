@@ -150,7 +150,7 @@ impl Session {
 
 impl App {
     pub(in crate::desktop) fn video_command(&mut self, cmd: &str, arg: &str) -> Result<String> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         ensure!(
             arg.is_empty() || cmd == "start_video",
             "{cmd} takes no arguments"
@@ -228,7 +228,7 @@ impl App {
             let message = match self.recorder.join() {
                 Ok(path) => format!(
                     "{}  {}",
-                    language(self.ru)("Video saved", "Видео сохранено"),
+                    language(self.locale)("Video saved", "Видео сохранено"),
                     path.display()
                 ),
                 Err(e) => format!("Video · {e:#}"),

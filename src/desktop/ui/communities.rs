@@ -8,7 +8,7 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, col: usize, a
     let k = &app.keys;
     let b = &mut app.browser;
     let g = &mut b.groups;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let Rect { x, y, w, h } = area;
     let header = 22.8;
     c.rounded(area, 5., BLACK.with_alpha(0.15));
@@ -199,7 +199,7 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, col: usize, a
 }
 
 pub(super) fn panel(renderer: &Renderer, app: &mut App, mouse: Vec2) {
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let c = &renderer.canvas;
     let k = &app.keys;
     let b = &mut app.browser;

@@ -89,7 +89,7 @@ impl Dialog {
     }
     pub fn show(&mut self, c: &Canvas, app: &App, mouse: Vec2) -> Option<Option<PathBuf>> {
         let k = &app.keys;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let label = match (self.folder, self.rename) {
             (true, true) => tr("Rename folder", "Переименовать папку"),
             (true, false) => tr("Delete folder", "Удалить папку"),
@@ -110,11 +110,11 @@ impl Dialog {
             c.outlined(line, 372., 395., 15, WHITE);
         } else {
             let file = self.path.file_name().unwrap_or_default().to_string_lossy();
-            let msg = if self.folder && app.ru {
+            let msg = if self.folder && app.locale.is_russian() {
                 format!("Вы уверены, что хотите удалить папку '{file}'?")
             } else if self.folder {
                 format!("Are you sure that you want to delete the folder '{file}'?")
-            } else if app.ru {
+            } else if app.locale.is_russian() {
                 format!("Вы уверены, что хотите удалить демо '{file}'?")
             } else {
                 format!("Are you sure that you want to delete the demo '{file}'?")

@@ -41,7 +41,7 @@ impl SpeedTrend {
 }
 
 fn camera_label(app: &App, s: &Snapshot) -> String {
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     if app.controls.spec_lock {
         return tr("Camera locked", "Камера закреплена").into();
     }
@@ -62,7 +62,7 @@ fn camera_label(app: &App, s: &Snapshot) -> String {
         }
     };
     if let Some(flag) = s.spectator_flag() {
-        let label = spectator::flag_label(flag, app.ru);
+        let label = spectator::flag_label(flag, app.locale);
         return match s.flag_carriers().map(|ids| ids[flag.team()]) {
             Some(id @ 0..=127) => format!("{label}  {}", name(id)),
             _ => label.into(),
@@ -90,7 +90,7 @@ impl Renderer {
         let mut end = w - 4. * u;
         if app.available_camera().is_some() {
             let enabled = !app.controls.manual_zoom;
-            let label = language(app.ru)("AUTO", "АВТО");
+            let label = language(app.locale)("AUTO", "АВТО");
             let font = (6. * u).round() as u16;
             let width = c.width(label, font) + 15. * u;
             let left = end - width;
@@ -124,7 +124,7 @@ impl Renderer {
     ) -> f32 {
         let opt = &app.hud;
         let canvas = &self.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let zoom = app.keys.camera.cl_hud_scale;
         let u = canvas.hud_unit(zoom);
         let scale = canvas.hud_scale(zoom);

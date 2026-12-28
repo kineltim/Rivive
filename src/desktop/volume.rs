@@ -69,7 +69,7 @@ impl App {
                 if step != 0 || mute {
                     self.levels.master =
                         (i16::from(self.levels.master) + 5 * step).clamp(0, 100) as u8;
-                    let tr = language(self.ru);
+                    let tr = language(self.locale);
                     let label = if self.muted {
                         tr("Muted", "Звук выключен")
                     } else {
@@ -147,7 +147,7 @@ impl App {
 
     pub fn draw_sound_panel(&self, canvas: &Canvas, available: bool) {
         canvas.screen_layout();
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let layout = Layout::new(canvas.size);
         let r = layout.panel;
         let mouse = self.keys.cursor;

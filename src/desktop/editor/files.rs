@@ -83,10 +83,10 @@ impl Dialog {
         k: &Keys,
         mouse: Vec2,
         e: &mut Editor,
-        ru: bool,
+        locale: crate::desktop::Locale,
         reload: Option<&mut Client>,
     ) -> bool {
-        let tr = language(ru);
+        let tr = language(locale);
         c.draw_rectangle(0., 0., 1024., 720., BLACK.with_alpha(0.65));
         c.rounded(Rect::new(227., 172., 570., 376.), 14., INK);
         let title = match self.mode {

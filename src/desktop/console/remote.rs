@@ -133,7 +133,7 @@ impl App {
             (String::new(), binds::decode_argument(arg))
         };
         if self.config.sixup && !user.is_empty() {
-            self.console.print(language(self.ru)(
+            self.console.print(language(self.locale)(
                 "0.7 sends only the password",
                 "Протокол 0.7 передаёт только пароль",
             ));
@@ -142,7 +142,7 @@ impl App {
         if self.dummy.is_some() {
             self.remote.mirror = Some(Mirror::new(false, user, password));
         }
-        self.console.print(language(self.ru)(
+        self.console.print(language(self.locale)(
             "RCON login sent · F2 for replies",
             "Запрос RCON отправлен · ответы в F2",
         ));

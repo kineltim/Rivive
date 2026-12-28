@@ -139,8 +139,8 @@ pub(super) fn brushes(layer: PhysicsLayer) -> &'static [Label] {
         Tune => &[(68, "Zone", "Зона"), (0, "Erase", "Ластик")],
     }
 }
-pub(super) fn title(layer: PhysicsLayer, ru: bool) -> &'static str {
-    let tr = language(ru);
+pub(super) fn title(layer: PhysicsLayer, locale: crate::desktop::Locale) -> &'static str {
+    let tr = language(locale);
     match layer {
         Game => tr("1  Game", "1  Игровой"),
         Tele => tr("2  Tele", "2  Телепорт"),
@@ -150,8 +150,8 @@ pub(super) fn title(layer: PhysicsLayer, ru: bool) -> &'static str {
         Tune => tr("6  Tune", "6  Настройки"),
     }
 }
-fn weapon_name(delay: u8, ru: bool) -> &'static str {
-    let tr = language(ru);
+fn weapon_name(delay: u8, locale: crate::desktop::Locale) -> &'static str {
+    let tr = language(locale);
     match delay {
         1 => tr("Gun", "Пистолет"),
         2 => tr("Grenade", "Граната"),
@@ -240,10 +240,10 @@ impl Editor {
         c: &Canvas,
         k: &Keys,
         mouse: Vec2,
-        ru: bool,
+        locale: crate::desktop::Locale,
         enabled: bool,
     ) {
-        let tr = language(ru);
+        let tr = language(locale);
         let (labels, h) = self.palette();
         let mut y = 114. + labels.len() as f32 * h;
         let mut field = |label: &str, v: i32, min: i32, max: i32, step: i32| -> i32 {
@@ -289,7 +289,7 @@ impl Editor {
                 ) as u8;
                 if self.layer == Switch && self.page == Palette::Tiles {
                     b[3] = if matches!(b[0], 98 | 99) {
-                        field(weapon_name(b[3], ru), b[3] as i32, 0, 3, 1)
+                        field(weapon_name(b[3], locale), b[3] as i32, 0, 3, 1)
                     } else {
                         field(tr("Delay", "Время"), b[3] as i32, 0, 255, 1)
                     } as u8;
@@ -455,8 +455,8 @@ impl Renderer {
 }
 
 impl Editor {
-    pub(super) fn describe(&self, cell: Cell, ru: bool) -> String {
-        let tr = language(ru);
+    pub(super) fn describe(&self, cell: Cell, locale: crate::desktop::Locale) -> String {
+        let tr = language(locale);
         let id = cell[0];
         let name = brushes(self.layer)
             .iter()
@@ -469,7 +469,7 @@ impl Editor {
         match self.layer {
             Tele | Tune => format!("{base}   № {}", cell[1]),
             Switch if id >= 192 => format!("{base}   № {}", cell[1]),
-            Switch if matches!(id, 98 | 99) => format!("{base}   {}", weapon_name(cell[3], ru)),
+            Switch if matches!(id, 98 | 99) => format!("{base}   {}", weapon_name(cell[3], locale)),
             Switch => format!(
                 "{base}   № {}   {} {}",
                 cell[1],

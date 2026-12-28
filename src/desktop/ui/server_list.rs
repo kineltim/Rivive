@@ -41,7 +41,7 @@ pub(super) fn midpoint(r: Rect) -> f32 {
 // Keep the list, filter column and input fields in the same menu coordinates.
 pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, right: f32) -> bool {
     let c = &renderer.canvas;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let side = right + 6.;
     let shift = if matches!(app.browser.page(), 6 | 8) {
         if communities::compact(renderer, app, m, 0, Rect::new(side, 52., 246., 104.4)) {
@@ -92,9 +92,10 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 0.12
             }),
         );
-        let start = midpoint(r) - (16. + c.width(label, size)) * 0.5;
+        let label = fit(c, label, r.w - 20., size);
+        let start = midpoint(r) - (16. + c.width(&label, size)) * 0.5;
         glyph.draw(c, vec2(start + 6., r.y + 14.), 12, WHITE);
-        text(c, label, start + 16., r.y + 19., size, WHITE);
+        text(c, &label, start + 16., r.y + 19., size, WHITE);
         if hot && k.clicked() {
             b.pages.toolbox = i as u8;
             b.pages.side_scroll = 0;
@@ -177,7 +178,17 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             if *value {
                 center(c, "×", x + 8.5, y + 5., 16, WHITE);
             }
-            c.outlined(label, x + 25., y + 5., 14, WHITE);
+            let size = (11..=14)
+                .rev()
+                .find(|&n| c.width(label, n) <= width - 27.)
+                .unwrap_or(11);
+            c.outlined(
+                &fit(c, label, width - 27., size),
+                x + 25.,
+                y + 5.,
+                size,
+                WHITE,
+            );
         }
         if button(
             k,
@@ -271,15 +282,16 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             changed |= i != 2 && before != *field;
         }
         let font = if i < 3 { 16 } else { 14 };
+        let label_x = if i < 2 {
+            left + 29.
+        } else if i == 2 {
+            left + 4.
+        } else {
+            x
+        };
         c.outlined(
-            label,
-            if i < 2 {
-                left + 29.
-            } else if i == 2 {
-                left + 4.
-            } else {
-                x
-            },
+            &fit(c, label, rect.x - label_x - 4., font),
+            label_x,
             rect.y + 16.,
             font,
             WHITE,
@@ -456,7 +468,7 @@ pub(super) fn player_preview<'a>(
 fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
     let c = &renderer.canvas;
     let b = &mut app.browser;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let Some(&id) = b.filtered.get(b.selected) else {
         center(
             c,

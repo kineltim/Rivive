@@ -943,7 +943,7 @@ impl Renderer {
         let opt = &app.hud;
         let canvas = &self.canvas;
         let local = s.local_id();
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let target = app.controls.observed_id(c, s);
         let scale = canvas.hud_scale(app.keys.camera.cl_hud_scale);
         let size = canvas.hud_layout(app.keys.camera.cl_hud_scale);
@@ -1210,7 +1210,7 @@ impl Renderer {
         let w = self.canvas.size.x;
         let canvas = &self.canvas;
         let local = s.local_id();
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let report = app.reports.drawing;
         if report.is_none() {
             chat::draw(self, app, c);

@@ -3,6 +3,7 @@
 # XVFB_SERVER=234 SETTINGS_RU=1 bash tests/settings_screenshots.sh rivive target/release/rivive target/tour-settings
 set -euo pipefail
 kind=${1:?expected ddnet or rivive}
+index=$(realpath "$(dirname "$0")/../assets/languages/index.txt")
 bin=$(realpath "${2:?client binary}")
 out=$(realpath -m "${3:?output directory}")
 mkdir -p "$out"
@@ -25,6 +26,7 @@ case $kind in
         printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
         lang=""
         if [[ ${SETTINGS_RU:-0} == 1 ]]; then lang=languages/russian.txt; fi
+        if [[ -n ${SETTINGS_LANGUAGE:-} ]]; then lang="languages/$SETTINGS_LANGUAGE.txt"; fi
         "$bin" 'gfx_fullscreen 0' 'gfx_screen_width 1280' 'gfx_screen_height 800' \
             "cl_languagefile \"$lang\"" 'gfx_refresh_rate 60' \
             'cl_menu_map ""' 'snd_enable_music 0' 'cl_show_welcome 0' 'cl_skip_start_menu 0' \
@@ -35,6 +37,10 @@ case $kind in
         ru=false
         if [[ ${SETTINGS_RU:-0} == 1 ]]; then ru=true; fi
         printf '{"ru":%s,"cl_menu_map":"","ui_settings_page":0,"gfx_display_all_video_modes":1}\n' "$ru" >cfg/rivive/settings.json
+        if [[ -n ${SETTINGS_LANGUAGE:-} ]]; then
+            [[ $SETTINGS_LANGUAGE =~ ^[a-z_]+$ ]]
+            sed -i "s|^{|{\"cl_languagefile\":\"languages/$SETTINGS_LANGUAGE.txt\",|" cfg/rivive/settings.json
+        fi
         "$bin" --name Runner >"$out/$kind.log" 2>&1 &
         ;;
     *) exit 2 ;;
@@ -174,6 +180,33 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
 fi
 xdotool key s
 sleep 1
+if [[ ${LANGUAGE_TOUR:-0} == 1 ]]; then
+    mapfile -t languages < <(python3 - "$index" <<'PY'
+import sys
+lines = [s.strip() for s in open(sys.argv[1], encoding="utf-8") if s.strip() and not s.startswith("#")]
+entries = [(lines[i+1][3:], lines[i]) for i in range(0,len(lines),4)]
+for _, language in sorted(entries + [("English", "english")]):
+    print(language)
+PY
+    )
+    test "${#languages[@]}" = 39
+    if [[ $kind == ddnet ]]; then
+        visit language-first 160 86
+    else
+        xdotool key Home
+    fi
+    for language in "${languages[@]}"; do
+        shot "language-$language"
+        xdotool key Down
+    done
+    if [[ $kind == ddnet ]]; then exit; fi
+    xdotool key Home
+    sleep .4
+    visit language-click 150 151
+    xdotool click --repeat 6 --delay 100 5
+    shot language-wheel
+    exit
+fi
 keyshot() {
     xdotool key "$2"
     shot "$1"

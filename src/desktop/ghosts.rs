@@ -80,7 +80,7 @@ pub(super) fn save_run(
 
 impl App {
     pub(super) fn ghost_command(&mut self, cmd: &str, arg: &str) -> Result<String> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         match cmd {
             "ghosts" => {
                 let names = files()?;

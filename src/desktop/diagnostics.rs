@@ -124,8 +124,8 @@ impl Overlay {
         self.worst_frame = 0.;
         self.last = Some((now, dummy, stats));
     }
-    fn draw(&self, c: &Canvas, stats: NetworkStats, ru: bool) {
-        let tr = language(ru);
+    fn draw(&self, c: &Canvas, stats: NetworkStats, locale: crate::desktop::Locale) {
+        let tr = language(locale);
         let width = (c.size.x * 0.31).clamp(298., 382.);
         let x = c.size.x - width - 12.;
         let top = 86.;
@@ -299,7 +299,7 @@ impl App {
             let dummy = self.dummy.as_ref().is_some_and(|d| d.active);
             self.diagnostics.sample(now, dummy, n, self.keys.dt);
             if !self.controls.stats && !self.controls.input.scoreboard {
-                self.diagnostics.draw(c, n, self.ru);
+                self.diagnostics.draw(c, n, self.locale);
             }
         }
         if self.diagnostics.tuning != 0 && !self.controls.stats && !self.controls.input.scoreboard {

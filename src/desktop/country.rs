@@ -187,7 +187,7 @@ impl Picker {
     pub(super) fn show(&mut self, app: &mut App, renderer: &Renderer, m: Vec2) -> bool {
         let flags = &renderer.flags;
         let c = &renderer.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         c.rounded(Rect::new(54., 46., 916., 628.), 16., BLACK.with_alpha(0.76));
         text(
             c,

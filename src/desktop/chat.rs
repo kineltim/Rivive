@@ -339,7 +339,7 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
     let (w, h) = (canvas.size.x, canvas.size.y);
     let controls = &app.controls;
     let editor = &controls.editor;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let open = controls.chat.is_some();
     let held = !app.exporting && !app.keys.overlay_open() && app.keys.held(Action::ShowChat);
     if (!open && !held && app.hud.cl_showchat == 0)

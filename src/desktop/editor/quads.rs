@@ -464,11 +464,11 @@ impl Editor {
         c: &Canvas,
         k: &Keys,
         m: Vec2,
-        ru: bool,
+        locale: crate::desktop::Locale,
         enabled: bool,
         opts: &mut settings::Options,
     ) {
-        let tr = language(ru);
+        let tr = language(locale);
         let layer = self.quads.layer;
         let layers = self.doc.quad_layers();
         let title = layers

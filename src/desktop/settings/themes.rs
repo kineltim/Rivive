@@ -227,8 +227,8 @@ struct Choice {
     night: bool,
 }
 impl Choice {
-    fn label(&self, ru: bool) -> std::borrow::Cow<'_, str> {
-        let tr = language(ru);
+    fn label(&self, locale: crate::desktop::Locale) -> std::borrow::Cow<'_, str> {
+        let tr = language(locale);
         match self.name.as_str() {
             "" => tr("(none)", "(нет)").into(),
             "auto" => tr("(seasons)", "(по сезону)").into(),
@@ -364,7 +364,7 @@ impl Theme {
 }
 impl App {
     pub(super) fn theme_list(&mut self, c: &Canvas, m: Vec2, area: Rect) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let theme = &mut self.menu_theme;
         if theme.choices.is_empty() || self.keys.pressed(KeyCode::F5) {
             theme.choices = list();
@@ -481,7 +481,7 @@ impl App {
                 icons.insert(name.clone(), custom_icon(c, name));
             }
             theme_icon(c, name, icons[name].as_ref(), b.x + 12., b.y + 4.);
-            let label = choice.label(self.ru);
+            let label = choice.label(self.locale);
             c.outlined(
                 &fit(c, &label, b.w - 54., 16),
                 b.x + 48.,
@@ -494,7 +494,7 @@ impl App {
     }
 
     pub(super) fn theme_buttons(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let theme = &mut self.menu_theme;
         if theme.choices.is_empty() {
             theme.choices = list();
@@ -586,10 +586,19 @@ mod tests {
             add_map(&mut keys, file);
         }
         assert_eq!(keys.len(), 4);
-        assert_eq!(keys["plain"].label(false), "plain");
-        assert_eq!(keys["dawn"].label(false), "dawn (day)");
-        assert_eq!(keys["dark"].label(true), "dark (ночь)");
-        assert_eq!(keys["both"].label(false), "both");
+        assert_eq!(
+            keys["plain"].label(crate::desktop::Locale::ENGLISH),
+            "plain"
+        );
+        assert_eq!(
+            keys["dawn"].label(crate::desktop::Locale::ENGLISH),
+            "dawn (day)"
+        );
+        assert_eq!(
+            keys["dark"].label(crate::desktop::Locale::RUSSIAN),
+            "dark (ночь)"
+        );
+        assert_eq!(keys["both"].label(crate::desktop::Locale::ENGLISH), "both");
     }
     #[test]
     fn theme_variants_and_paths() -> Result<()> {

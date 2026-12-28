@@ -2,6 +2,24 @@
 
 Смотрите также [реестр переноса](PORT.md), [оставшиеся задачи](REMAINING.md) и [оглавление документации](README.md).
 
+## Языки DDNet 20.4
+
+**Выбор.** В "Настройки", "Язык" доступны английский и 38 переводов из `assets/languages/index.txt`. Для украинского в F1 подходят `cl_languagefile uk` и `cl_languagefile languages/ukrainian.txt`. `reset cl_languagefile` возвращает английский. F8 сохраняет быстрое переключение между русским и английским. Старые профили с полем `ru` продолжают работать.
+
+**Переводы.** В клиент встроены исходные файлы DDNet 20.4 с лицензией CC BY-SA 3.0. Для русских подписей сохранены формулировки Rivive. Для других языков клиент ищет английский ключ DDNet и соответствия из `assets/language-aliases.tsv`. В `assets/ukrainian.tsv` добавлены украинские подписи для собственных команд и пустых переводов. Если перевода нет, клиент выводит английскую строку.
+
+**Проверка.** `catalog_roundtrips` проверяет пути, названия и языковые теги. `language_profile_and_console` проверяет выбор из F1, сохранение, чтение профиля и сброс. `bundled_fonts_draw_every_catalog_character` проверяет растеризацию символов каталога. Для воспроизведения проверки покрытия нужен FontTools, см. [описание шрифта](../assets/fonts/README.md).
+
+**Снимки.** В отдельных Xvfb при 1280x800 сняты все 39 вариантов вкладки языка в обоих клиентах. Клавиши Home и Down в Rivive и выбор первой строки с последующим Down в DDNet дают одинаковую позицию выделения во всех 39 парах.
+
+```sh
+LANGUAGE_TOUR=1 bash tests/settings_screenshots.sh ddnet /путь/к/DDNet target/tour-ddnet/languages
+LANGUAGE_TOUR=1 bash tests/settings_screenshots.sh rivive ./rivive target/tour-languages
+SETTINGS_LANGUAGE=ukrainian bash tests/settings_screenshots.sh ddnet /путь/к/DDNet target/tour-ddnet/ukrainian
+SETTINGS_LANGUAGE=ukrainian bash tests/settings_screenshots.sh rivive ./rivive target/tour-ukrainian
+python3 tests/menu_gallery.py --zip
+```
+
 ## Русские меню и диагностика
 
 **Эталон.** Из исходников `81a2cb137` собран клиент DDNet с OpenGL. `SETTINGS_RU=1 bash tests/settings_screenshots.sh ddnet /путь/к/DDNet target/tour-ddnet` снимает русские настройки. Для браузера и паузы используются `BROWSER_TOUR=1` и `PAUSE_TOUR=1` с каталогами `target/tour-ddnet/browser` и `target/tour-ddnet/pause`. В меню Rivive сверены названия вкладок и профиля дамми. `bash tests/start_screenshots.sh` снимает стартовые окна в отдельном сетевом пространстве Linux. В пустом списке копий убраны параметры игры и исправлена подсказка Esc.

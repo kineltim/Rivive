@@ -33,7 +33,7 @@ impl App {
 }
 impl Renderer {
     pub(super) fn statboard(&self, app: &App, c: &Client, s: &Snapshot) {
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let canvas = &self.canvas;
         canvas.menu_layout(Vec2::ZERO);
         let mut players: Vec<_> = s

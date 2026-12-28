@@ -68,9 +68,9 @@ fn team_button_blocks(
     active_players: Option<usize>,
     wait: u32,
     observer: bool,
-    ru: bool,
+    locale: crate::desktop::Locale,
 ) -> TeamButtonBlocks {
-    let tr = language(ru);
+    let tr = language(locale);
     let countdown = (wait > 0).then(|| format!("{} {wait} {}", tr("Wait", "Ждать"), tr("s", "с")));
     let locked = settings.is_some_and(|rules| rules.team_lock);
     let join = settings
@@ -93,13 +93,17 @@ fn team_button_blocks(
     TeamButtonBlocks { join, switch }
 }
 
-fn client_team_button_blocks(client: &Client, observer: bool, ru: bool) -> TeamButtonBlocks {
+fn client_team_button_blocks(
+    client: &Client,
+    observer: bool,
+    locale: crate::desktop::Locale,
+) -> TeamButtonBlocks {
     team_button_blocks(
         client.server_settings7(),
         client.snapshot().map(|s| s.team_sizes().iter().sum()),
         client.team_change_wait(),
         observer,
-        ru,
+        locale,
     )
 }
 struct Row {
@@ -131,8 +135,8 @@ impl Row {
     fn switch(key: &'static str, label: &'static str, value: bool) -> Self {
         Self::new(key, label, i32::from(value), 0, 1, 1)
     }
-    fn display(&self, ru: bool) -> String {
-        let tr = language(ru);
+    fn display(&self, locale: crate::desktop::Locale) -> String {
+        let tr = language(locale);
         match (self.key, self.value) {
             ("cl_antiping_players", n) => [
                 tr("Off", "Выкл"),
@@ -176,14 +180,18 @@ impl Row {
         (self.value + sign * if fine { 1 } else { self.step }).clamp(self.min, self.max)
     }
 }
-fn team_status(info: &[i32], rules: rivive::map::TeamSettings, ru: bool) -> Option<String> {
+fn team_status(
+    info: &[i32],
+    rules: rivive::map::TeamSettings,
+    locale: crate::desktop::Locale,
+) -> Option<String> {
     let [_, version, flags, ..] = info else {
         return None;
     };
     if *version < 10 || flags & (1 << 9) == 0 {
         return None;
     }
-    let tr = language(ru);
+    let tr = language(locale);
     let mut status = match rules.mode {
         0 => tr("forbidden", "запрещены"),
         1 if !rules.solo => tr("allowed", "разрешены"),
@@ -220,14 +228,20 @@ fn team_status_uses_versioned_server_limits_and_map_defaults() {
         minimum: 3,
         ..Default::default()
     };
-    assert_eq!(team_status(&[0, 9, 512], rules, false), None);
-    assert_eq!(team_status(&[0, 12, 0], rules, false), None);
     assert_eq!(
-        team_status(&[0, 10, 512, 2, 4], rules, false).as_deref(),
+        team_status(&[0, 9, 512], rules, crate::desktop::Locale::ENGLISH),
+        None
+    );
+    assert_eq!(
+        team_status(&[0, 12, 0], rules, crate::desktop::Locale::ENGLISH),
+        None
+    );
+    assert_eq!(
+        team_status(&[0, 10, 512, 2, 4], rules, crate::desktop::Locale::ENGLISH).as_deref(),
         Some("allowed (minimum 3)")
     );
     assert_eq!(
-        team_status(&[0, 12, 512, 0, 4], rules, false).as_deref(),
+        team_status(&[0, 12, 512, 0, 4], rules, crate::desktop::Locale::ENGLISH).as_deref(),
         Some("allowed (minimum 3, maximum 4)")
     );
 }
@@ -291,7 +305,7 @@ impl App {
         }
     }
     fn pause_rows(&self) -> Vec<Row> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let prediction = self.config.prediction_options;
         let option = |key| prediction.get(key).unwrap();
         let k = &self.keys.camera;
@@ -500,7 +514,7 @@ impl App {
         op: PlayerAction,
     ) -> (bool, bool, &'static str) {
         use PlayerAction::*;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let client = self.active_client();
         let friend = self.browser.friends.contains(name, clan);
         let (muted, hidden) = client.chat.slot_mutes(id);
@@ -641,7 +655,7 @@ impl App {
         mut item: impl FnMut(f32, f32, &str, MenuAction, Option<&str>),
     ) {
         use MenuAction::*;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let snap = self.active_client().snapshot();
         let teams = snap.and_then(|s| s.round_info()).is_some_and(|r| r.teams);
         let lock = if self.controls.spec_lock {
@@ -719,7 +733,7 @@ impl App {
 
     fn game_page(&self, c: &Canvas, m: Vec2, observer: bool, watching: bool) -> Option<MenuAction> {
         use MenuAction::*;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
         let left = 512. - edge + 12.;
         let right = 512. + edge - 12.;
@@ -730,7 +744,7 @@ impl App {
             [false, false, true, true],
         );
         let client = self.active_client();
-        let blocks = client_team_button_blocks(client, observer, self.ru);
+        let blocks = client_team_button_blocks(client, observer, self.locale);
         let mut action = None;
         let mut item = |x, w, label: &str, cmd, disabled: Option<&str>| {
             let r = Rect::new(x, 53., w, 30.);
@@ -925,7 +939,7 @@ impl App {
         watching: bool,
     ) -> Option<MenuAction> {
         use MenuAction::*;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let c = &renderer.canvas;
         let mut action = self.game_page(c, m, observer, watching);
         let mut item = |r: Rect, label: &str, cmd| {
@@ -1017,7 +1031,7 @@ impl App {
 
     fn players_page(&mut self, renderer: &Renderer, m: Vec2, watching: bool) -> Option<MenuAction> {
         let c = &renderer.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let client = self.active_client();
         let snap = client.snapshot()?;
         let mut players: Vec<_> = snap
@@ -1178,7 +1192,7 @@ impl App {
     }
     fn server_page(&mut self, renderer: &Renderer, m: Vec2) {
         let c = &renderer.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
         let left = 512. - edge + 12.;
         let w = edge - 18.;
@@ -1282,7 +1296,7 @@ impl App {
                         .as_ref()
                         .map(|map| map.team_settings)
                         .unwrap_or_default(),
-                    self.ru,
+                    self.locale,
                 )
             {
                 line(518., y, tr("Teams", "Команды"), &status);
@@ -1361,7 +1375,7 @@ impl App {
     }
 
     fn settings_page(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let rows = self.pause_rows();
         let height = rows.len() as f32 * 36.;
         let top = (720. - height - 66.) * 0.5;
@@ -1427,7 +1441,7 @@ impl App {
                 ) {
                     delta = 1;
                 }
-                center(c, &r.display(self.ru), 723., y + 23., 16, WHITE);
+                center(c, &r.display(self.locale), 723., y + 23., 16, WHITE);
             }
             if hot && self.keys.wheel != 0. {
                 delta = self.keys.wheel.signum() as i32;
@@ -1456,7 +1470,7 @@ impl App {
     }
     pub(super) fn draw_pause(&mut self, renderer: &Renderer) {
         let c = &renderer.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         c.screen_layout();
         if !matches!(
             self.pause.tab,
@@ -1849,56 +1863,92 @@ mod tests {
             })
         };
         assert_eq!(
-            team_button_blocks(None, Some(2), 0, true, false),
+            team_button_blocks(None, Some(2), 0, true, crate::desktop::Locale::ENGLISH),
             TeamButtonBlocks {
                 join: None,
                 switch: None,
             }
         );
         assert_eq!(
-            team_button_blocks(None, Some(2), 4, false, false),
+            team_button_blocks(None, Some(2), 4, false, crate::desktop::Locale::ENGLISH),
             TeamButtonBlocks {
                 join: Some("Wait 4 s".into()),
                 switch: Some("Wait 4 s".into()),
             }
         );
         assert_eq!(
-            team_button_blocks(rules(true, 2), Some(2), 3, true, false),
+            team_button_blocks(
+                rules(true, 2),
+                Some(2),
+                3,
+                true,
+                crate::desktop::Locale::ENGLISH
+            ),
             TeamButtonBlocks {
                 join: Some("Locked".into()),
                 switch: Some("Locked".into()),
             }
         );
         assert_eq!(
-            team_button_blocks(rules(true, 2), Some(2), 3, false, false),
+            team_button_blocks(
+                rules(true, 2),
+                Some(2),
+                3,
+                false,
+                crate::desktop::Locale::ENGLISH
+            ),
             TeamButtonBlocks {
                 join: Some("Wait 3 s".into()),
                 switch: Some("Locked".into()),
             }
         );
         assert_eq!(
-            team_button_blocks(rules(false, 4), Some(4), 2, true, false),
+            team_button_blocks(
+                rules(false, 4),
+                Some(4),
+                2,
+                true,
+                crate::desktop::Locale::ENGLISH
+            ),
             TeamButtonBlocks {
                 join: Some("Full".into()),
                 switch: Some("Wait 2 s".into()),
             }
         );
         assert_eq!(
-            team_button_blocks(rules(false, 4), Some(4), 2, false, false),
+            team_button_blocks(
+                rules(false, 4),
+                Some(4),
+                2,
+                false,
+                crate::desktop::Locale::ENGLISH
+            ),
             TeamButtonBlocks {
                 join: Some("Wait 2 s".into()),
                 switch: Some("Wait 2 s".into()),
             }
         );
         assert_eq!(
-            team_button_blocks(rules(false, 4), Some(3), 0, true, false),
+            team_button_blocks(
+                rules(false, 4),
+                Some(3),
+                0,
+                true,
+                crate::desktop::Locale::ENGLISH
+            ),
             TeamButtonBlocks {
                 join: None,
                 switch: None,
             }
         );
         assert_eq!(
-            team_button_blocks(rules(false, 4), Some(4), 2, true, true),
+            team_button_blocks(
+                rules(false, 4),
+                Some(4),
+                2,
+                true,
+                crate::desktop::Locale::RUSSIAN
+            ),
             TeamButtonBlocks {
                 join: Some("Мест нет".into()),
                 switch: Some("Ждать 2 с".into()),
@@ -1945,14 +1995,14 @@ mod tests {
         let mut a = App::new(vec2(800., 600.), Config::default(), None, true);
         a.client = Some(client);
         assert_eq!(
-            client_team_button_blocks(a.active_client(), true, false),
+            client_team_button_blocks(a.active_client(), true, crate::desktop::Locale::ENGLISH),
             TeamButtonBlocks {
                 join: Some("Locked".into()),
                 switch: Some("Locked".into()),
             }
         );
         assert_eq!(
-            client_team_button_blocks(a.active_client(), false, false),
+            client_team_button_blocks(a.active_client(), false, crate::desktop::Locale::ENGLISH),
             TeamButtonBlocks {
                 join: None,
                 switch: Some("Locked".into()),
@@ -1961,7 +2011,7 @@ mod tests {
         send_settings(2, 0)?;
         a.client.as_mut().unwrap().update(&Input::default())?;
         assert_eq!(
-            client_team_button_blocks(a.active_client(), true, false),
+            client_team_button_blocks(a.active_client(), true, crate::desktop::Locale::ENGLISH),
             TeamButtonBlocks {
                 join: None,
                 switch: None,

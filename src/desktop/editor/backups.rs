@@ -177,12 +177,12 @@ impl Editor {
         Ok(id[..10].to_owned())
     }
 
-    pub(super) fn autosave(&mut self, opts: &settings::Options, ru: bool) {
+    pub(super) fn autosave(&mut self, opts: &settings::Options, locale: crate::desktop::Locale) {
         if self.timer.due(opts.ed_autosave_interval)
             && self.drag.is_none()
             && self.stroke.is_empty()
         {
-            let label = language(ru)("Autosave", "Автосохранение");
+            let label = language(locale)("Autosave", "Автосохранение");
             self.status = match self.backup(Some(opts.ed_autosave_max as usize)) {
                 Ok(id) => format!("{label}  {id}"),
                 Err(e) => {

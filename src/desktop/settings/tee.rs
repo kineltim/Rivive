@@ -99,7 +99,7 @@ impl App {
             self.tee7_page(r, m, left, right);
             return;
         }
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let click = self.keys.clicked();
         // DDNet moves the eyes below the other controls at 750 UI units.
         let width = right - left;
@@ -364,7 +364,7 @@ impl App {
 
     fn tee_color(&mut self, c: &Canvas, m: Vec2, area: Rect, row: &Row, value: i32) {
         c.outlined(row.label, area.x, area.y + 18., 16, WHITE);
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         for (j, label) in [tr("Hue", "Тон"), tr("Sat.", "Насыщ."), tr("Lht.", "Ярк.")]
             .into_iter()
             .enumerate()
@@ -401,7 +401,7 @@ impl App {
 
     fn tee7_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let click = self.keys.clicked();
         let dummy = self.edit_dummy;
         let cfg = &self.config;
@@ -634,7 +634,7 @@ impl App {
             &mut list.grab,
         );
         if names.is_empty() {
-            let tr = language(self.ru);
+            let tr = language(self.locale);
             let x = area.x + area.w / 2.;
             let y = area.y + area.h / 2.;
             center(

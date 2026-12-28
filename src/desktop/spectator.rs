@@ -25,8 +25,8 @@ pub(super) fn flag_for(id: i32) -> Option<Flag> {
         _ => None,
     }
 }
-pub(super) fn flag_label(flag: Flag, ru: bool) -> &'static str {
-    let tr = language(ru);
+pub(super) fn flag_label(flag: Flag, locale: crate::desktop::Locale) -> &'static str {
+    let tr = language(locale);
     match flag {
         Flag::Red => tr("Red flag", "Красный флаг"),
         Flag::Blue => tr("Blue flag", "Синий флаг"),

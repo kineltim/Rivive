@@ -10,7 +10,7 @@ fn size(bytes: u64) -> String {
 }
 
 pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let Some(info) = &e.info else {
         if e.loaded {
             c.outlined(tr("Created", "Создано"), x + 7., 96., 15, WHITE);
@@ -73,7 +73,7 @@ pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
     }
 }
 pub(super) fn show(c: &Canvas, app: &App, mouse: Vec2, e: &Entry) -> bool {
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let k = &app.keys;
     dialog::frame(
         c,

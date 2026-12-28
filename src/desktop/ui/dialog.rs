@@ -68,7 +68,7 @@ impl App {
         self.keys.reset();
     }
     pub(super) fn tutorial_dialog(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         frame(
             c,
             tr("Join Tutorial Server", "Подключение к обучению"),
@@ -155,7 +155,7 @@ impl App {
         }
     }
     pub(in crate::desktop) fn connection_dialog(&mut self, c: &Canvas, m: Vec2, prompt: Prompt) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let title = match prompt {
             Prompt::Password => tr("Password required", "Требуется пароль"),
             Prompt::Incorrect => tr("Password incorrect", "Неверный пароль"),

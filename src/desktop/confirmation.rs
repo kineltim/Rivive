@@ -122,7 +122,7 @@ impl App {
         let Some(action) = self.keys.confirmation else {
             return;
         };
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let title = match action {
             Request::Quit => tr("Quit", "Выход"),
             Request::Restart => tr("Restart", "Перезапуск"),

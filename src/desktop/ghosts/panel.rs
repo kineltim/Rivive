@@ -91,7 +91,7 @@ impl App {
         };
         if self.dummy.as_ref().is_some_and(|d| d.active) {
             self.notice = Some((
-                language(self.ru)(
+                language(self.locale)(
                     "Switch to the main player first",
                     "Сначала переключитесь на основного игрока",
                 )
@@ -130,7 +130,7 @@ impl App {
                 c,
                 client,
                 &self.keys,
-                self.ru,
+                self.locale,
                 self.config.ghosts && self.show_ghost && self.ghost_alpha > 0,
                 &mut self.options,
             )
@@ -180,11 +180,11 @@ impl Panel {
         c: &Canvas,
         client: &mut Client,
         k: &Keys,
-        ru: bool,
+        locale: crate::desktop::Locale,
         visible: bool,
         opts: &mut settings::Options,
     ) -> bool {
-        let tr = language(ru);
+        let tr = language(locale);
         let m = c.menu_layout(k.cursor);
         if k.pressed(KeyCode::Escape) {
             return false;

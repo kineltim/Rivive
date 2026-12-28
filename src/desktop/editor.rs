@@ -596,7 +596,7 @@ impl App {
         if cmd == "editor_backup" {
             let editor = self.editor.as_mut().context("open the editor first")?;
             let id = editor.backup(None)?;
-            editor.status = format!("{}  {id}", language(self.ru)("Backup", "Копия"));
+            editor.status = format!("{}  {id}", language(self.locale)("Backup", "Копия"));
             self.console.print(editor.status.clone());
             return Ok(());
         }
@@ -689,7 +689,7 @@ impl Renderer {
         }
         let k = &app.keys;
         let (mouse, width) = c.editor_layout(k.cursor);
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let e = app.editor.as_mut().unwrap();
         e.width = width;
         e.style = layers::Style {
@@ -706,7 +706,7 @@ impl Renderer {
         let panel_mouse = if enabled { mouse } else { Vec2::splat(-100.) };
         if enabled {
             e.interact(k, mouse, &app.options);
-            e.autosave(&app.options, app.ru);
+            e.autosave(&app.options, app.locale);
         } else {
             e.commit();
             e.drag = None;
@@ -795,7 +795,7 @@ impl Renderer {
                 && let Some(hover) = e.doc.layer_cell(e.layer, i)
                 && hover[0] != 0
             {
-                let info = e.describe(hover, app.ru);
+                let info = e.describe(hover, app.locale);
                 let top = if mouse.y < TOP + 48. {
                     720. - BOTTOM - 36.
                 } else {
@@ -819,13 +819,13 @@ impl Renderer {
         let mouse = panel_mouse;
         button(k, c, quads::TOGGLE, "Q", mouse, e.quads.active);
         if e.quads.active {
-            e.quad_panel(c, k, mouse, app.ru, enabled, &mut app.options);
+            e.quad_panel(c, k, mouse, app.locale, enabled, &mut app.options);
         } else {
             button(
                 k,
                 c,
                 Rect::new(8., 69., 115., 37.),
-                layers::title(e.layer, app.ru),
+                layers::title(e.layer, app.locale),
                 mouse,
                 false,
             );
@@ -922,7 +922,7 @@ impl Renderer {
                     }
                 }
             }
-            e.parameters(c, k, mouse, app.ru, enabled);
+            e.parameters(c, k, mouse, app.locale, enabled);
         }
         text(
             c,
@@ -946,7 +946,7 @@ impl Renderer {
             c,
             k,
             if available { mouse } else { Vec2::splat(-100.) },
-            app.ru,
+            app.locale,
             dimensions,
             &mut app.options,
         );
@@ -1003,7 +1003,7 @@ impl Renderer {
                     k,
                     mouse,
                     e,
-                    app.ru,
+                    app.locale,
                     reload_client(app.options.ed_auto_map_reload, app.client.as_mut()),
                 )
             {

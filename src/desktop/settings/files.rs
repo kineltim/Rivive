@@ -96,7 +96,7 @@ impl App {
         }
     }
     pub(super) fn file_buttons(&mut self, c: &Canvas, m: Vec2, skins: bool) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         if skins {
             if button(
                 &self.keys,

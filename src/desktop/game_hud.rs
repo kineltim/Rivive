@@ -81,7 +81,7 @@ impl Renderer {
         {
             return;
         }
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let c = &self.canvas;
         let zoom = app.keys.camera.cl_hud_scale;
         let u = c.hud_unit(zoom) * c.hud_scale(zoom);
@@ -93,7 +93,7 @@ impl Renderer {
         );
         let now = client.game_now();
         let secs = vote.until.saturating_duration_since(now).as_secs();
-        let timer = if app.ru {
+        let timer = if app.locale.is_russian() {
             format!("осталось {secs} сек")
         } else {
             format!("{secs}s left")
@@ -188,7 +188,7 @@ impl Renderer {
         equipment_bottom: f32,
     ) -> f32 {
         let canvas = &self.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let blink = if c.playback().is_some() {
             s.tick.rem_euclid(50) >= 25
         } else {
@@ -624,7 +624,7 @@ impl Renderer {
             .filter(|m| m.survival && m.phase == Phase7::Playing)
         {
             let [red, blue] = game.alive;
-            let tr = language(app.ru);
+            let tr = language(app.locale);
             let x = w - 224.;
             let out = s.local_id().is_some_and(|id| game.eliminated(id));
             let label = if out {

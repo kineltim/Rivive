@@ -28,7 +28,7 @@ impl App {
     }
 
     pub(super) fn player_tabs(&mut self, c: &Canvas, m: Vec2, left: f32, right: f32) -> bool {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let w = (right - left - 24.) / 4.;
         for (i, label) in [tr("Player", "Игрок"), tr("Dummy", "Дамми")]
             .into_iter()
@@ -60,7 +60,7 @@ impl App {
     }
     fn player_fields(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let cfg = &self.config;
         let (name, clan, code) = if self.edit_dummy {
             (

@@ -734,14 +734,14 @@ impl Bindings {
         }
         Ok(())
     }
-    pub fn label(&self, action: Action, ru: bool) -> String {
+    pub fn label(&self, action: Action, locale: crate::desktop::Locale) -> String {
         match KEYS
             .iter()
             .find(|(_, key)| self.get(*key, 0).contains(&action))
             .map(|(name, _)| *name)
         {
-            Some("mouse1") => if ru { "ЛКМ" } else { "LMB" }.into(),
-            Some("mouse2") => if ru { "ПКМ" } else { "RMB" }.into(),
+            Some("mouse1") => if locale.is_russian() { "ЛКМ" } else { "LMB" }.into(),
+            Some("mouse2") => if locale.is_russian() { "ПКМ" } else { "RMB" }.into(),
             Some("mousewheelup") => "Wheel ↑".into(),
             Some("mousewheeldown") => "Wheel ↓".into(),
             Some(name) => name.to_ascii_uppercase(),

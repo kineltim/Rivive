@@ -31,11 +31,16 @@ pub(in crate::desktop) fn check(c: &Canvas, rect: Rect, label: &str, checked: bo
 pub(super) fn small_button(c: &Canvas, rect: Rect, label: &str, m: Vec2) -> bool {
     let hot = rect.contains(m);
     c.rounded(rect, 5., WHITE.with_alpha(if hot { 0.5 } else { 0.25 }));
+    let size = (11..=15)
+        .rev()
+        .find(|&n| c.width(label, n) <= rect.w - 6.)
+        .unwrap_or(11);
+    let label = fit(c, label, rect.w - 6., size);
     c.outlined(
-        label,
-        rect.x + (rect.w - c.width(label, 15)) * 0.5,
-        rect.y + rect.h * 0.5 + 5.,
-        15,
+        &label,
+        rect.x + (rect.w - c.width(&label, size)) * 0.5,
+        rect.y + rect.h * 0.5 + f32::from(size) / 3.,
+        size,
         WHITE,
     );
     hot
@@ -275,7 +280,7 @@ impl App {
             if small_button(
                 c,
                 Rect::new(x + w - 72., y + 2.4, 72., 25.2),
-                language(self.ru)("Reset", "Сброс"),
+                language(self.locale)("Reset", "Сброс"),
                 m,
             ) && clicked
             {
@@ -302,7 +307,7 @@ impl App {
             } else if row.infinite_min().is_some() && value == 0 {
                 "∞".into()
             } else if matches!(row.key, "cl_refresh_rate" | "gfx_refresh_rate") {
-                format!("{value} {}", language(self.ru)("Hz", "Гц"))
+                format!("{value} {}", language(self.locale)("Hz", "Гц"))
             } else {
                 format!("{value}{suffix}")
             };
@@ -377,7 +382,7 @@ impl App {
 
     pub(super) fn appearance_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let width = (right - left) / 6.;
         for (i, label) in [
             "HUD",
@@ -460,7 +465,11 @@ impl App {
                                     w,
                                     if row.max > 1 { 48. } else { 24. },
                                 ),
-                                if self.ru { row.label } else { en },
+                                if !self.locale.is_english() {
+                                    row.label
+                                } else {
+                                    en
+                                },
                             );
                         }
                     }
@@ -476,7 +485,11 @@ impl App {
                         m,
                         row,
                         Rect::new(left, 352.8 + 36. * i as f32, w, 30.),
-                        if self.ru { row.label } else { en },
+                        if !self.locale.is_english() {
+                            row.label
+                        } else {
+                            en
+                        },
                     );
                 }
                 return;
@@ -536,7 +549,11 @@ impl App {
                         m,
                         row,
                         Rect::new(left, y, w, 36.),
-                        if self.ru { row.label } else { &label },
+                        if !self.locale.is_english() {
+                            row.label
+                        } else {
+                            &label
+                        },
                     );
                 }
             }
@@ -652,7 +669,7 @@ impl App {
 
     fn appearance_details(&mut self, r: &Renderer, m: Vec2, items: &[Row], area: Rect) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let Rect { x, y, w, .. } = area;
         let mid = x + w + 24.;
         let sub = self.settings.sub;
@@ -674,7 +691,11 @@ impl App {
                             24.
                         },
                     ),
-                    if a.ru || en.is_empty() { row.label } else { en },
+                    if !a.locale.is_english() || en.is_empty() {
+                        row.label
+                    } else {
+                        en
+                    },
                 );
             }
         };
@@ -777,7 +798,11 @@ impl App {
                         m,
                         row,
                         Rect::new(mid + 34., top, w - 34., 30.),
-                        if self.ru { row.label } else { label },
+                        if !self.locale.is_english() {
+                            row.label
+                        } else {
+                            label
+                        },
                     );
                 }
             }
@@ -961,7 +986,7 @@ impl App {
 
     fn hook_settings(&mut self, r: &Renderer, m: Vec2, items: &[Row], area: Rect) {
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let Rect { x, y, w, .. } = area;
         let mid = x + w + 24.;
         let p = &self.hud.plates;
@@ -1041,7 +1066,11 @@ impl App {
                 m,
                 row,
                 Rect::new(x, top, w, h),
-                if self.ru { row.label } else { label },
+                if !self.locale.is_english() {
+                    row.label
+                } else {
+                    label
+                },
             );
             top += h;
         }

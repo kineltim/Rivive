@@ -64,6 +64,8 @@ jobs:
           set -euo pipefail
           mkdir Rivive
           cp "target/release/$BINARY" LICENSE.txt assets/credits.txt assets/*-license.txt Rivive/
+          cp -R assets/languages Rivive/
+          cp assets/fonts/OFL.txt Rivive/RiviveCatalog-license.txt
           version=$(cargo pkgid --locked -p rivive | sed 's/.*[#@]//')
           output=$("./Rivive/$BINARY" --version)
           echo "$output"

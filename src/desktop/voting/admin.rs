@@ -70,8 +70,15 @@ impl Controls {
             command: Rect::new(x + 324., y + 54., right - x - 516., 24.),
         }
     }
-    pub fn edit(&self, p: &mut Panel, c: &Canvas, k: &Keys, m: Vec2, ru: bool) {
-        let tr = language(ru);
+    pub fn edit(
+        &self,
+        p: &mut Panel,
+        c: &Canvas,
+        k: &Keys,
+        m: Vec2,
+        locale: crate::desktop::Locale,
+    ) {
+        let tr = language(locale);
         for (r, field, label, value, limit) in [
             (
                 self.description,
@@ -112,26 +119,39 @@ impl Controls {
             c.outlined(s, r.x + 4., r.y + 18., 16, WHITE);
         }
     }
-    pub fn add(&self, c: &Canvas, k: &Keys, m: Vec2, ru: bool, focus: Field) -> bool {
-        button(k, c, self.add, language(ru)("Add", "Добавить"), m, false)
-            || focus.admin() && k.enter()
+    pub fn add(
+        &self,
+        c: &Canvas,
+        k: &Keys,
+        m: Vec2,
+        locale: crate::desktop::Locale,
+        focus: Field,
+    ) -> bool {
+        button(
+            k,
+            c,
+            self.add,
+            language(locale)("Add", "Добавить"),
+            m,
+            false,
+        ) || focus.admin() && k.enter()
     }
-    pub fn remove(&self, c: &Canvas, k: &Keys, m: Vec2, ru: bool) -> bool {
+    pub fn remove(&self, c: &Canvas, k: &Keys, m: Vec2, locale: crate::desktop::Locale) -> bool {
         button(
             k,
             c,
             self.remove,
-            language(ru)("Remove", "Удалить"),
+            language(locale)("Remove", "Удалить"),
             m,
             false,
         )
     }
-    pub fn force(&self, c: &Canvas, k: &Keys, m: Vec2, ru: bool) -> bool {
+    pub fn force(&self, c: &Canvas, k: &Keys, m: Vec2, locale: crate::desktop::Locale) -> bool {
         button(
             k,
             c,
             self.force,
-            language(ru)("Force vote", "Принудительно"),
+            language(locale)("Force vote", "Принудительно"),
             m,
             false,
         )

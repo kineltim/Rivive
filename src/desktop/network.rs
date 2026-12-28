@@ -62,7 +62,7 @@ impl App {
         self.config.bind = base.with_port(self.config.bind.port());
         self.dummy_bind = base.with_port(self.dummy_bind.port());
         self.browser.contact = base.with_port(self.browser.contact.port());
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         for (label, binding, active) in [
             ("main", &self.config.bind, main),
             ("dummy", &self.dummy_bind, dummy),

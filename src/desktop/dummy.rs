@@ -139,7 +139,7 @@ impl Dummy {
     }
 
     pub fn status(&self, app: &App, name: &str) -> String {
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         if self.client.state() != State::Online {
             return format!(
                 "{}   {}  {}",
@@ -432,7 +432,7 @@ impl App {
     }
 
     pub fn set_dummy_connection(&mut self, connect: bool) -> Result<()> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         if !connect {
             self.remove_dummy(tr("Dummy disconnected", "Dummy отключён").into());
             return Ok(());
@@ -674,7 +674,7 @@ impl App {
             return Ok(());
         }
         if !main.dummy_allowed() {
-            self.remove_dummy(language(self.ru)("Dummy disconnected", "Dummy отключён").into());
+            self.remove_dummy(language(self.locale)("Dummy disconnected", "Dummy отключён").into());
             return Ok(());
         }
         result = result
@@ -717,7 +717,7 @@ impl App {
             }
             if !was_online && d.client.state() == State::Online {
                 d.client.inherit_slot_mutes(main);
-                let tr = language(self.ru);
+                let tr = language(self.locale);
                 self.notice = Some((
                     format!(
                         "{}  {}    {}  {}    {}  {}",

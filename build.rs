@@ -37,6 +37,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_DESKTOP").is_none() {
         return;
     }
+    languages();
     let mut code = textures;
     for dir in ["mapres", "skins", "audio", "countryflags", "themes"] {
         let path = PathBuf::from("assets").join(dir);
@@ -85,6 +86,46 @@ fn main() {
     code.push_str("];\n");
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("assets.rs"),
+        code,
+    )
+    .unwrap();
+}
+
+fn languages() {
+    let index = fs::read_to_string("assets/languages/index.txt").unwrap();
+    let mut lines = index
+        .lines()
+        .filter(|s| !s.is_empty() && !s.starts_with('#'));
+    let mut entries = vec![("English", "", 826, "en")];
+    while let Some(file) = lines.next() {
+        let mut next = || lines.next().unwrap().strip_prefix("== ").unwrap();
+        entries.push((next(), file, next().parse::<i32>().unwrap(), next()));
+    }
+    entries.sort_unstable();
+    let mut code = format!("static CATALOG: [Entry; {}] = [\n", entries.len());
+    let mut constants = String::new();
+    for (i, (name, file, country, tags)) in entries.iter().enumerate() {
+        let (path, source) = if file.is_empty() {
+            (String::new(), "\"\"".to_string())
+        } else {
+            let path = format!("languages/{file}.txt");
+            let source =
+                format!(r#"include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/assets/{path}"))"#);
+            (path, source)
+        };
+        writeln!(code,"Entry {{name:{name:?},path:{path:?},country:{country},tags:{tags:?},source:{source},translations:OnceLock::new()}},").unwrap();
+        if file.is_empty() || *file == "russian" {
+            let id = if file.is_empty() {
+                "ENGLISH"
+            } else {
+                "RUSSIAN"
+            };
+            writeln!(constants, "pub(super) const {id}: Self = Self({i});").unwrap();
+        }
+    }
+    write!(code, "];\nimpl Locale {{ {constants} }}").unwrap();
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("languages.rs"),
         code,
     )
     .unwrap();

@@ -173,7 +173,7 @@ impl Picker {
         let client = app.active_client();
         let Some(s) = client.snapshot() else { return };
         let demo = client.playback().is_some();
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let current = app.controls.current_id(client, s);
         let half = self.layout.half;
         c.menu_layout(Vec2::ZERO);
@@ -212,7 +212,7 @@ impl Picker {
             let active = current == t.id && self.group.is_empty() && !self.auto;
             if t.id < 0 {
                 let label = if let Some(flag) = flag_for(t.id) {
-                    flag_label(flag, app.ru)
+                    flag_label(flag, app.locale)
                 } else if t.id == -2 {
                     tr("Follow", "Камера записи")
                 } else {

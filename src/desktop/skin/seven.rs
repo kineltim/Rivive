@@ -165,7 +165,7 @@ impl Editor {
         let Some(dialog) = &mut self.dialog else {
             return false;
         };
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let c = &r.canvas;
         let k = &app.keys;
         let deleting = dialog.deleting;
@@ -293,7 +293,7 @@ impl Editor {
     }
     pub(super) fn show(&mut self, r: &Renderer, app: &mut App, m: Vec2) -> bool {
         let c = &r.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let keys = &app.keys;
         let press = |x, y, w, h, label: &str, active| {
             button(keys, c, Rect::new(x, y, w, h), label, m, active)

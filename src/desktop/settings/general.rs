@@ -13,7 +13,7 @@ impl App {
             return;
         }
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let w = (right - left - 24.) / 2.;
         let items = rows(self, 1, 0);
         let row = |key: &str| items.iter().find(|row| row.key == key).unwrap();

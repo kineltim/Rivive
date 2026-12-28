@@ -110,8 +110,8 @@ fn interval_item(area: Rect, max: usize, i: usize) -> Rect {
     part(area, 90., y, 80., 20.)
 }
 
-fn duration_label(seconds: f64, ru: bool) -> String {
-    let tr = language(ru);
+fn duration_label(seconds: f64, locale: crate::desktop::Locale) -> String {
+    let tr = language(locale);
     if seconds >= 60. {
         format!("{} {}", seconds / 60., tr("min.", "мин."))
     } else {
@@ -324,11 +324,11 @@ impl Navigation {
         area: Rect,
         mouse: Vec2,
         info: PlaybackInfo,
-        ru: bool,
+        locale: crate::desktop::Locale,
     ) {
-        let tr = language(ru);
+        let tr = language(locale);
         let seconds = self.interval_seconds(info.duration);
-        let label = duration_label(seconds, ru);
+        let label = duration_label(seconds, locale);
         let z = area.w / 600.;
         let mut hint = None;
         let mut anchor = mouse.x;
@@ -405,7 +405,7 @@ impl Navigation {
                     },
                 );
                 canvas.outlined(
-                    &duration_label(step, ru),
+                    &duration_label(step, locale),
                     b.x + 11. * z,
                     b.y + 15. * z,
                     (13. * z).round() as u16,

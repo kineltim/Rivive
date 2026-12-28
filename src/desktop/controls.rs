@@ -143,7 +143,7 @@ impl App {
         let click = |r: Rect| clicked && r.contains(mouse);
         let esc = k.pressed(KeyCode::Escape);
         let action = &ITEMS[p.row].0;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         if !k.focused {
             if p.from_settings {
                 k.bind_open = false;
@@ -271,7 +271,7 @@ impl App {
         c.screen_layout();
         c.clear_background(BLACK.with_alpha(0.40));
         let mouse = c.menu_layout(self.keys.cursor);
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let p = &self.control_panel;
         let button = |r: Rect, label: &str| {
             c.rounded(

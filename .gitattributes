@@ -8,3 +8,4 @@
 *.pcm binary
 *.png binary
 *.ttf binary
+assets/languages/*.txt text eol=lf -whitespace

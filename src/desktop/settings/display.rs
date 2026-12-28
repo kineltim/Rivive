@@ -25,8 +25,8 @@ struct Wine {
 
 #[cfg(target_os = "linux")]
 impl Wine {
-    fn launch(&mut self, index: usize, ru: bool) {
-        let tr = language(ru);
+    fn launch(&mut self, index: usize, locale: crate::desktop::Locale) {
+        let tr = language(locale);
         let Ok(exe) = std::env::current_exe() else {
             self.error = Some(tr("Cannot locate Rivive", "Не найден каталог Rivive"));
             return;
@@ -217,7 +217,7 @@ impl App {
             return;
         }
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let width = (right - left) * 0.435;
         let items = rows(self, 6, 0);
         let menu = self.settings.video_menu;
@@ -227,15 +227,11 @@ impl App {
             m
         };
         let click = self.keys.clicked();
+        let delay = tr("may cause delay", "задержка");
+        let vsync = format!("{} ({delay})", tr("V-Sync", "Вертикальная синхронизация"));
+        let fsaa_label = format!("{} ({delay})", tr("FSAA samples", "Сглаживание FSAA"));
         for (key, y, label) in [
-            (
-                "gfx_vsync",
-                91.,
-                tr(
-                    "V-Sync (may cause delay)",
-                    "Вертикальная синхронизация (задержка)",
-                ),
-            ),
+            ("gfx_vsync", 91., vsync.as_str()),
             (
                 "gfx_high_detail",
                 139.,
@@ -254,16 +250,7 @@ impl App {
         }
         let fsaa = Rect::new(left, 115., width, 24.);
         let samples = self.options.gfx_fsaa_samples;
-        appearance::check(
-            c,
-            fsaa,
-            tr(
-                "FSAA samples (may cause delay)",
-                "Сглаживание FSAA (задержка)",
-            ),
-            false,
-            fsaa.contains(pointer),
-        );
+        appearance::check(c, fsaa, &fsaa_label, false, fsaa.contains(pointer));
         let count = samples.to_string();
         c.outlined(
             &count,
@@ -388,7 +375,7 @@ impl App {
                 && click
                 && !running
             {
-                state.launch(index, self.ru);
+                state.launch(index, self.locale);
             }
             let hint = state.error.unwrap_or(tr(
                 "Uses the Windows profile",
@@ -689,7 +676,7 @@ impl App {
     pub(in crate::desktop) fn sync_display(&mut self, win: &Window, now: Instant) {
         let d = &mut self.display;
         let o = &self.options;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         #[cfg(target_os = "linux")]
         if let Some(child) = &mut d.wine.process
             && let Ok(Some(status)) = child.try_wait()
@@ -889,7 +876,7 @@ impl App {
     }
 
     pub(super) fn display_rows(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let d = &mut self.display;
         let screen = self.options.gfx_screen as usize;
         let name = d

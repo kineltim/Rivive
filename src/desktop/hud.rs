@@ -365,7 +365,7 @@ impl App {
     }
     pub(super) fn draw_hud_panel(&self, c: &Canvas) {
         c.screen_layout();
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let p = panel(c.size);
         c.draw_rectangle(0., 0., c.size.x, c.size.y, BLACK.with_alpha(0.48));
         c.rounded(p, 14., BLACK.with_alpha(0.73));

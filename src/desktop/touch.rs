@@ -342,8 +342,8 @@ impl Panel {
             self.pressed.push(action.clone());
         }
     }
-    fn draw(&self, c: &Canvas, ctx: Context, ru: bool) {
-        let tr = language(ru);
+    fn draw(&self, c: &Canvas, ctx: Context, locale: crate::desktop::Locale) {
+        let tr = language(locale);
         let layout = self.layout();
         for (i, b) in layout.buttons.iter().enumerate() {
             if !b.visible(ctx, self.extra) {
@@ -559,7 +559,7 @@ impl App {
     }
     pub(super) fn draw_touch(&self, c: &Canvas) {
         if let Some(ctx) = self.touch_context() {
-            self.keys.touch.draw(c, ctx, self.ru);
+            self.keys.touch.draw(c, ctx, self.locale);
         }
     }
 }

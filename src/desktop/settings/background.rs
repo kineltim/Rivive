@@ -103,7 +103,7 @@ impl Background {
 
 impl App {
     pub(super) fn background_buttons(&mut self, c: &Canvas, m: Vec2) {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let bg = &mut self.entity_background;
         if bg.choices.is_empty() {
             bg.scan(self.config.maps.as_deref());

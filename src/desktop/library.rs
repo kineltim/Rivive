@@ -278,7 +278,7 @@ impl Library {
             }
             return true;
         }
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let k = &app.keys;
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
             match self

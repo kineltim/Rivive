@@ -438,9 +438,8 @@ impl Controls {
         Ok(())
     }
 }
-fn language(ru: bool) -> impl Fn(&'static str, &'static str) -> &'static str {
-    move |en, russian| if ru { russian } else { en }
-}
+mod localization;
+use localization::{Locale, language};
 
 struct App {
     skin_filter: String,
@@ -483,7 +482,7 @@ struct App {
     console: console::Console,
     remote: console::Remote,
     keys: Keys,
-    ru: bool,
+    locale: Locale,
     address: String,
     config: Config,
     field: Option<usize>,
@@ -576,7 +575,7 @@ impl App {
             console: console::Console::default(),
             remote: Default::default(),
             keys: Keys::new(size),
-            ru: false,
+            locale: Locale::ENGLISH,
             config,
             address: server.unwrap_or("127.0.0.1:8303").into(),
             field: None,
@@ -621,7 +620,7 @@ impl App {
         }
     }
     fn key(&self, action: Action) -> String {
-        self.keys.bindings.label(action, self.ru)
+        self.keys.bindings.label(action, self.locale)
     }
     fn connect(&mut self) {
         self.console.debug("Starting connection");
@@ -737,7 +736,7 @@ impl App {
                         camera::level(self.zoom)
                     };
                     self.notice = Some((
-                        format!("{}  {:.1}", language(self.ru)("Zoom", "Масштаб"), level),
+                        format!("{}  {:.1}", language(self.locale)("Zoom", "Масштаб"), level),
                         Instant::now(),
                     ));
                 }
@@ -931,7 +930,7 @@ impl App {
         } else {
             renderer.loading(
                 c,
-                self.ru,
+                self.locale,
                 &self.keys,
                 (self.options.cl_streamer_mode == 0).then_some(self.address.as_str()),
                 &self.hud,

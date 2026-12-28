@@ -120,7 +120,7 @@ impl Renderer {
         if at.elapsed() < Duration::from_millis(500) {
             return;
         }
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let name = match i {
             0 => tr("Main menu", "Главное меню"),
             1 => tr("Internet", "Интернет"),
@@ -259,7 +259,7 @@ impl Renderer {
 
     fn start_menu(&self, app: &mut App, m: Vec2) -> bool {
         let c = &self.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let art = |t: &Texture, p: Vec2, size: Vec2| {
             c.sprite(
                 t,
@@ -284,17 +284,30 @@ impl Renderer {
         art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
         if !quick && !app.keys.console_open && app.options.cl_show_welcome != 0 {
             let welcome = tr("Welcome to Rivive!", "Добро пожаловать в Rivive!");
-            let x = 512. - (c.width(welcome, 16) + 230.) * 0.5;
+            let x = 512. - (c.width(welcome, 16) + 340.) * 0.5;
             c.outlined(welcome, x, 223., 16, WHITE);
-            for (i, label) in ["English", "Русский"].into_iter().enumerate() {
+            for (i, label) in ["English", "Русский", tr("Language", "Язык")]
+                .into_iter()
+                .enumerate()
+            {
                 let rect = Rect::new(
                     x + c.width(welcome, 16) + 16. + i as f32 * 110.,
                     201.,
                     104.,
                     32.,
                 );
-                if button(&app.keys, c, rect, label, m, app.ru == (i == 1)) {
-                    app.ru = i == 1;
+                let active = match i {
+                    0 => app.locale.is_english(),
+                    1 => app.locale.is_russian(),
+                    _ => false,
+                };
+                if button(&app.keys, c, rect, label, m, active) {
+                    if i == 2 {
+                        app.options.ui_settings_page = 0;
+                        app.open_settings();
+                    } else {
+                        app.locale = Locale::legacy(i == 1);
+                    }
                     app.options.cl_show_welcome = 0;
                     return true;
                 }
@@ -444,7 +457,19 @@ impl Renderer {
             } else {
                 r.x + 132.
             };
-            c.outlined(label, mid - c.width(label, 18) * 0.5, r.y + 30., 18, WHITE);
+            let width = if split { half } else { (mid - r.x) * 2. } - 10.;
+            let size = (13..=18)
+                .rev()
+                .find(|&n| c.width(label, n) <= width)
+                .unwrap_or(13);
+            let label = fit(c, label, width, size);
+            c.outlined(
+                &label,
+                mid - c.width(&label, size) * 0.5,
+                r.y + 30.,
+                size,
+                WHITE,
+            );
             if hot && app.keys.clicked() {
                 clicked = Some(if join { 6 } else { i });
             }
@@ -535,7 +560,7 @@ impl Renderer {
 
     fn quick_connect(&self, app: &mut App, mouse: Vec2) {
         let canvas = &self.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         canvas.rounded(
             Rect::new(46., 582., 932., 105.),
             13.,
@@ -821,7 +846,7 @@ impl Renderer {
         }
         let mouse = self.canvas.menu_layout(app.keys.cursor);
         let canvas = &self.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         if (app.local.is_some() && app.practice.is_none())
             || app.menu_server.as_ref().is_some_and(|s| s.joining)
         {
@@ -933,12 +958,12 @@ impl Renderer {
     pub(super) fn loading(
         &self,
         c: &Client,
-        ru: bool,
+        locale: crate::desktop::Locale,
         keys: &Keys,
         address: Option<&str>,
         hud: &hud::Settings,
     ) {
-        let tr = language(ru);
+        let tr = language(locale);
         self.backdrop(hud);
         let mouse = self.canvas.menu_layout(keys.cursor);
         let canvas = &self.canvas;
@@ -1004,7 +1029,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         return;
     }
     let canvas = &renderer.canvas;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let b = &mut app.browser;
     b.poll();
     b.update_ranks(app.config.player_name());
@@ -1038,7 +1063,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         return;
     }
     if b.details.is_some() {
-        server_details(renderer, b, &app.keys, mouse, app.ru);
+        server_details(renderer, b, &app.keys, mouse, app.locale);
         return;
     }
     use super::browser::SERVER_ROWS as ROWS;
@@ -1128,11 +1153,16 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         } else if hover {
             canvas.rounded(rect, 4., WHITE.with_alpha(0.2));
         }
+        let size = (11..=15)
+            .rev()
+            .find(|&n| canvas.width(label, n) <= rect.w - 6.)
+            .unwrap_or(11);
+        let label = fit(canvas, label, rect.w - 6., size);
         let x = match sort {
             Sort::Name | Sort::Mode | Sort::Map => rect.x + 3.,
-            _ => midpoint(rect) - canvas.width(label, 15) * 0.5,
+            _ => midpoint(rect) - canvas.width(&label, size) * 0.5,
         };
-        canvas.outlined(label, x, 69., 15, WHITE);
+        canvas.outlined(&label, x, 69., size, WHITE);
     }
     let wheel = app.keys.wheel;
     let mut delta = 0;
@@ -1435,7 +1465,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             .map(|&id| b.filters.count(&b.entries[id]))
             .sum();
         let counts = [
-            if app.ru {
+            if app.locale.is_russian() {
                 format!("Игроки: {players}")
             } else {
                 format!("{players} players")
@@ -1477,9 +1507,9 @@ fn server_details(
     b: &mut super::browser::Browser,
     keys: &Keys,
     mouse: Vec2,
-    ru: bool,
+    locale: crate::desktop::Locale,
 ) {
-    let tr = language(ru);
+    let tr = language(locale);
     let canvas = &renderer.canvas;
     let Some(&id) = b.filtered.get(b.selected) else {
         b.details = None;
@@ -1662,7 +1692,7 @@ fn server_details(
 
 fn server_filters(renderer: &Renderer, app: &mut App, mouse: Vec2, mut field: usize) {
     let c = &renderer.canvas;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let b = &mut app.browser;
     let k = &app.keys;
     c.rounded(Rect::new(34., 34., 956., 652.), 14., BLACK.with_alpha(0.75));

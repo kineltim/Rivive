@@ -1,0 +1,176 @@
+Aim angle	Show player target angle
+All settings	Settings
+Always show local time	Show local time always
+Arrow size	Size of key press icons
+Authenticated players	Authed name color in scoreboard
+Auto scoreboard screenshot	Automatically take game over screenshot
+Auto statistics screenshot	Automatically take statboard screenshot
+Automatic	Auto
+Automatically save CSV	Automatically create statboard csv
+Available jumps	Show jumps indicator
+Background quads	Show background quads
+Blue	Blue team
+Borderless maximized	Windowed fullscreen
+Borderless window	Windowed borderless
+CSV file limit	Max CSVs
+Change server?	Are you sure that you want to disconnect and switch to a different server?
+Chat command on join	Run on join
+Clan size	Clan plates size
+Classic chat	Use old chat style
+Community skins	Download community skins
+Connect	Join
+Connection closed	Disconnected
+Contact	Interact
+Copy moves	Dummy copy
+Current map	Use current map as background
+DDRace equipment	Show DDRace HUD
+DDRace indicators	Show DDRace HUD
+Default eyes	Choose default eyes when joining a server
+Disconnect Dummy?	Are you sure that you want to disconnect your dummy?
+Disconnect from the server?	Are you sure that you want to disconnect?
+Display	Screen
+Door · center	Door Laser Inner Color
+Door · outline	Door Laser Outline Color
+Dragger · center	Dragger Inner Color
+Dragger · outline	Dragger Outline Color
+Dummy actions	Show dummy actions
+Dummy disabled on this server	Dummy is not allowed on this server
+Dummy disconnected	Dummy is not connected
+Dummy hammer	Hammerfly dummy
+Duration	Length
+Emote	Emoticon
+Enable ghosts	Enable ghost
+Entities background	Entities background color
+Exact game type	Strict gametype filter
+Exclude spectators from counts	Count players only
+Exclusive	Fullscreen
+FPS counter	Show FPS
+Fat skins	Fat skins (DDFat)
+Filters	Server filter
+Finish messages	Show finish messages
+Frame limit	Refresh Rate
+Free view	Free-View
+Freeze bars	Show freeze bars
+Freeze · center	Freeze Laser Inner Color
+Freeze · outline	Freeze Laser Outline Color
+Friends only	Show friends only
+Game effects	Game sound volume
+Game tiles	Show entities
+Gun	Pistol
+Health, armor and ammo	Show health, shields and ammo
+Height above tee	Name plates offset
+Hide empty servers	Has people playing
+Hide full servers	Server not full
+Highlights	Highlighted message
+Hook collision	Hook collisions
+Hook indicator size	Size of hook strength icon and number indicator
+Hookable	When something is hookable
+ID size	Client IDs size
+IDs in chat and scoreboard	Show client IDs (scoreboard, chat, spectator)
+IDs on a separate line	Show client IDs on a separate line
+Ignore connecting players	Filter connecting players
+Jumps	Show jumps indicator
+Kick	Kick player
+Kills	Frags
+Laser · center	Rifle Laser Inner Color
+Laser · outline	Rifle Laser Outline Color
+Lightness	Lht.
+Line opacity	Hook collision line opacity
+Live playback	Live
+Loading chat commands…	Loading commands…
+Map sounds	Map sound volume
+Master volume	Sound volume
+Match scores	Show score
+Match statistics	Statboard
+Menu music	Background music volume
+Menu theme	Theme
+Mouse sensitivity	Ingame mouse sens.
+Move to spectators	Move player to spectators
+Movement keys	Show players' key presses
+Mute chat	Mute
+Name size	Name plates size
+Next player	Spectate next
+No matches	No country flags match your filter criteria
+No matching servers	No servers match your filter criteria
+No matching skins	No skins match your filter criteria
+Not online	NOT CONNECTED
+On	Enabled
+Other hook lines	Show other players' hook collision lines
+Other line width	Width of others' hook collision line
+Other players	AntiPing: predict other players
+Own hook line	Show own player's hook collision line
+Own line width	Width of your own hook collision line
+PB	Personal best:
+Play locally	Start and connect to local server
+Player IDs	Show client IDs in name plates
+Player name	Nickname
+Player names	Show name plates
+Position in tiles	Show player position
+Predict grenades	AntiPing: predict grenade paths
+Predict item and weapon effects	Predict events (experimental)
+Predict players	AntiPing: predict other players
+Predict weapons	AntiPing: predict weapons
+Press a key or button	Press a key…
+Previous player	Spectate previous
+Previous weapon	Prev. weapon
+Projectiles	AntiPing: predict grenade paths
+Protocol	Netversion
+Race ghosts	Ghost
+Random skin	Create a random skin
+Recorded	Date
+Red	Red team
+Replay failed	Failed saving the replay!
+Replay saved	Successfully saved the replay!
+Reset all filters	Reset filter
+Reset bindings	Reset controls
+Reset filters	Reset filter
+Restore all default bindings?	Are you sure that you want to reset the controls to their defaults?
+Retry	Try again
+Retry now	Try again
+Saturation	Sat.
+Save a demo clip	Export demo cut
+Save ghosts	Save ghost
+Save only faster ghosts	Only save improvements
+Scoreboard screenshot limit	Max Screenshots
+Scores	Scoreboard
+Send name to info.ddnet.org	transmits your player name to info.ddnet.org
+Server filters	Server filter
+Server message	MOTD
+Shotgun · center	Shotgun Laser Inner Color
+Shotgun · outline	Shotgun Laser Outline Color
+Show followed player's cursor	Show spectator cursor
+Show ghosts	Show ghost
+Show other teams	Show others
+Skip start menu	Skip the main menu
+Spectator count	Show number of spectators
+Spectator cursor	Show spectator cursor
+Speed in tiles/s	Show player speed
+Starting local server	Waiting for local server to start…
+Statistics	Statboard
+Statistics screenshot limit	Max Screenshots
+Stick dead zone	Controller jitter tolerance
+Strong / weak hook	Hook Strength
+Swap players	Toggle dummy
+Sync spectator camera	Auto-sync player camera
+Team colors	Use team colors for name plates
+Team colors in chat	Show names in chat in team colors
+Team members only	Show only chat messages from team members
+Tee collision	When a Tee is hookable
+Text size	Chat font size
+Themes folder	Themes directory
+Tile coordinates	Show player position
+Tiles in entity background	Show tiles layers from BG map
+Unbound	not bound
+Unfinished maps only	Unfinished map
+Unhookable	When nothing is hookable
+Unmute chat	Unmute
+Use followed player's camera	Auto-sync player camera
+Vanilla only	Vanilla skins only
+Vertical sync	V-Sync
+Volume	Sound volume
+Vote	Voting
+Vote in progress	A vote is currently active.
+Votes after choosing	Show votes window after voting
+Voting menu	Voting
+Weapon prediction	AntiPing: predict weapons
+Your clan in scoreboard	Same clan color in scoreboard

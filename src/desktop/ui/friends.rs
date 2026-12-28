@@ -2,8 +2,8 @@
 use super::*;
 const ROWS: usize = 10;
 
-fn contact_error(message: &str, ru: bool) -> &str {
-    match (ru, message) {
+fn contact_error(message: &str, locale: crate::desktop::Locale) -> &str {
+    match (locale.is_russian(), message) {
         (true, "missing player or clan") => "Введите имя или клан",
         (true, "invalid player or clan") => "Неверное имя или клан",
         (true, "contact limit reached") => "Список друзей заполнен",
@@ -14,7 +14,7 @@ fn contact_error(message: &str, ru: bool) -> &str {
 pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) -> bool {
     let c = &renderer.canvas;
     let k = &app.keys;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let b = &mut app.browser;
     b.update_contacts();
     let page = &mut b.pages.contacts;
@@ -152,7 +152,7 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
         }
     }
     if !page.error.is_empty() {
-        let message = contact_error(&page.error, app.ru);
+        let message = contact_error(&page.error, app.locale);
         c.outlined(&fit(c, message, 230., 12), x, 609., 12, PINK);
     }
     if button(
@@ -180,7 +180,7 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
 pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
     let c = &renderer.canvas;
     let k = &app.keys;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let b = &mut app.browser;
     b.update_contacts();
     let page = &mut b.pages.contacts;
@@ -463,7 +463,7 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
         }
     }
     let hint = if !page.error.is_empty() {
-        contact_error(&page.error, app.ru)
+        contact_error(&page.error, app.locale)
     } else {
         tr(
             "Leave the name empty to follow an entire clan",

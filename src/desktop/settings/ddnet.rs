@@ -14,7 +14,7 @@ impl App {
             return;
         }
         let c = &r.canvas;
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let w = (right - left - 24.) / 2.;
         let x = right - w;
         let click = self.keys.clicked();

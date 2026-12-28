@@ -218,7 +218,7 @@ impl Practice {
         local::Local::launch(&doc.playtest()?, label, self.options)
     }
     pub fn show(&mut self, c: &Canvas, app: &mut App, mouse: Vec2) -> bool {
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let k = &app.keys;
         c.rounded(Rect::new(56., 46., 912., 626.), 14., BLACK.with_alpha(0.73));
         let picking = app.editor.is_some();

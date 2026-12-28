@@ -17,7 +17,7 @@ impl Row {
     }
 }
 pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
-    let tr = language(a.ru);
+    let tr = language(a.locale);
     let mut result = Vec::new();
     macro_rules! fields {
         ($($key:ident, $en:literal, $ru:literal $(,$lo:expr,$hi:expr)?;)+) => {

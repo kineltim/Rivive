@@ -45,8 +45,8 @@ impl Proposal {
                 .map(|(i, n)| Choice::Player(*kind, i, n)),
         }
     }
-    fn label(&self, ru: bool) -> String {
-        let tr = language(ru);
+    fn label(&self, locale: crate::desktop::Locale) -> String {
+        let tr = language(locale);
         match self {
             Self::Option(name) => name.clone(),
             Self::Player(kind, id, name) => {
@@ -93,9 +93,9 @@ fn vote_restriction(
     spec_enabled: bool,
     kick_min_unmet: Option<usize>,
     mode: Option<PlayerVote>,
-    ru: bool,
+    locale: crate::desktop::Locale,
 ) -> Option<String> {
-    let tr = language(ru);
+    let tr = language(locale);
     let kind = mode?;
     let enabled = match kind {
         PlayerVote::Kick => kick_enabled,
@@ -121,13 +121,17 @@ fn vote_restriction(
     }
 }
 
-fn mode_restriction(client: &Client, mode: Option<PlayerVote>, ru: bool) -> Option<String> {
+fn mode_restriction(
+    client: &Client,
+    mode: Option<PlayerVote>,
+    locale: crate::desktop::Locale,
+) -> Option<String> {
     vote_restriction(
         client.player_vote_enabled(PlayerVote::Kick),
         client.player_vote_enabled(PlayerVote::Spectate),
         client.kick_minimum_unmet(),
         mode,
-        ru,
+        locale,
     )
 }
 impl App {
@@ -177,7 +181,7 @@ impl App {
         {
             Some(Choice::Close)
         } else {
-            panel.show(renderer, self.active_client(), &self.keys, self.ru)
+            panel.show(renderer, self.active_client(), &self.keys, self.locale)
         };
         if let Some(choice) = choice {
             let editing = matches!(choice, Choice::Add | Choice::Remove(_));
@@ -254,9 +258,15 @@ impl Panel {
     pub(super) fn reviewing(&self) -> bool {
         self.pending.is_some()
     }
-    fn show(&mut self, renderer: &Renderer, client: &Client, k: &Keys, ru: bool) -> Option<Choice> {
+    fn show(
+        &mut self,
+        renderer: &Renderer,
+        client: &Client,
+        k: &Keys,
+        locale: crate::desktop::Locale,
+    ) -> Option<Choice> {
         let c = &renderer.canvas;
-        let tr = language(ru);
+        let tr = language(locale);
         let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
         let left = 512. - edge;
         let right = 512. + edge;
@@ -431,12 +441,12 @@ impl Panel {
             }
             return None;
         }
-        if mode_restriction(client, self.mode, ru).is_some() {
+        if mode_restriction(client, self.mode, locale).is_some() {
             self.pending = None;
         }
         if let Some(proposal) = &self.pending {
             if let Some(choice) = proposal.resolve(client) {
-                let name = proposal.label(ru);
+                let name = proposal.label(locale);
                 dialog::frame(
                     c,
                     tr("Call this vote?", "Начать голосование?"),
@@ -552,7 +562,7 @@ impl Panel {
                 self.offset = 0;
             }
         }
-        if let Some(reason) = mode_restriction(client, self.mode, ru) {
+        if let Some(reason) = mode_restriction(client, self.mode, locale) {
             center(c, &reason, 512., 357., 21, MUTED);
             return None;
         }
@@ -595,7 +605,7 @@ impl Panel {
         }
         let controls = admin::Controls::new(left, right, bottom);
         if manage {
-            controls.edit(self, c, k, mouse, ru);
+            controls.edit(self, c, k, mouse, locale);
         }
         if self.focus == Field::Reason {
             k.edit(&mut self.reason, Client::VOTE_REASON_MAX, &mut self.select);
@@ -765,8 +775,8 @@ impl Panel {
                 15,
                 WHITE,
             );
-            let force = admin && controls.force(c, k, mouse, ru);
-            if manage && controls.remove(c, k, mouse, ru) {
+            let force = admin && controls.force(c, k, mouse, locale);
+            if manage && controls.remove(c, k, mouse, locale) {
                 return Some(Choice::Remove(name.clone()));
             }
             if (force || call.contains(mouse) && k.clicked() || k.enter() && !self.focus.admin())
@@ -800,7 +810,7 @@ impl Panel {
             };
             center(c, empty, 512., 357., 22, MUTED);
         }
-        if manage && controls.add(c, k, mouse, ru, self.focus) {
+        if manage && controls.add(c, k, mouse, locale, self.focus) {
             return Some(Choice::Add);
         }
         if !self.error.is_empty() {
@@ -860,26 +870,72 @@ mod tests {
     #[test]
     fn vote_restrictions_cover_enable_disable_and_kick_minimum() {
         use PlayerVote::{Kick, Spectate};
-        assert_eq!(vote_restriction(false, false, Some(3), None, false), None);
         assert_eq!(
-            vote_restriction(false, true, Some(3), Some(Kick), false).as_deref(),
+            vote_restriction(false, false, Some(3), None, crate::desktop::Locale::ENGLISH),
+            None
+        );
+        assert_eq!(
+            vote_restriction(
+                false,
+                true,
+                Some(3),
+                Some(Kick),
+                crate::desktop::Locale::ENGLISH
+            )
+            .as_deref(),
             Some("Vote disabled by the server")
         );
         assert_eq!(
-            vote_restriction(true, false, None, Some(Spectate), false).as_deref(),
+            vote_restriction(
+                true,
+                false,
+                None,
+                Some(Spectate),
+                crate::desktop::Locale::ENGLISH
+            )
+            .as_deref(),
             Some("Vote disabled by the server")
         );
         assert_eq!(
-            vote_restriction(true, true, Some(3), Some(Kick), false).as_deref(),
+            vote_restriction(
+                true,
+                true,
+                Some(3),
+                Some(Kick),
+                crate::desktop::Locale::ENGLISH
+            )
+            .as_deref(),
             Some("Minimum number of players 3")
         );
         assert_eq!(
-            vote_restriction(true, true, Some(3), Some(Spectate), false),
+            vote_restriction(
+                true,
+                true,
+                Some(3),
+                Some(Spectate),
+                crate::desktop::Locale::ENGLISH
+            ),
             None
         );
-        assert_eq!(vote_restriction(true, true, None, Some(Kick), false), None);
         assert_eq!(
-            vote_restriction(true, true, Some(4), Some(Kick), true).as_deref(),
+            vote_restriction(
+                true,
+                true,
+                None,
+                Some(Kick),
+                crate::desktop::Locale::ENGLISH
+            ),
+            None
+        );
+        assert_eq!(
+            vote_restriction(
+                true,
+                true,
+                Some(4),
+                Some(Kick),
+                crate::desktop::Locale::RUSSIAN
+            )
+            .as_deref(),
             Some("Минимум игроков 4")
         );
     }
@@ -940,13 +996,17 @@ mod tests {
         for cmd in ["cl_dummy 0", "cl_dummy 1"] {
             a.command(cmd)?;
             let active = a.active_client();
-            assert_eq!(mode_restriction(active, None, false), None);
             assert_eq!(
-                mode_restriction(active, Some(Kick), false).as_deref(),
+                mode_restriction(active, None, crate::desktop::Locale::ENGLISH),
+                None
+            );
+            assert_eq!(
+                mode_restriction(active, Some(Kick), crate::desktop::Locale::ENGLISH).as_deref(),
                 Some("Vote disabled by the server")
             );
             assert_eq!(
-                mode_restriction(active, Some(Spectate), false).as_deref(),
+                mode_restriction(active, Some(Spectate), crate::desktop::Locale::ENGLISH)
+                    .as_deref(),
                 Some("Vote disabled by the server")
             );
         }
@@ -967,10 +1027,13 @@ mod tests {
             a.command(cmd)?;
             let active = a.active_client();
             assert_eq!(
-                mode_restriction(active, Some(Kick), false).as_deref(),
+                mode_restriction(active, Some(Kick), crate::desktop::Locale::ENGLISH).as_deref(),
                 Some("Minimum number of players 3")
             );
-            assert_eq!(mode_restriction(active, Some(Spectate), false), None);
+            assert_eq!(
+                mode_restriction(active, Some(Spectate), crate::desktop::Locale::ENGLISH),
+                None
+            );
         }
 
         std::fs::write(server.1.join("test.fifo"), "sv_vote_kick_min 0\n")?;
@@ -984,7 +1047,14 @@ mod tests {
         })?;
         for cmd in ["cl_dummy 0", "cl_dummy 1"] {
             a.command(cmd)?;
-            assert_eq!(mode_restriction(a.active_client(), Some(Kick), false), None);
+            assert_eq!(
+                mode_restriction(
+                    a.active_client(),
+                    Some(Kick),
+                    crate::desktop::Locale::ENGLISH
+                ),
+                None
+            );
         }
 
         let password = uuid::Uuid::new_v4().simple().to_string();

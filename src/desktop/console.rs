@@ -649,8 +649,14 @@ impl Console {
         Some(command)
     }
 
-    pub fn draw(&mut self, canvas: &Canvas, ru: bool, mouse: Vec2, options: &settings::Options) {
-        let tr = language(ru);
+    pub fn draw(
+        &mut self,
+        canvas: &Canvas,
+        locale: crate::desktop::Locale,
+        mouse: Vec2,
+        options: &settings::Options,
+    ) {
+        let tr = language(locale);
         let streamer = options.cl_streamer_mode != 0;
         canvas.screen_layout();
         let w = canvas.size.x;
@@ -935,7 +941,7 @@ impl App {
                 Prompt::Password
             };
             if prompt == Prompt::Remote {
-                let tr = language(self.ru);
+                let tr = language(self.locale);
                 let progress = |count: usize, total: Option<usize>| match total {
                     Some(n) => format!("{count}/{n}"),
                     None => count.to_string(),
@@ -989,7 +995,7 @@ impl App {
     }
 
     pub(super) fn command(&mut self, line: &str) -> Result<()> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let (cmd, arg) = split(line);
         if self.start_settings {
             self.settings.values = serde_json::Value::Null;
@@ -1187,17 +1193,14 @@ impl App {
             }
             "cl_languagefile" => {
                 if !arg.is_empty() {
-                    self.ru = match binds::unquote(arg).to_ascii_lowercase().as_str() {
-                        "ru" | "russian" | "russian.txt" | "languages/russian.txt" => true,
-                        "" | "en" | "english" | "english.txt" | "languages/english.txt" => false,
-                        _ => bail!("cl_languagefile english / russian"),
-                    };
+                    self.locale = Locale::parse(binds::unquote(arg))
+                        .ok_or_else(|| anyhow::anyhow!("unknown language: {arg}"))?;
                 }
-                self.console.print(if self.ru {
-                    "cl_languagefile  languages/russian.txt"
-                } else {
-                    "cl_languagefile  \"\""
-                });
+                let path = self.locale.entry().path;
+                self.console.print(format!(
+                    "cl_languagefile  {}",
+                    if path.is_empty() { "\"\"" } else { path }
+                ));
             }
             "cl_timeout_seed" => {
                 if !arg.is_empty() {
@@ -1603,7 +1606,9 @@ impl App {
                     let view = c.snapshot().and_then(|s| {
                         let (id, _) = s.spectator_view()?;
                         Some(match s.spectator_flag() {
-                            Some(flag) => super::spectator::flag_label(flag, self.ru).to_owned(),
+                            Some(flag) => {
+                                super::spectator::flag_label(flag, self.locale).to_owned()
+                            }
                             None if id >= 0 => format!("{id}  {}", s.name(id)),
                             None => tr("Free view", "Свободная камера").to_owned(),
                         })

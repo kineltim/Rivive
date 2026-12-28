@@ -115,11 +115,11 @@ impl Editor {
         c: &Canvas,
         k: &super::Keys,
         m: Vec2,
-        ru: bool,
+        locale: crate::desktop::Locale,
         dimensions: (usize, usize),
         opts: &mut settings::Options,
     ) -> Option<Command> {
-        let tr = language(ru);
+        let tr = language(locale);
         let red = Color::from_hex(0x800000);
         let mut picked = None;
         let mut hit = false;

@@ -409,7 +409,7 @@ impl Renderer {
         let Some(client) = a.client.as_ref() else {
             return;
         };
-        let tr = language(a.ru);
+        let tr = language(a.locale);
         let names = [
             tr("Manual", "Вруч."),
             tr("Race", "Забег"),
@@ -445,7 +445,7 @@ impl Renderer {
     pub(super) fn scoreboard(&self, a: &App, c: &Client, s: &Snapshot, interactive: bool) {
         let t = &self.canvas;
         t.menu_layout(Vec2::ZERO);
-        let tr = language(a.ru);
+        let tr = language(a.locale);
         let b = &a.keys.board;
         let active = interactive && b.active;
         let m = b.pos;
@@ -543,7 +543,7 @@ impl Renderer {
                     } else {
                         team_name(s, 1, tr("Blue team", "Синяя команда"))
                     };
-                    if a.ru {
+                    if a.locale.is_russian() {
                         format!("Победа: {team}!")
                     } else {
                         format!("{team} wins!")
@@ -575,7 +575,7 @@ impl Renderer {
                         std::cmp::Ordering::Equal => tr("Draw!", "Ничья!").to_owned(),
                         order => {
                             let winner = if order.is_gt() { &red_name } else { &blue_name };
-                            if a.ru {
+                            if a.locale.is_russian() {
                                 format!("Победа — {winner}!")
                             } else {
                                 format!("{winner} wins!")

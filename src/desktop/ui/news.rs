@@ -27,7 +27,7 @@ pub(super) fn show(c: &Canvas, app: &mut App) {
         12.,
         BLACK.with_alpha(0.5),
     );
-    let content = if app.ru { RU } else { EN };
+    let content = if app.locale.is_russian() { RU } else { EN };
     let mut rows = Vec::new();
     let mut y = 0.;
     for line in content.lines() {

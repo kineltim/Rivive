@@ -9,12 +9,16 @@ root = Path(__file__).resolve().parents[1] / "target"
 groups = [
     ("Старт и диалоги", "start"),
     ("Настройки", "settings"),
+    ("Языки DDNet", "languages"),
+    ("Українська", "ukrainian"),
     ("Браузер", "browser/after"),
     ("Игра и демо", "game/after"),
     ("Дополнительные проверки", "extra"),
     ("Редактор", "editor/after"),
     ("Редактор 3440x1440", "editor/wide"),
     ("DDNet 20.4: настройки", "ddnet"),
+    ("DDNet 20.4: языки", "ddnet/languages"),
+    ("DDNet 20.4: українська", "ddnet/ukrainian"),
     ("DDNet 20.4: браузер", "ddnet/browser"),
     ("DDNet 20.4: пауза", "ddnet/pause"),
     ("DDNet 20.4: редактор", "ddnet/editor"),
@@ -45,7 +49,11 @@ comparisons = []
 for original in sorted((root / "tour-ddnet").rglob("ddnet-*.png")):
     key = original.stem.removeprefix("ddnet-")
     group = original.parent.name
-    if group == "editor":
+    if group in {"languages", "ukrainian"}:
+        current = root / f"tour-{group}/rivive-{key}.png"
+        if group == "ukrainian":
+            key = "Українська: " + key
+    elif group == "editor":
         if key == "start":
             continue
         current = root / f"tour-editor/after/{key}.png"

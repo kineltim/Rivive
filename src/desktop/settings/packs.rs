@@ -258,7 +258,7 @@ impl Renderer {
     }
     pub(super) fn assets_page(&self, a: &mut App, m: Vec2, left: f32, right: f32) {
         let c = &self.canvas;
-        let tr = language(a.ru);
+        let tr = language(a.locale);
         let k = &a.keys;
         let packs = &mut a.packs;
         let w = (right - left) / 6.;

@@ -243,7 +243,7 @@ impl Picker {
         const COLUMNS: usize = 6;
         const PAGE: usize = COLUMNS * 3;
         let c = &renderer.canvas;
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let k = &app.keys;
         c.rounded(Rect::new(56., 46., 912., 626.), 14., BLACK.with_alpha(0.73));
         text(c, tr("Skins", "Скины"), 83., 99., 31, WHITE);

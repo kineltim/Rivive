@@ -14,7 +14,7 @@ impl App {
             .screen_pointer(View::new(Vec2::ZERO, 1., self.keys.size).scale, offset)
     }
     fn cursor_world(&self, now: Instant) -> Result<Vec2> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         ensure!(
             self.client.is_some(),
             "{}",
@@ -40,7 +40,7 @@ impl App {
         Ok(center + (self.cursor_screen() - view.half) / view.scale)
     }
     pub(super) fn teleport_to_cursor(&mut self, partner: bool) -> Result<()> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         let point = self.cursor_world(Instant::now())?;
         ensure!(point.is_finite(), "Invalid cursor position");
         let dummy_active = self.dummy.as_ref().is_some_and(|d| d.active);

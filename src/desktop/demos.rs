@@ -124,7 +124,7 @@ impl App {
             .as_ref()
             .is_some_and(|job| job.is_finished())
         {
-            let tr = language(self.ru);
+            let tr = language(self.locale);
             let line = match self.replay_job.take().unwrap().finish() {
                 Ok(path) => format!(
                     "{}  {}",
@@ -138,7 +138,7 @@ impl App {
         }
     }
     pub(super) fn demo_command(&mut self, cmd: &str, arg: &str) -> Result<String> {
-        let tr = language(self.ru);
+        let tr = language(self.locale);
         if matches!(
             cmd,
             "cl_auto_race_record" | "cl_demo_name" | "cl_race_record_server_control"
@@ -524,7 +524,6 @@ impl App {
     }
 }
 pub(super) fn draw(canvas: &Canvas, client: &Client, app: &App, info: rivive::PlaybackInfo) {
-    let ru = app.ru;
     if app.demo_panel.hidden {
         app.demo_panel.draw_indicators(canvas, app, info);
         return;
@@ -621,6 +620,6 @@ pub(super) fn draw(canvas: &Canvas, client: &Client, app: &App, info: rivive::Pl
             true,
         );
     }
-    app.navigation.draw(canvas, area, mouse, info, ru);
+    app.navigation.draw(canvas, area, mouse, info, app.locale);
     app.demo_panel.draw_cut(canvas, app);
 }

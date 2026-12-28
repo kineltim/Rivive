@@ -1,5 +1,5 @@
 //! Only explicitly starred server addresses are saved. Never save passwords.
-use super::App;
+use super::{App, Locale};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf};
@@ -21,12 +21,13 @@ pub(super) fn path() -> Option<PathBuf> {
         .map(|p| p.join("rivive/settings.json"))
 }
 
-fn russian() -> bool {
+fn system_language() -> Locale {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .filter_map(|key| env::var(key).ok())
         .find(|lang| !lang.is_empty())
-        .is_some_and(|lang| lang.starts_with("ru"))
+        .and_then(|lang| Locale::parse(&lang))
+        .unwrap_or(Locale::ENGLISH)
 }
 
 pub struct Preferences(Value);
@@ -226,7 +227,11 @@ impl Preferences {
         {
             app.config.country = country as i32;
         }
-        app.ru = v["ru"].as_bool().unwrap_or_else(russian);
+        app.locale = v["cl_languagefile"]
+            .as_str()
+            .and_then(Locale::parse)
+            .or_else(|| v["ru"].as_bool().map(Locale::legacy))
+            .unwrap_or_else(system_language);
         if let Some(value) = v["conn_timeout"]
             .as_i64()
             .and_then(|v| i32::try_from(v).ok())
@@ -413,7 +418,8 @@ impl Preferences {
         v["snd_ambient_volume"] = json!(app.levels.ambient);
         v["snd_background_music_volume"] = json!(app.levels.music);
         v["snd_chat_volume"] = json!(app.levels.chat);
-        v["ru"] = json!(app.ru);
+        v["ru"] = json!(app.locale.is_russian());
+        v["cl_languagefile"] = json!(app.locale.entry().path);
         v["conn_timeout"] = json!(app.config.connection.field("conn_timeout").unwrap().0);
         v["cl_reconnect_timeout"] = json!(app.reconnect_timeout);
         v["cl_reconnect_full"] = json!(app.reconnect_full);
@@ -549,6 +555,25 @@ impl Preferences {
 mod tests {
     use super::*;
     use crate::desktop::*;
+    #[test]
+    fn language_profile_and_console() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        Preferences(json!({"ru": true})).apply(&mut a);
+        assert!(a.locale.is_russian());
+        a.command("cl_languagefile uk")?;
+        assert!(a.command("cl_languagefile unknown").is_err());
+        let mut profile = json!({});
+        Preferences::collect(&a, &mut profile);
+        assert_eq!(profile["cl_languagefile"], "languages/ukrainian.txt");
+        a.command("cl_languagefile \"\"")?;
+        assert!(a.locale.is_english());
+        Preferences(profile).apply(&mut a);
+        assert_eq!(a.locale, Locale::parse("uk").unwrap());
+        a.command("reset cl_languagefile")?;
+        assert!(a.locale.is_english());
+        Ok(())
+    }
+
     #[test]
     fn empty_name_uses_cached_steam_profile_without_overwriting_it() -> Result<()> {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);

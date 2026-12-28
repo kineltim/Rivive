@@ -159,7 +159,7 @@ fn visible(app: &App) -> [bool; 6] {
 pub(in crate::desktop) fn preview(renderer: &Renderer, app: &App, area: Rect) {
     let c = &renderer.canvas;
     let o = &app.options;
-    let tr = language(app.ru);
+    let tr = language(app.locale);
     let player = app.config.player_name();
     let system = format!(
         "'{player}' {}",

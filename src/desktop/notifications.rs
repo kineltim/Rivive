@@ -40,7 +40,7 @@ impl Events {
         {
             return false;
         }
-        let tr = language(app.ru);
+        let tr = language(app.locale);
         let mut flash = false;
         if new_alert && let Some(alert) = app.current_alert() {
             let title = if alert.moderator {
