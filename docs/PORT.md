@@ -98,4 +98,4 @@ DDNET_SERVER=/path/to/DDNet-Server bash tests/editor_gui.sh target/release/riviv
 
 ## Журнал проверок по выпускам
 
-Хронологический журнал проверок выпусков с 0.9.0 по 0.10.51 вынесен в [PORT-LOG.md](PORT-LOG.md).
+Результаты проверок клиента по версиям собраны в [PORT-LOG.md](PORT-LOG.md).
