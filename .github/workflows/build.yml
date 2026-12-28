@@ -41,6 +41,13 @@ jobs:
         env:
           RIVIVE_DISCORD_APP_ID: ${{ vars.RIVIVE_DISCORD_APP_ID }}
         run: cargo build --locked --release --bin rivive
+      - name: Verify Direct3D renderers
+        if: runner.os == 'Windows'
+        env:
+          RIVIVE_DX11_WARP: "1"
+        run: |
+          python tests/package_windows_angle.py target/release/deps
+          cargo test --locked --release --bin rivive windows_direct3d_frame -- --ignored --nocapture
       - name: Verify version and package
         shell: bash
         env:
@@ -60,6 +67,7 @@ jobs:
             exit 1
           fi
           if [[ "$RUNNER_OS" == Windows ]]; then
+            cp -R target/release/deps/angle Rivive/
             7z a -tzip "$ARCHIVE" Rivive
             7z t "$ARCHIVE"
           else
@@ -98,7 +106,7 @@ jobs:
             --title "Rivive ${GITHUB_REF_NAME#v} (альфа-тест)" \
             --notes '**Альфа-тест.** Клиент в разработке. Возможны ошибки и неполная совместимость с DDNet.
 
-          Распакуйте архив для своей системы. Доступны Vulkan и OpenGL, на Linux также OpenGL ES, на Windows DirectX 12.
+          Распакуйте архив для своей системы. Доступны Vulkan и OpenGL, на Linux также OpenGL ES, на Windows DirectX 11 через ANGLE и DirectX 12.
 
           * **Windows x64:** запустите `Rivive/rivive.exe`. Если отсутствует `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
           * **Linux x64:** запустите `./Rivive/rivive`. Нужны glibc, ALSA, libudev, D-Bus и драйвер Vulkan или OpenGL с EGL.

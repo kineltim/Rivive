@@ -1067,18 +1067,19 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     }
     let b = &mut app.browser;
     use super::browser::Sort;
+    use server_list::{Columns, midpoint};
+    let cols = Columns::new(left, right);
     canvas.rounded(Rect::new(left, 53., width, 20.), 4., WHITE.with_alpha(0.25));
-    for (x, width, label, sort) in [
-        (left + 26., 21., "★", Sort::Favorites),
-        (left + 47., 44., "", Sort::Country),
-        (left + 91., width - 519., tr("Name", "Название"), Sort::Name),
-        (right - 428., 74., tr("Type", "Тип"), Sort::Mode),
-        (right - 354., 176., tr("Map", "Карта"), Sort::Map),
-        (right - 178., 22., "♥", Sort::Friends),
-        (right - 154., 72., tr("Players", "Игроки"), Sort::Players),
-        (right - 73., 49., tr("Ping", "Пинг"), Sort::Latency),
+    for (rect, label, sort) in [
+        (cols.star, "★", Sort::Favorites),
+        (cols.country, "", Sort::Country),
+        (cols.name, tr("Name", "Название"), Sort::Name),
+        (cols.mode, tr("Type", "Тип"), Sort::Mode),
+        (cols.map, tr("Map", "Карта"), Sort::Map),
+        (cols.friends, "♥", Sort::Friends),
+        (cols.players, tr("Players", "Игроки"), Sort::Players),
+        (cols.ping, tr("Ping", "Пинг"), Sort::Latency),
     ] {
-        let rect = Rect::new(x, 53., width, 20.);
         let hover = rect.contains(mouse);
         if hover && app.keys.clicked() {
             b.sort_by_header(sort);
@@ -1089,8 +1090,11 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         } else if hover {
             canvas.rounded(rect, 4., WHITE.with_alpha(0.2));
         }
-        let font = if width < 80. { 15 } else { 17 };
-        canvas.outlined(label, x + 3., 69., font, WHITE);
+        let x = match sort {
+            Sort::Name | Sort::Mode | Sort::Map => rect.x + 3.,
+            _ => midpoint(rect) - canvas.width(label, 15) * 0.5,
+        };
+        canvas.outlined(label, x, 69., 15, WHITE);
     }
     let wheel = app.keys.wheel;
     let mut delta = 0;
@@ -1188,7 +1192,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         let y = list.y + (index as f32 - top) * list.h / ROWS as f32;
         let row = Rect::new(left, y, list.w, 21.);
         let hover = list.contains(mouse) && row.contains(mouse);
-        let star_hover = hover && (left + 23. ..left + 48.).contains(&mouse.x);
+        let star_hover = hover && (cols.star.x..cols.country.x).contains(&mouse.x);
         if star_hover && app.keys.clicked() {
             favorite = Some(id);
         } else if hover && app.keys.clicked() {
@@ -1211,7 +1215,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             center(
                 canvas,
                 if starred { "★" } else { "☆" },
-                left + 36.,
+                midpoint(cols.star),
                 y + 16.,
                 16,
                 if starred || star_hover {
@@ -1231,15 +1235,17 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
                 WHITE,
             );
         }
-        if !b
-            .groups
-            .icons
-            .draw(canvas, &s.group.id, vec2(left + 68., y + 10.), true, 32.)
-            && let Some(code) = renderer.flags.code(&s.country)
+        if !b.groups.icons.draw(
+            canvas,
+            &s.group.id,
+            vec2(midpoint(cols.country), y + 10.),
+            true,
+            32.,
+        ) && let Some(code) = renderer.flags.code(&s.country)
         {
             renderer
                 .flags
-                .draw(canvas, code, vec2(left + 68., y + 10.), 28.);
+                .draw(canvas, code, vec2(midpoint(cols.country), y + 10.), 28.);
         }
         let friends = s
             .clients
@@ -1247,8 +1253,8 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             .filter(|p| b.friends.contains(&p.name, &p.clan))
             .count();
         canvas.outlined(
-            &fit(canvas, &s.name, width - 524., 15),
-            left + 94.,
+            &fit(canvas, &s.name, cols.name.w - 5., 15),
+            cols.name.x + 3.,
             y + 16.,
             15,
             WHITE,
@@ -1257,7 +1263,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             center(
                 canvas,
                 "♥",
-                right - 167.,
+                midpoint(cols.friends),
                 y + 16.,
                 16,
                 Color::from_hex(0xff7777),
@@ -1265,11 +1271,11 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         }
         let finished = !b.lan && b.ranks.finished(&s.group.id, &s.map);
         if finished {
-            canvas.draw_rectangle(right - 351., y + 3., 1.5, 15., WHITE);
+            canvas.draw_rectangle(cols.map.x + 3., y + 3., 1.5, 15., WHITE);
             for row in 0..3 {
                 for col in 0..4 {
                     canvas.draw_rectangle(
-                        right - 350. + col as f32 * 3.,
+                        cols.map.x + 4. + col as f32 * 3.,
                         y + 3. + row as f32 * 3.,
                         3.,
                         3.,
@@ -1278,10 +1284,10 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
                 }
             }
         }
-        let map_left = right - if finished { 333. } else { 351. };
+        let map_left = cols.map.x + if finished { 21. } else { 3. };
         text(
             canvas,
-            &fit(canvas, &s.map, right - 180. - map_left, 15),
+            &fit(canvas, &s.map, cols.friends.x - 2. - map_left, 15),
             map_left,
             y + 16.,
             15,
@@ -1289,8 +1295,8 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         );
         text(
             canvas,
-            &fit(canvas, &s.mode, 71., 15),
-            right - 425.,
+            &fit(canvas, &s.mode, cols.mode.w - 5., 15),
+            cols.mode.x + 3.,
             y + 16.,
             15,
             if app.options.ui_colorize_gametype != 0 {
@@ -1301,11 +1307,11 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         );
         let latency = s.ping_label();
         let tint = app.hud.browser_ping(s.ping);
-        center(canvas, &latency, right - 49., y + 16., 15, tint);
+        center(canvas, &latency, midpoint(cols.ping), y + 16., 15, tint);
         center(
             canvas,
             &format!("{}/{}", b.filters.count(s), b.filters.slots(s).1),
-            right - 118.,
+            midpoint(cols.players),
             y + 16.,
             15,
             WHITE,

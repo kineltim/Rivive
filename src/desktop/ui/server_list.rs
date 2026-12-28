@@ -1,6 +1,43 @@
 use super::*;
 use crate::desktop::browser::PlayerSkin;
 
+pub(super) struct Columns {
+    pub star: Rect,
+    pub country: Rect,
+    pub name: Rect,
+    pub mode: Rect,
+    pub map: Rect,
+    pub friends: Rect,
+    pub players: Rect,
+    pub ping: Rect,
+}
+
+impl Columns {
+    pub fn new(left: f32, right: f32) -> Self {
+        // Keep the original text widths at the minimum 1024-unit menu width.
+        let extra = (right - left - 724.).max(0.);
+        let mode_width = 74. + (extra * 0.5).min(76.);
+        let map_width = 176. + (extra * 0.3).min(200.);
+        let map = right - 178. - map_width;
+        let mode = map - mode_width;
+        let header = |x, w| Rect::new(x, 53., w, 20.);
+        Self {
+            star: header(left + 24., 24.),
+            country: header(left + 48., 43.),
+            name: header(left + 91., mode - (left + 91.)),
+            mode: header(mode, mode_width),
+            map: header(map, map_width),
+            friends: header(right - 178., 24.),
+            players: header(right - 154., 78.),
+            ping: header(right - 76., 53.),
+        }
+    }
+}
+
+pub(super) fn midpoint(r: Rect) -> f32 {
+    r.x + r.w * 0.5
+}
+
 // Keep the list, filter column and input fields in the same menu coordinates.
 pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, right: f32) -> bool {
     let c = &renderer.canvas;
@@ -30,14 +67,20 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         6.,
         BLACK.with_alpha(0.3),
     );
-    for (i, (glyph, label)) in [
+    let tabs = [
         (Icon::List, tr("Filters", "Фильтры")),
         (Icon::Info, tr("Players", "Игроки")),
         (Icon::Friends, tr("Friends", "Друзья")),
-    ]
-    .into_iter()
-    .enumerate()
+    ];
+    let size = if tabs
+        .iter()
+        .all(|(_, label)| c.width(label, 13) + 24. <= 82.)
     {
+        13
+    } else {
+        12
+    };
+    for (i, (glyph, label)) in tabs.into_iter().enumerate() {
         let r = Rect::new(side + i as f32 * 82., 52. + shift, 82., 28.8);
         let hot = r.contains(m);
         c.rounded(
@@ -49,8 +92,9 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 0.12
             }),
         );
-        glyph.draw(c, vec2(r.x + 12., r.y + 14.), 12, WHITE);
-        center(c, label, r.x + 50., r.y + 19., 13, WHITE);
+        let start = midpoint(r) - (16. + c.width(label, size)) * 0.5;
+        glyph.draw(c, vec2(start + 6., r.y + 14.), 12, WHITE);
+        text(c, label, start + 16., r.y + 19., size, WHITE);
         if hot && k.clicked() {
             b.pages.toolbox = i as u8;
             b.pages.side_scroll = 0;
@@ -558,5 +602,35 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
     }
     if !s.clients.is_empty() {
         center(c, &fit(c, hint, 230., 13), x + 115., top + 117., 13, MINT);
+    }
+}
+
+#[test]
+fn wide_browser_columns_fit_ddrace_and_keep_sort_targets_aligned() {
+    let font = fontdue::Font::from_bytes(
+        include_bytes!("../../../assets/DejaVuSans.ttf").as_slice(),
+        Default::default(),
+    )
+    .unwrap();
+    let mode_width: f32 = "DDraceNetwork"
+        .chars()
+        .map(|ch| font.metrics(ch, 15.).advance_width)
+        .sum();
+    let narrow = Columns::new(24., 748.);
+    assert_eq!(narrow.name.w, 205.);
+    for (w, h) in [(1280., 800.), (1920., 1080.), (2000., 827.), (3440., 1440.)] {
+        let edge = 360. * w / h - 12.;
+        let right = 512. + edge - 264.;
+        let c = Columns::new(512. - edge + 12., right);
+        assert!(c.name.w >= narrow.name.w);
+        assert!(c.mode.w - 5. >= mode_width);
+        assert!(c.map.w > narrow.map.w);
+        let headers = [
+            c.star, c.country, c.name, c.mode, c.map, c.friends, c.players, c.ping,
+        ];
+        for pair in headers.windows(2) {
+            assert!((pair[0].x + pair[0].w - pair[1].x).abs() < 0.001);
+        }
+        assert!((c.ping.x + c.ping.w - (right - 23.)).abs() < 0.001);
     }
 }

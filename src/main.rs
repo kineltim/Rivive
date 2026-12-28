@@ -155,7 +155,7 @@ fn main() -> Result<()> {
                     env!("CARGO_PKG_VERSION"),
                     if cfg!(feature = "desktop") {
                         if cfg!(windows) {
-                            "OpenGL, DirectX 12, Vulkan"
+                            "OpenGL, DirectX 11 (ANGLE), DirectX 12, Vulkan"
                         } else if cfg!(target_os = "macos") {
                             "Metal"
                         } else if cfg!(target_os = "linux") {

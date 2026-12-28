@@ -19,6 +19,8 @@ use std::{
 };
 
 use glow::HasContext;
+#[path = "angle.rs"]
+mod angle;
 use glutin_wgl_sys::wgl_extra::{
     Wgl, CONTEXT_CORE_PROFILE_BIT_ARB, CONTEXT_DEBUG_BIT_ARB, CONTEXT_FLAGS_ARB,
     CONTEXT_PROFILE_MASK_ARB,
@@ -55,7 +57,11 @@ impl AdapterContext {
     }
 
     pub fn raw_context(&self) -> *mut c_void {
-        match self.inner.lock().context {
+        let inner = self.inner.lock();
+        if let Some(angle) = &inner.angle {
+            return angle.raw();
+        }
+        match inner.context {
             Some(ref wgl) => wgl.context.0,
             None => ptr::null_mut(),
         }
@@ -73,7 +79,9 @@ impl AdapterContext {
             .expect("Could not lock adapter context. This is most-likely a deadlock.");
 
         if let Some(wgl) = &inner.context {
-            wgl.make_current(inner.device.dc).unwrap()
+            wgl.make_current(inner.device.as_ref().unwrap().dc).unwrap()
+        } else if let Some(angle) = &inner.angle {
+            angle.bind(None).expect("binding ANGLE context");
         };
 
         AdapterContextLock { inner }
@@ -85,7 +93,11 @@ impl AdapterContext {
     /// Unlike [`lock`](Self::lock), this accepts a device to pass to `make_current` and exposes the error
     /// when `make_current` fails.
     #[track_caller]
-    fn lock_with_dc(&self, device: Gdi::HDC) -> windows::core::Result<AdapterContextLock<'_>> {
+    fn lock_with_dc(
+        &self,
+        device: Gdi::HDC,
+        window: Option<&angle::Window>,
+    ) -> windows::core::Result<AdapterContextLock<'_>> {
         let inner = self
             .inner
             .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
@@ -93,6 +105,8 @@ impl AdapterContext {
 
         if let Some(wgl) = &inner.context {
             wgl.make_current(device)?;
+        } else if let Some(angle) = &inner.angle {
+            angle.bind(window).map_err(|_| Error::from_thread())?;
         }
 
         Ok(AdapterContextLock { inner })
@@ -116,6 +130,8 @@ impl<'a> Drop for AdapterContextLock<'a> {
     fn drop(&mut self) {
         if let Some(wgl) = &self.inner.context {
             wgl.unmake_current().unwrap()
+        } else if let Some(angle) = &self.inner.angle {
+            angle.unbind();
         }
     }
 }
@@ -150,7 +166,8 @@ unsafe impl Sync for WglContext {}
 
 struct Inner {
     gl: ManuallyDrop<glow::Context>,
-    device: InstanceDevice,
+    device: Option<InstanceDevice>,
+    angle: Option<Arc<angle::Context>>,
     context: Option<WglContext>,
 }
 
@@ -170,11 +187,20 @@ impl Drop for Inner {
         // requires the context to be current when anything that may be holding
         // the `Arc<AdapterShared>` is dropped.
         let _guard = self.context.as_ref().map(|wgl| {
-            wgl.make_current(self.device.dc).unwrap();
+            wgl.make_current(self.device.as_ref().unwrap().dc).unwrap();
             CurrentGuard(wgl)
         });
+        if let Some(angle) = &self.angle {
+            if angle.bind(None).is_err() {
+                log::error!("ANGLE context lost during shutdown");
+                return;
+            }
+        }
         // SAFETY: Field not used after this.
         unsafe { ManuallyDrop::drop(&mut self.gl) };
+        if let Some(angle) = &self.angle {
+            angle.unbind();
+        }
     }
 }
 
@@ -454,6 +480,19 @@ impl crate::Instance for Instance {
     type A = super::Api;
 
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
+        if desc.backend_options.gl.gles_minor_version == wgt::Gles3MinorVersion::Version0 {
+            let (angle, gl) = angle::Context::new()?;
+            return Ok(Self {
+                inner: Arc::new(Mutex::new(Inner {
+                    gl: ManuallyDrop::new(gl),
+                    angle: Some(Arc::new(angle)),
+                    device: None,
+                    context: None,
+                })),
+                options: desc.backend_options.gl.clone(),
+                srgb_capable: false,
+            });
+        }
         profiling::scope!("Init OpenGL (WGL) Backend");
         let opengl_module =
             unsafe { LibraryLoader::LoadLibraryA(PCSTR(c"opengl32.dll".as_ptr().cast())) }
@@ -559,7 +598,8 @@ impl crate::Instance for Instance {
 
         Ok(Instance {
             inner: Arc::new(Mutex::new(Inner {
-                device,
+                device: Some(device),
+                angle: None,
                 gl,
                 context: Some(context),
             })),
@@ -582,6 +622,16 @@ impl crate::Instance for Instance {
             )));
         };
         Ok(Surface {
+            angle: self
+                .inner
+                .lock()
+                .angle
+                .as_ref()
+                .map(|ctx| {
+                    // SAFETY: create_surface requires a live Win32 window.
+                    unsafe { ctx.window(window.hwnd.get() as *mut _) }
+                })
+                .transpose()?,
             // This cast exists because of https://github.com/rust-windowing/raw-window-handle/issues/171
             window: Foundation::HWND(window.hwnd.get() as *mut _),
             presentable: true,
@@ -627,7 +677,8 @@ impl super::Adapter {
                 AdapterContext {
                     inner: Arc::new(Mutex::new(Inner {
                         gl: ManuallyDrop::new(context),
-                        device: create_instance_device().ok()?,
+                        device: Some(create_instance_device().ok()?),
+                        angle: None,
                         context: None,
                     })),
                 },
@@ -675,6 +726,7 @@ pub struct Swapchain {
 }
 
 pub struct Surface {
+    angle: Option<angle::Window>,
     window: Foundation::HWND,
     pub(super) presentable: bool,
     swapchain: RwLock<Option<Swapchain>>,
@@ -707,10 +759,12 @@ impl Surface {
             window: self.window,
         };
 
-        let gl = context.lock_with_dc(dc.device).map_err(|e| {
-            log::error!("unable to make the OpenGL context current for surface: {e}",);
-            crate::SurfaceError::Other("unable to make the OpenGL context current for surface")
-        })?;
+        let gl = context
+            .lock_with_dc(dc.device, self.angle.as_ref())
+            .map_err(|e| {
+                log::error!("unable to make the OpenGL context current for surface: {e}",);
+                crate::SurfaceError::Other("unable to make the OpenGL context current for surface")
+            })?;
 
         unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None) };
         unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(sc.framebuffer)) };
@@ -746,6 +800,9 @@ impl Surface {
         unsafe { gl.bind_renderbuffer(glow::RENDERBUFFER, None) };
         unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None) };
 
+        if let Some(window) = &self.angle {
+            return window.present();
+        }
         if let Err(e) = unsafe { OpenGL::SwapBuffers(dc.device) } {
             log::error!("unable to swap buffers: {e}");
             return Err(crate::SurfaceError::Other("unable to swap buffers"));
@@ -785,18 +842,22 @@ impl crate::Surface for Surface {
             window: self.window,
         };
 
-        if let Err(e) = unsafe { setup_pixel_format(dc.device) } {
-            log::error!("unable to setup surface pixel format: {e}",);
-            return Err(crate::SurfaceError::Other(
-                "unable to setup surface pixel format",
-            ));
+        if self.angle.is_none() {
+            unsafe { setup_pixel_format(dc.device) }.map_err(|e| {
+                log::error!("unable to setup surface pixel format: {e}");
+                crate::SurfaceError::Other("unable to setup surface pixel format")
+            })?;
         }
 
         let format_desc = device.shared.describe_texture_format(config.format);
-        let gl = &device.shared.context.lock_with_dc(dc.device).map_err(|e| {
-            log::error!("unable to make the OpenGL context current for surface: {e}",);
-            crate::SurfaceError::Other("unable to make the OpenGL context current for surface")
-        })?;
+        let gl = &device
+            .shared
+            .context
+            .lock_with_dc(dc.device, self.angle.as_ref())
+            .map_err(|e| {
+                log::error!("unable to make the OpenGL context current for surface: {e}",);
+                crate::SurfaceError::Other("unable to make the OpenGL context current for surface")
+            })?;
 
         let renderbuffer = unsafe { gl.create_renderbuffer() }.map_err(|error| {
             log::error!("Internal swapchain renderbuffer creation failed: {error}");
@@ -829,15 +890,6 @@ impl crate::Surface for Surface {
         unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None) };
 
         // Setup presentation mode
-        let extra = Wgl::load_with(|name| load_gl_func(name, None));
-        let extensions = get_extensions(&extra, dc.device);
-        if !(extensions.contains("WGL_EXT_swap_control") && extra.SwapIntervalEXT.is_loaded()) {
-            log::error!("WGL_EXT_swap_control is unsupported");
-            return Err(crate::SurfaceError::Other(
-                "WGL_EXT_swap_control is unsupported",
-            ));
-        }
-
         let vsync = match config.present_mode {
             wgt::PresentMode::Immediate => false,
             wgt::PresentMode::Fifo => true,
@@ -847,9 +899,19 @@ impl crate::Surface for Surface {
             }
         };
 
-        if unsafe { extra.SwapIntervalEXT(if vsync { 1 } else { 0 }) } == Foundation::FALSE.0 {
-            log::error!("unable to set swap interval: {}", Error::from_thread());
-            return Err(crate::SurfaceError::Other("unable to set swap interval"));
+        if let Some(window) = &self.angle {
+            window.interval(vsync)?;
+        } else {
+            let extra = Wgl::load_with(|name| load_gl_func(name, None));
+            let extensions = get_extensions(&extra, dc.device);
+            if !(extensions.contains("WGL_EXT_swap_control") && extra.SwapIntervalEXT.is_loaded()) {
+                return Err(crate::SurfaceError::Other(
+                    "WGL_EXT_swap_control is unsupported",
+                ));
+            }
+            if unsafe { extra.SwapIntervalEXT(i32::from(vsync)) } == Foundation::FALSE.0 {
+                return Err(crate::SurfaceError::Other("unable to set swap interval"));
+            }
         }
 
         self.swapchain.write().replace(Swapchain {

@@ -25,6 +25,11 @@ impl Backend {
         },
         #[cfg(windows)]
         Self {
+            name: "DirectX 11",
+            api: gpu::Backends::GL,
+        },
+        #[cfg(windows)]
+        Self {
             name: "DirectX 12",
             api: gpu::Backends::DX12,
         },
@@ -45,6 +50,7 @@ impl Backend {
             "auto" | "default" => return Some(Self::default()),
             "gl" => "OpenGL",
             "gles" | "opengles" => "OpenGL ES",
+            "dx11" | "d3d11" | "directx11" => "DirectX 11",
             "dx12" | "d3d12" | "directx12" => "DirectX 12",
             "vk" => "Vulkan",
             _ => name.trim(),
@@ -217,7 +223,7 @@ impl Gpu {
                     gpu::InstanceDescriptor::new_with_display_handle(Box::new(w.clone()))
                 })
         };
-        if label == "OpenGL ES" {
+        if matches!(label, "OpenGL ES" | "DirectX 11") {
             descriptor.backend_options.gl.gles_minor_version = gpu::Gles3MinorVersion::Version0;
         }
         let instance = gpu::Instance::new(descriptor);
@@ -254,6 +260,18 @@ impl Gpu {
             .context("No compatible adapter. Check the driver and display server")?
         };
         let info = adapter.get_info();
+        #[cfg(windows)]
+        match label {
+            "DirectX 11" => ensure!(
+                info.backend == gpu::Backend::Gl && info.name.contains("Direct3D11"),
+                "expected ANGLE Direct3D11, got {info:?}"
+            ),
+            "DirectX 12" => ensure!(
+                info.backend == gpu::Backend::Dx12,
+                "expected DX12, got {info:?}"
+            ),
+            _ => {}
+        }
         #[cfg(target_os = "linux")]
         if api == gpu::Backends::GL {
             ensure!(
@@ -334,6 +352,7 @@ impl Gpu {
             eprintln!("{label} MSAA: requested {requested}, using {samples}");
         }
         let validation = device.push_error_scope(gpu::ErrorFilter::Validation);
+        let compiler = device.push_error_scope(gpu::ErrorFilter::Internal);
         let shader = device.create_shader_module(gpu::include_wgsl!("canvas.wgsl"));
         let tile_attrs =
             gpu::vertex_attr_array![0=>Sint32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
@@ -387,7 +406,8 @@ impl Gpu {
         };
         let pipeline = make_pipeline(false);
         let tile_pipeline = make_pipeline(true);
-        if let Some(error) = pollster::block_on(validation.pop()) {
+        let internal = pollster::block_on(compiler.pop());
+        if let Some(error) = internal.or(pollster::block_on(validation.pop())) {
             bail!("2D pipeline unavailable: {error}");
         }
         let tile_instances = device.create_buffer(&gpu::BufferDescriptor {
@@ -791,6 +811,41 @@ impl Capture {
         self.pixels.unmap();
         result
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires Windows Direct3D and packaged ANGLE"]
+fn windows_direct3d_frame() -> Result<()> {
+    use super::{Canvas, canvas::Color};
+    use winit::{event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows};
+    let events = EventLoop::builder().with_any_thread(true).build()?;
+    let size = Vec2::new(320., 200.);
+    for api in ["dx11", "dx12"] {
+        let backend = Backend::parse(api).unwrap();
+        assert_eq!(Backend::parse(backend.name), Some(backend));
+        #[allow(deprecated)]
+        let window = events.create_window(
+            Window::default_attributes()
+                .with_visible(false)
+                .with_inner_size(winit::dpi::PhysicalSize::new(320, 200)),
+        )?;
+        // Bypass automatic fallback so another API cannot pass this test.
+        let gpu = Gpu::open(Some(Arc::new(window)), backend, "auto", 1)?;
+        let mut canvas = Canvas::new(gpu, size)?;
+        canvas.clear_background(Color::from_hex(0xff0000));
+        let frame = canvas.frame.borrow();
+        for vsync in [true, false] {
+            canvas.gpu.set_vsync(vsync);
+            canvas.gpu.present(&frame, size)?;
+        }
+        let mut pixels = Vec::new();
+        Capture::new(&canvas.gpu, 320, 200)?.render(&mut canvas.gpu, &frame, &mut pixels)?;
+        assert_eq!(pixels.len(), 320 * 200 * 4);
+        let center = (100 * 320 + 160) * 4;
+        assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255], "{api}");
+    }
+    Ok(())
 }
 
 /// Isolate frame construction and GPU completion from compositor throttling.

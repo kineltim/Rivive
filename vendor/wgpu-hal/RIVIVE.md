@@ -10,6 +10,11 @@ interval on first presentation, while the actual window surface is current.
 An explicit GLES minor version selects the ES API even when desktop GL is
 available. Automatic retains upstream context selection.
 
-**Updating.** Compare those two files with the pinned crate before upgrading.
+**Windows.** `src/gles/wgl.rs` routes an explicit GLES 3.0 request to
+`src/gles/angle.rs`. The default path still uses desktop WGL. ANGLE loads
+from `angle/` beside the executable and explicitly selects Direct3D 11.
+`RIVIVE_DX11_WARP=1` requests Microsoft's software adapter for CI.
+
+**Updating.** Compare all four files with the pinned crate before upgrading.
 Remove the patch once upstream exposes both controls. Check both intervals on
 X11 and Wayland and the driver version string for each GL API.
