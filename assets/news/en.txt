@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Custom bindings in 0.10.56|
+Open Controls and press Ctrl+F to find a command. The Custom group lets you move a whole chain to another key. Holding Ctrl before clicking a key now works for mouse bindings too.
+
 |Chat and local play in 0.10.55|
 In Controls you can now bind keys to reply to a whisper and start a chat command. New profiles use I and /, with - and = to switch players while spectating. Existing profiles keep their bindings.
 When you start Tutorial from the pause menu, you stay connected until the local server responds. Press Esc to cancel the switch.

@@ -357,15 +357,24 @@ impl Keys {
         self.motion_delta = Vec2::ZERO;
         self.action_target = None;
     }
+    pub(super) fn reset_key_reader(&mut self) {
+        // Keep the keyboard's physical-to-logical mapping until key-up.
+        // Only a new press can populate masks and finish the capture.
+        self.clear_buttons();
+        self.down.retain(|&code| modifier(Button::Key(code)) != 0);
+    }
     pub fn reset(&mut self) {
+        self.clear_buttons();
+        self.keyboard.clear();
+        self.down.clear();
+    }
+    fn clear_buttons(&mut self) {
         self.x11_motion = None;
         self.x11_wheel_release = None;
         self.ime.reset();
-        self.keyboard.clear();
         self.board.close();
         self.touch.clear();
         self.finish();
-        self.down.clear();
         self.pad_down.clear();
         self.pad_drag = false;
         self.masks.clear();

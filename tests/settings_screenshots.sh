@@ -286,8 +286,83 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     done
     exit
 fi
+if [[ ${CUSTOM_BINDS_TOUR:-0} == 1 ]]; then
+    xdotool key F1
+    sleep .8
+    for command in 'bind j "+jump; +hook"' 'bind w "+toggle cl_dummy_hammer 1 0"' 'bind r "+show_chat; chat all /c "'; do
+        xdotool type --delay 50 -- "$command"
+        xdotool key Return
+        sleep .4
+    done
+    xdotool key F1
+    sleep .6
+fi
 if [[ ${PAUSE_TOUR:-0} != 1 ]]; then xdotool key s; fi
 sleep 1
+if [[ ${CUSTOM_BINDS_TOUR:-0} == 1 ]]; then
+    visit controls 1180 380
+    xdotool type --delay 80 -- hook
+    shot unfocused
+    xdotool key Page_Down
+    shot page
+    # Hold the modifier before starting capture. Mouse2 alone must retain +hook.
+    xdotool keydown ctrl
+    visit capture-mouse 886 384
+    xdotool mousedown 3
+    shot held
+    xdotool mouseup 3
+    sleep .4
+    xdotool keyup ctrl
+    shot released
+    visit search 200 746
+    xdotool type --delay 85 -- chat
+    shot chat
+    xdotool key Tab
+    shot next
+    xdotool keydown shift sleep .15 key Tab sleep .2 keyup shift
+    shot previous
+    menu_move 500 410
+    xdotool click --repeat 6 --delay 90 4
+    sleep .6
+    visit outside 1028 96
+    visit restored 1028 96
+    xdotool type --delay 85 -- x
+    shot blurred
+    xdotool keydown ctrl sleep .15 key f sleep .2 keyup ctrl
+    sleep .5
+    xdotool type --delay 90 -- '+jump;'
+    sleep .6
+    shot chain
+    visit capture-chain 885 694
+    xdotool key l
+    shot moved
+    xdotool key Escape
+    sleep .6
+    xdotool key F1
+    sleep .8
+    xdotool type --delay 50 quit
+    xdotool key Return
+    wait "$game"
+    if [[ $kind == ddnet ]]; then
+        grep -Fx 'bind l "+jump; +hook"' settings_ddnet.cfg
+        grep -Fx 'bind w "+toggle cl_dummy_hammer 1 0"' settings_ddnet.cfg
+        grep -Fx 'bind r "+show_chat; chat all /c "' settings_ddnet.cfg
+        grep -Fx 'bind ctrl+mouse2 "+show_chat; chat all /c "' settings_ddnet.cfg
+        grep -Fx 'bind mouse2 "+hook"' settings_ddnet.cfg
+        if grep -E '^bind (i|j) ' settings_ddnet.cfg; then exit 1; fi
+    else
+        python3 - <<'PY'
+import json
+binds = json.load(open("cfg/rivive/settings.json"))["binds"]
+assert binds["l"] == "+jump; +hook", binds
+assert binds["w"] == "+toggle cl_dummy_hammer 1 0", binds
+assert binds["ctrl+mouse2"] == binds["r"] == "+show_chat; chat all /c ", binds
+assert "mouse2" not in binds and "j" not in binds and binds["i"] == "", binds
+assert binds["t"] == "+show_chat; chat all", binds
+PY
+    fi
+    exit
+fi
 if [[ ${CHAT_BINDS_TOUR:-0} == 1 ]]; then
     visit controls 1180 380
     for pair in j:384 l:421; do
@@ -450,19 +525,23 @@ settings_ru() {
         controls)
             visit bindings-reset 900 745
             dismiss
+            visit bindings-key 886 384
+            dismiss
+            shot bindings-cancel
+            visit bindings-add 746 384
+            keyshot bindings-assigned z
+            visit bindings-remove 1024 414
+            visit bindings-search 200 746
+            xdotool type --delay 85 chat
+            shot bindings-results
+            keyshot bindings-next Tab
+            visit bindings-clear 550 746
             menu_move 240 515
             xdotool click --repeat 12 --delay 55 5
             shot controls-scroll
-            keyshot controls-down Page_Down
-            visit bindings 400 150
-            keyshot bindings-key Return
-            keyshot bindings-replace d
-            dismiss
-            keyshot bindings-clear Delete
-            dismiss
-            pages bindings 6
-            dismiss
-            pages controls-down 3 ;;
+            menu_move 240 515
+            xdotool click --repeat 12 --delay 55 4
+            shot controls-top ;;
         graphics)
             colors graphics 390 254
             keyshot graphics-down Page_Down

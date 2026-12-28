@@ -1450,7 +1450,7 @@ mod tests {
         assert!(a.keys.game_menu);
         a.pause_action(MenuAction::Settings, false)?;
         assert!(a.start_settings && a.keys.game_menu);
-        a.edit_binding(0, None);
+        a.edit_binding("+left".into(), None);
         assert!(a.keys.binding.is_some());
         a.keys.press(KeyCode::Escape, false, None);
         a.controls_input();

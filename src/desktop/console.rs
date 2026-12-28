@@ -2263,8 +2263,14 @@ impl App {
                         self.keys.bindings.bind(key, "")?;
                     } else if !action.is_empty() {
                         ensure!(name == "bind", "binds [key]");
-                        ensure!(!remote::sensitive(action), "cannot bind private commands");
-                        self.keys.bindings.bind(key, action)?;
+                        // Decode only after the final split: a quoted chat prefill
+                        // can end with a significant space, as in "chat all /c ".
+                        let decoded = binds::decode_argument(action);
+                        ensure!(!remote::sensitive(&decoded), "cannot bind private commands");
+                        // Only an explicit "" clears a bind. Whitespace alone queries it.
+                        if decoded.is_empty() || !decoded.trim().is_empty() {
+                            self.keys.bindings.bind(key, &decoded)?;
+                        }
                     }
                     self.console.print(self.keys.bindings.describe(key)?);
                 }

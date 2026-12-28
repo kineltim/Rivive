@@ -77,13 +77,6 @@ impl Script {
             let (name, arg) = split(part);
             if name.eq_ignore_ascii_case("exec") {
                 self.file(app, &binds::decode_argument(arg))?;
-            } else if name.eq_ignore_ascii_case("bind") {
-                let (key, action) = split(arg);
-                if action.starts_with('"') && action.ends_with('"') && action != "\"\"" {
-                    app.command(&format!("bind {key} {}", binds::decode_argument(action)))?;
-                } else {
-                    app.command(part)?;
-                }
             } else if arg.starts_with('"')
                 && arg.ends_with('"')
                 && binds::unquote(arg).parse::<i64>().is_ok()
@@ -182,6 +175,63 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn f1_preserves_converse_space_inside_bind_quotes() -> Result<()> {
+        let mut a = super::super::tests::app();
+        a.keys.console_open = true;
+        a.console
+            .replace(r#"bind j "+show_chat; chat all /c "; bind k "+jump""#.into());
+        a.keys.press(KeyCode::Enter, false, None);
+        a.console_input();
+        assert_eq!(
+            a.keys.bindings.get(binds::Button::Key(KeyCode::KeyJ), 0),
+            &[Action::ShowChat, Action::CONVERSE]
+        );
+        assert_eq!(
+            a.keys.bindings.get(binds::Button::Key(KeyCode::KeyK), 0),
+            &[Action::Jump]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn exec_preserves_prefill_space_and_escaped_bind_text() -> Result<()> {
+        let dir = Directory::create()?;
+        let mut a = super::super::tests::app();
+        fs::write(
+            dir.0.join("chat.cfg"),
+            r#"bind j "+show_chat; chat all /c "
+bind ctrl+p "say \"a; #1 \\\"b\\\" \\\\ c\"; chat all /w Blue " # comment"#,
+        )?;
+        Script::new(Some(dir.0.clone())).line(&mut a, "exec chat.cfg")?;
+        assert_eq!(
+            a.keys.bindings.get(binds::Button::Key(KeyCode::KeyJ), 0),
+            &[Action::ShowChat, Action::CONVERSE]
+        );
+        assert_eq!(
+            a.keys.bindings.get(binds::Button::Key(KeyCode::KeyP), 2),
+            &[
+                Action::Say(r#"a; #1 "b" \ c"#.into(), false),
+                Action::ChatDraft("/w Blue ".into(), false),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn quoted_bind_keeps_query_clear_and_private_command_checks() -> Result<()> {
+        let mut a = super::super::tests::app();
+        let key = binds::Button::Key(KeyCode::KeyJ);
+        a.local_line(r#"bind j +jump; bind j; bind j "   ""#)?;
+        assert_eq!(a.keys.bindings.get(key, 0), &[Action::Jump]);
+        let err = a.local_line(r#"bind j "password test""#).unwrap_err();
+        assert_eq!(err.to_string(), "cannot bind private commands");
+        assert_eq!(a.keys.bindings.get(key, 0), &[Action::Jump]);
+        a.local_line(r#"bind j """#)?;
+        assert!(a.keys.bindings.get(key, 0).is_empty());
+        Ok(())
     }
 
     #[test]

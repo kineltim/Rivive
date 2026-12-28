@@ -176,8 +176,10 @@ click 232 686; press b; snap bound
 tab 5
 # Collapse Movement and Weapon to expose the Spectator controls.
 click 480 646; click 480 707
-press Page_Down
-click 80 516; snap spectatorcontrols
+menu_move 410 555
+xdotool click --repeat 4 --delay 110 5
+sleep .6
+click 80 428; snap spectatorcontrols
 tab 6; snap graphics
 # An oversized preset must not expand the window beyond the virtual desktop.
 click 815 120

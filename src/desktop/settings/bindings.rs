@@ -1,12 +1,25 @@
 use super::*;
 use crate::desktop::controls::ITEMS;
 
-#[derive(Default)]
 pub(super) struct List {
     query: String,
+    focused: bool,
     current: usize,
-    closed: [bool; 9],
+    closed: [bool; 10],
     scroll: Scroll,
+}
+impl Default for List {
+    fn default() -> Self {
+        let mut closed = [false; 10];
+        closed[9] = true; // DDNet initially collapses Custom.
+        Self {
+            query: String::new(),
+            focused: false,
+            current: 0,
+            closed,
+            scroll: Scroll::default(),
+        }
+    }
 }
 
 impl App {
@@ -35,11 +48,16 @@ impl App {
         let mouse_h = 53.6 + 26. * mouse_rows.len() as f32;
         let list = &mut self.settings.bindings;
         let search = Rect::new(left + 22., 660., right - left - 466., 24.);
-        if self.keys.ctrl_pressed(KeyCode::KeyF) {
+        if click {
+            list.focused = search.contains(m);
+            self.selected = false;
+        }
+        if !editing_number && self.keys.ctrl_pressed(KeyCode::KeyF) {
+            list.focused = true;
             self.selected = true;
         }
         let before = list.query.clone();
-        if !editing_number {
+        if list.focused && !editing_number {
             self.keys.edit(&mut list.query, 48, &mut self.selected);
         }
         let clear = Rect::new(search.x + search.w - 24., 660., 24., 24.);
@@ -59,7 +77,8 @@ impl App {
         } else {
             &list.query
         };
-        if editing_number
+        if !list.focused
+            || editing_number
             || !self.keys.draw_ime_tail(
                 c,
                 &list.query,
@@ -68,8 +87,17 @@ impl App {
                 15,
             )
         {
+            let shown = fit(c, query, search.w - 32., 15);
+            if list.focused && !editing_number {
+                let width = if placeholder { 0. } else { c.width(&shown, 15) };
+                if self.selected && width > 0. {
+                    c.draw_rectangle(search.x + 4., search.y + 2., width, 20., BLUE);
+                } else {
+                    c.draw_rectangle(search.x + 4. + width, search.y + 3., 1., 18., WHITE);
+                }
+            }
             c.outlined(
-                &fit(c, query, search.w - 32., 15),
+                &shown,
                 search.x + 4.,
                 678.,
                 15,
@@ -102,7 +130,7 @@ impl App {
         } else {
             Vec2::splat(-2000.)
         };
-        let groups: [(_, _, &[Action]); 9] = [
+        let groups: [(_, _, &[Action]); 10] = [
             (
                 left,
                 tr("Movement", "Движение"),
@@ -175,6 +203,7 @@ impl App {
                     Action::Screenshot,
                     Action::Scoreboard,
                     Action::ScoreCursor,
+                    Action::RemoteConsole,
                     Action::Statboard,
                     Action::Entities,
                     Action::Ready,
@@ -196,22 +225,23 @@ impl App {
                     Action::SensUp,
                 ],
             ),
+            (x, tr("Custom", "Кастомизация"), &[]),
         ];
         let mut sections = Vec::new();
         let mut matches = Vec::new();
         let controller = self.keys.camera.inp_controller_enable != 0;
         let controller_h = if controller { 273. } else { 79.2 };
         let mut columns = [mouse_h + 12. + controller_h + 12., 0.];
+        let mut bound = self.keys.bindings.by_command();
+        let mut idx = 0;
         for (i, (start, title, actions)) in groups.into_iter().enumerate() {
             let col = usize::from(start == x);
             let mut rows = Vec::new();
             // DDNet uses a 600-unit canvas, scaled to 720 units here.
             let mut h = 43.2;
+            let mut options = Vec::new();
             for action in actions {
-                let Some(idx) = ITEMS.iter().position(|(a, _, _)| a == action) else {
-                    continue;
-                };
-                let (_, en, ru) = ITEMS[idx];
+                let (_, en, ru) = ITEMS.iter().find(|(a, _, _)| a == action).unwrap();
                 let label = match action {
                     Action::Preview => tr("Hook collisions", ru),
                     Action::Kill => tr("Kill", "Умереть"),
@@ -226,22 +256,30 @@ impl App {
                     Action::Entities => tr("Show entities", ru),
                     _ => tr(en, ru),
                 };
-                let mut keys = self.keys.bindings.assigned(action);
-                keys.sort_by_key(|key| match key.as_str() {
-                    "w" | "t" => 0,
-                    "space" | "return" => 1,
-                    _ => 2,
-                });
+                let command = action.binding_command();
+                let keys = bound.remove(&command).unwrap_or_default();
+                options.push((command, Some(label), keys));
+            }
+            // Only commands without an exact predefined row belong to Custom.
+            if actions.is_empty() {
+                options.extend(
+                    std::mem::take(&mut bound)
+                        .into_iter()
+                        .map(|(command, keys)| (command, None, keys)),
+                );
+            }
+            for (command, label, keys) in options {
+                idx += 1;
                 let matched = !filter.is_empty()
-                    && (label.to_lowercase().contains(&filter)
-                        || action.binding_command().to_lowercase().contains(&filter));
+                    && (label.is_some_and(|s| s.to_lowercase().contains(&filter))
+                        || command.to_lowercase().contains(&filter));
                 if matched {
                     if changed || cycle {
                         list.closed[i] = false;
                     }
                     matches.push((idx, columns[col] + h));
                 }
-                let reader = self.keys.binding.as_ref().filter(|r| r.row == idx);
+                let reader = self.keys.binding.as_ref().filter(|r| r.command == command);
                 let adding = reader.is_some_and(|r| r.previous.is_none());
                 let slots = (keys.len() + usize::from(adding)).max(1);
                 let height = 28.8 + 26.4 * (slots - 1) as f32;
@@ -254,7 +292,7 @@ impl App {
                     list.scroll
                         .jump(list.scroll.offset.clamp(y + 38.4 - area.h, y - 9.6));
                 }
-                rows.push((idx, label, keys, h, height, matched, slots));
+                rows.push((idx, command, label, keys, h, height, matched, slots));
                 h += height + 4.8;
             }
             if rows.is_empty() {
@@ -281,6 +319,9 @@ impl App {
             columns[col] += h + 12.;
         }
         let count = matches.len();
+        if list.current >= count {
+            list.current = 0;
+        }
         if cycle && !changed && count > 0 {
             let back = [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Tab]
                 .into_iter()
@@ -294,14 +335,11 @@ impl App {
                     list.scroll
                         .jump(list.scroll.offset.clamp(y + 38.4 - area.h, y - 9.6));
                 }
-                format!(
-                    "{} {} {} {count}",
-                    tr("Match", "Совпадение"),
-                    list.current + 1,
-                    tr("of", "из")
-                )
+                tr("Match %d of %d", "%d совпадения из %d")
+                    .replacen("%d", &(list.current + 1).to_string(), 1)
+                    .replacen("%d", &count.to_string(), 1)
             } else {
-                tr("No results", "Нет результатов").into()
+                tr("No results", "Не найдено").into()
             };
             c.outlined(
                 &status,
@@ -313,7 +351,7 @@ impl App {
         }
         let mut viewport = Rect::new(left, area.y, right - left, area.h);
         let top = area.y
-            - list.scroll.update(
+            - list.scroll.list(
                 c,
                 &self.keys,
                 m,
@@ -407,7 +445,8 @@ impl App {
                     top += 26.;
                 }
             }
-            for (idx, label, keys, dy, height, matched, slots) in rows {
+            for (idx, command, label, keys, dy, height, matched, slots) in rows {
+                let label = label.unwrap_or(&command);
                 let y = y + dy;
                 c.rounded(
                     Rect::new(x + 12., y, w - 24., height),
@@ -448,7 +487,7 @@ impl App {
                     WHITE,
                 );
                 if add.contains(mouse) && click {
-                    edit = Some((idx, None));
+                    edit = Some((command.clone(), None));
                 }
                 for j in 0..slots {
                     let key = keys.get(j);
@@ -464,7 +503,7 @@ impl App {
                         .keys
                         .binding
                         .as_ref()
-                        .filter(|r| r.row == idx && r.previous.as_ref() == key);
+                        .filter(|r| r.command == command && r.previous.as_ref() == key);
                     let tint =
                         |r: Rect| WHITE.with_alpha(if r.contains(mouse) { 0.65 } else { 0.5 });
                     let color = if reader.is_some() {
@@ -493,20 +532,20 @@ impl App {
                     }
                     c.outlined("\u{f1f8}", trash.x + 5., trash.y + 18., 16, WHITE);
                     if field.contains(mouse) && click {
-                        edit = Some((idx, key.cloned()));
+                        edit = Some((command.clone(), key.cloned()));
                     } else if let Some(name) = key
                         && (trash.contains(mouse) && click
                             || field.contains(mouse)
                                 && self.keys.button_pressed(winit::event::MouseButton::Right))
                     {
-                        self.keys.bindings.remove_assignment(name, &ITEMS[idx].0);
+                        self.keys.bindings.remove_command(name, &command);
                     }
                 }
             }
         }
         c.menu_clip(None);
-        if let Some((idx, previous)) = edit {
-            self.edit_binding(idx, previous);
+        if let Some((command, previous)) = edit {
+            self.edit_binding(command, previous);
         }
     }
 }

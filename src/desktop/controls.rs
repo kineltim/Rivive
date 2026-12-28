@@ -25,6 +25,7 @@ pub(super) const ITEMS: &[(Action, &str, &str)] = &[
     (Action::ShowChat, "Show chat", "Показывать чат"),
     (Action::Scoreboard, "Scoreboard", "Таблица игроков"),
     (Action::ScoreCursor, "Scoreboard cursor", "Курсор таблицы"),
+    (Action::RemoteConsole, "Remote console", "Удалённая консоль"),
     (Action::Statboard, "Statistics", "Статистика"),
     (Action::Spectate, "Spectate", "Наблюдение"),
     (Action::SpecMenu, "Spectator selector", "Выбор игрока"),
@@ -84,14 +85,13 @@ fn chat_capture_rebinds_prefills_and_reset_restores_ddnet_commands() -> Result<(
         app.controls_input();
     };
     app.command(r#"bind j "+show_chat; chat all /c ""#)?;
-    app.command(r#"bind slash "chat all /""#)?;
+    app.command(r#"bind slash "+show_chat; chat all /""#)?;
     for (action, old, key, new, text) in [
         (Action::CONVERSE, "j", KeyCode::KeyR, "r", "/c "),
         (Action::CHAT_COMMAND, "slash", KeyCode::KeyL, "l", "/"),
     ] {
-        let index = ITEMS.iter().position(|v| v.0 == action).unwrap();
         assert!(app.keys.bindings.assigned(&action).iter().any(|k| k == old));
-        app.edit_binding(index, Some(old.into()));
+        app.edit_binding(action.binding_command(), Some(old.into()));
         press(&mut app, key);
         assert!(app.keys.binding.is_none());
         assert_eq!(app.keys.bindings.describe(old)?, format!("{old}  →  —"));
@@ -123,7 +123,6 @@ fn capture_replaces_on_release_and_preserves_other_commands() -> Result<()> {
     app.keys.focused = true;
     app.keys.game_menu = true;
     app.open_settings();
-    let left = ITEMS.iter().position(|v| v.0 == Action::Left).unwrap();
     let press = |app: &mut App, key| {
         app.keys.press(key, false, None);
         app.keys.release_key(key);
@@ -131,61 +130,78 @@ fn capture_replaces_on_release_and_preserves_other_commands() -> Result<()> {
     };
     app.keys.bindings.bind("a", "+left; +jump")?;
     app.keys.bindings.bind("r", "+right")?;
-    app.edit_binding(left, Some("a".into()));
+    app.edit_binding("+left; +jump".into(), Some("a".into()));
     app.keys.press(KeyCode::KeyR, false, None);
     app.controls_input();
     assert!(app.keys.binding.is_some());
     press(&mut app, KeyCode::Escape);
     assert_eq!(app.keys.bindings.describe("r")?, "r  →  +right");
-    assert!(
-        app.keys
-            .bindings
-            .assigned(&Action::Left)
-            .contains(&"a".into())
-    );
-    app.edit_binding(left, Some("a".into()));
+    assert_eq!(app.keys.bindings.by_command()["+left; +jump"], ["a"]);
+    app.edit_binding("+left; +jump".into(), Some("a".into()));
     press(&mut app, KeyCode::KeyR);
     assert!(app.keys.binding.is_none() && app.keys.game_menu && app.start_settings);
-    assert!(
-        app.keys
-            .bindings
-            .assigned(&Action::Left)
-            .contains(&"r".into())
+    assert_eq!(app.keys.bindings.by_command()["+left; +jump"], ["r"]);
+    assert_eq!(app.keys.bindings.describe("a")?, "a  →  —");
+    app.keys.bindings.bind("r", "chat team; chat all")?;
+    app.edit_binding(Action::Chat.binding_command(), Some("t".into()));
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(
+        app.keys.bindings.describe("r")?,
+        "r  →  +show_chat; chat all"
     );
-    assert!(
-        !app.keys
-            .bindings
-            .assigned(&Action::Left)
-            .contains(&"a".into())
-    );
-    assert!(
-        app.keys
-            .bindings
-            .assigned(&Action::Jump)
-            .contains(&"a".into())
-    );
-    app.edit_binding(left, None);
+    assert_eq!(app.keys.bindings.describe("t")?, "t  →  —");
     app.keys.press(KeyCode::ControlLeft, false, None);
+    app.edit_binding("+left".into(), None);
     press(&mut app, KeyCode::KeyL);
-    assert!(app.keys.bindings.assigned(&Action::Left).len() >= 2);
     assert_eq!(app.keys.bindings.describe("ctrl+l")?, "ctrl+l  →  +left");
-    app.edit_binding(left, None);
+    app.edit_binding("+left".into(), None);
     app.disconnect();
     assert!(app.keys.binding.is_none());
     Ok(())
 }
+#[test]
+fn held_modifier_before_click_does_not_replace_plain_hook() -> Result<()> {
+    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+    let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+    app.keys.focused = true;
+    let mouse = |button, state| WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        button,
+        state,
+    };
+    app.keys.press(KeyCode::ControlLeft, false, None);
+    app.keys
+        .event(&mouse(MouseButton::Left, ElementState::Pressed));
+    app.edit_binding("+jump".into(), None);
+    app.keys
+        .event(&mouse(MouseButton::Left, ElementState::Released));
+    app.keys
+        .event(&mouse(MouseButton::Right, ElementState::Pressed));
+    app.controls_input();
+    assert!(app.keys.binding.is_some());
+    app.keys
+        .event(&mouse(MouseButton::Right, ElementState::Released));
+    app.keys.release_key(KeyCode::ControlLeft);
+    app.controls_input();
+    assert_eq!(app.keys.bindings.describe("mouse2")?, "mouse2  →  +hook");
+    assert_eq!(
+        app.keys.bindings.describe("ctrl+mouse2")?,
+        "ctrl+mouse2  →  +jump"
+    );
+    Ok(())
+}
 #[derive(Default)]
 pub(super) struct KeyReader {
-    pub row: usize,
+    pub command: String,
     pub previous: Option<String>,
     pub message: String,
 }
 impl App {
-    pub(super) fn edit_binding(&mut self, row: usize, previous: Option<String>) {
+    pub(super) fn edit_binding(&mut self, command: String, previous: Option<String>) {
         self.controls.release();
-        self.keys.reset();
+        self.keys.reset_key_reader();
         self.keys.binding = Some(KeyReader {
-            row,
+            command,
             previous,
             message: String::new(),
         });
@@ -204,27 +220,22 @@ impl App {
         let Some(mut reader) = k.binding.take() else {
             return;
         };
-        let action = &ITEMS[reader.row].0;
         match binds::Bindings::key_name(b, mask) {
             Err(_) => {
                 reader.message =
                     language(self.locale)("Reserved key", "Зарезервированная клавиша").into();
                 k.binding = Some(reader);
             }
+            Ok(name) if reader.previous.as_ref() == Some(&name) => (),
             Ok(name) => {
-                // Re-selecting a key must not erase the other commands on it.
-                let already_bound = binds::assignment(k.bindings.get(b, mask), action).is_some();
-                if !already_bound && let Err(e) = k.bindings.bind(&name, &action.binding_command())
-                {
+                if let Err(e) = k.bindings.bind(&name, &reader.command) {
                     reader.message = e.to_string();
                     k.binding = Some(reader);
-                } else if let Some(old) = reader.previous
-                    && old != name
-                {
-                    k.bindings.remove_assignment(&old, action);
+                } else if let Some(old) = reader.previous {
+                    k.bindings.remove_command(&old, &reader.command);
                 }
             }
         }
-        k.reset();
+        k.reset_key_reader();
     }
 }

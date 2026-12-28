@@ -2,7 +2,13 @@
 use super::settings_bind::Setting as ConfigSetting;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use std::{borrow::Cow, collections::HashMap, env, fs, io::Read, path::PathBuf};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+    env, fs,
+    io::Read,
+    path::PathBuf,
+};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +59,10 @@ const KEYS: &[(&str, Button)] = &[
     ("7", Key(Digit7)),
     ("8", Key(Digit8)),
     ("9", Key(Digit9)),
+    ("return", Key(Enter)),
+    ("backspace", Key(Backspace)),
+    ("tab", Key(Tab)),
+    ("space", Key(Space)),
     ("f2", Key(F2)),
     ("f3", Key(F3)),
     ("f4", Key(F4)),
@@ -66,9 +76,6 @@ const KEYS: &[(&str, Button)] = &[
     ("right", Key(ArrowRight)),
     ("up", Key(ArrowUp)),
     ("down", Key(ArrowDown)),
-    ("tab", Key(Tab)),
-    ("space", Key(Space)),
-    ("return", Key(Enter)),
     ("kp_enter", Key(NumpadEnter)),
     ("minus", Key(Minus)),
     ("equals", Key(Equal)),
@@ -92,7 +99,6 @@ const KEYS: &[(&str, Button)] = &[
     ("end", Key(End)),
     ("delete", Key(Delete)),
     ("insert", Key(Insert)),
-    ("backspace", Key(Backspace)),
     ("kp_0", Key(Numpad0)),
     ("pause", Key(Pause)),
     ("kp_1", Key(Numpad1)),
@@ -593,27 +599,11 @@ fn commands(actions: &[Action]) -> String {
         .join("; ")
 }
 
-// DDNet lists "+show_chat; chat ..." as one shortcut. Keep both actions for
-// input dispatch, but move or delete them together in the controls editor.
-pub(super) fn assignment(actions: &[Action], action: &Action) -> Option<std::ops::Range<usize>> {
-    let mut start = 0;
-    while start < actions.len() {
-        let end = match &actions[start..] {
-            [ShowChat, next, ..] if next.opens_chat() => start + 2,
-            _ => start + 1,
-        };
-        if &actions[end - 1] == action {
-            return Some(start..end);
-        }
-        start = end;
-    }
-    None
-}
-
-fn remove_assignments(actions: &mut Vec<Action>, action: &Action) {
-    while let Some(range) = assignment(actions, action) {
-        actions.drain(range);
-    }
+// HUD hints can refer to a single action within a longer binding.
+fn contains_action(actions: &[Action], action: &Action) -> bool {
+    actions.iter().enumerate().any(|(i, a)| {
+        a == action && !(a == &ShowChat && actions.get(i + 1).is_some_and(Action::opens_chat))
+    })
 }
 
 pub struct Bindings(HashMap<Chord, Vec<Action>>);
@@ -749,24 +739,30 @@ impl Bindings {
         Chord::parse(&name)?;
         Ok(name)
     }
-    pub fn assigned(&self, action: &Action) -> Vec<String> {
-        let mut keys = self
-            .0
-            .iter()
-            .filter(|(_, a)| assignment(a, action).is_some())
-            .map(|(k, _)| k.name())
-            .collect::<Vec<_>>();
-        keys.sort();
-        keys
+    // The controls menu edits a complete command, including all its actions.
+    // A chain that contains +jump must not also appear in the Jump row.
+    pub fn by_command(&self) -> BTreeMap<String, Vec<String>> {
+        // Sort by modifier mask first, then key order (letters before
+        // space/return and arrows), independent of HashMap iteration order.
+        let mut slots: Vec<_> = self.0.iter().collect();
+        slots.sort_by_cached_key(|(key, _)| (key.1, KEYS.iter().position(|(_, b)| *b == key.0)));
+        let mut rows = BTreeMap::<_, Vec<_>>::new();
+        for (key, actions) in slots {
+            rows.entry(commands(actions)).or_default().push(key.name());
+        }
+        rows
     }
-    pub fn remove_assignment(&mut self, key: &str, action: &Action) {
+    #[cfg(test)]
+    pub fn assigned(&self, action: &Action) -> Vec<String> {
+        self.by_command()
+            .remove(&action.binding_command())
+            .unwrap_or_default()
+    }
+    pub fn remove_command(&mut self, key: &str, command: &str) {
         if let Ok(chord) = Chord::parse(key)
-            && let Some(sequence) = self.0.get_mut(&chord)
+            && self.0.get(&chord).is_some_and(|a| commands(a) == command)
         {
-            remove_assignments(sequence, action);
-            if sequence.is_empty() {
-                self.0.remove(&chord);
-            }
+            self.0.remove(&chord);
         }
     }
     pub fn clear(&mut self) {
@@ -796,7 +792,7 @@ impl Bindings {
     pub fn label(&self, action: Action, locale: crate::desktop::Locale) -> String {
         match KEYS
             .iter()
-            .find(|(_, key)| assignment(self.get(*key, 0), &action).is_some())
+            .find(|(_, key)| contains_action(self.get(*key, 0), &action))
             .map(|(name, _)| *name)
         {
             Some("mouse1") => if locale.is_russian() { "ЛКМ" } else { "LMB" }.into(),
@@ -807,7 +803,7 @@ impl Bindings {
             None => self
                 .0
                 .iter()
-                .filter(|(_, a)| assignment(a, &action).is_some())
+                .filter(|(_, a)| contains_action(a, &action))
                 .map(|(chord, _)| chord.name().to_ascii_uppercase())
                 .min()
                 .unwrap_or_else(|| "—".into()),
@@ -949,7 +945,8 @@ mod tests {
         assert!(b.assigned(&Statboard).is_empty());
         assert_eq!(b.get(Key(Equal), 0), &[SpecNext]);
         assert_eq!(b.get(Key(Minus), 0), &[SpecPrevious]);
-        assert_eq!(b.assigned(&Chat), ["return", "t"]);
+        assert_eq!(b.assigned(&Chat), ["t", "return"]);
+        assert_eq!(b.assigned(&Jump), ["w", "space", "up"]);
         assert_eq!(b.get(Key(Enter), 0), &[ShowChat, Chat]);
         assert_eq!(b.get(Key(KeyY), 0), &[ShowChat, TeamChat]);
         assert_eq!(b.assigned(&ZoomIn), ["kp_plus"]);
@@ -995,8 +992,9 @@ bind ctrl+p "+jump; +show_chat; chat all \"/c \"; +hook"
 bind r "chat all \"/\"""#;
         let report = b.import_ddnet(cfg, false, false);
         assert_eq!(report.keys.len(), 9);
-        assert_eq!(b.assigned(&Action::CONVERSE), ["ctrl+p", "i"]);
-        assert_eq!(b.assigned(&Action::CHAT_COMMAND), ["r", "slash"]);
+        assert_eq!(b.assigned(&Action::CONVERSE), ["i"]);
+        assert_eq!(b.assigned(&Action::CHAT_COMMAND), ["slash"]);
+        assert_eq!(b.by_command()["chat all /"], ["r"]);
         assert_eq!(b.assigned(&ShowChat), ["u"]);
         assert_eq!(b.assigned(&Chat), ["t"]);
         assert_eq!(b.assigned(&TeamChat), ["y"]);
@@ -1014,15 +1012,18 @@ bind r "chat all \"/\"""#;
         let mut restored = Bindings::default();
         restored.load(&b.save());
         assert_eq!(restored.0, b.0);
-        b.remove_assignment("u", &ShowChat);
+        b.remove_command("u", "+show_chat");
         assert!(b.get(Key(KeyU), 0).is_empty());
         assert_eq!(b.get(Key(KeyI), 0), &[ShowChat, Action::CONVERSE]);
-        b.remove_assignment("ctrl+p", &Action::CONVERSE);
-        assert_eq!(b.get(Key(KeyP), 2), &[Jump, Hook]);
-        b.remove_assignment("slash", &Action::CHAT_COMMAND);
+        b.remove_command("ctrl+p", &Action::CONVERSE.binding_command());
+        assert_eq!(
+            b.get(Key(KeyP), 2),
+            &[Jump, ShowChat, Action::CONVERSE, Hook]
+        );
+        b.remove_command("slash", &Action::CHAT_COMMAND.binding_command());
         assert!(b.get(Key(Slash), 0).is_empty());
         assert!(!b.get(Key(KeyR), 0).is_empty());
-        b.remove_assignment("r", &Action::CHAT_COMMAND);
+        b.remove_command("r", "chat all /");
         assert!(b.get(Key(KeyR), 0).is_empty());
         assert_eq!(b.get(Key(KeyJ), 0), restored.get(Key(KeyJ), 0));
         assert_eq!(b.get(Key(KeyL), 0), restored.get(Key(KeyL), 0));
@@ -1130,13 +1131,15 @@ bind r "chat all \"/\"""#;
         Ok(())
     }
     #[test]
-    fn remove_one_assignment_preserves_other_keys_and_commands() -> Result<()> {
+    fn remove_only_the_matching_chain_and_key() -> Result<()> {
         let mut b = Bindings::default();
         b.bind("ctrl+shift+mouse4", "+jump; +hook")?;
-        b.remove_assignment("ctrl+shift+mouse4", &Jump);
-        assert_eq!(b.get(Mouse(MouseButton::Back), 3), &[Hook]);
+        b.bind("b", "+jump; +hook")?;
+        b.remove_command("ctrl+shift+mouse4", "+jump");
+        assert_eq!(b.by_command()["+jump; +hook"], ["b", "shift+ctrl+mouse4"]);
         assert!(b.assigned(&Jump).iter().any(|key| key == "space"));
-        b.remove_assignment("ctrl+shift+mouse4", &Hook);
+        b.remove_command("ctrl+shift+mouse4", "+jump; +hook");
+        assert_eq!(b.by_command()["+jump; +hook"], ["b"]);
         assert!(b.get(Mouse(MouseButton::Back), 3).is_empty());
         Ok(())
     }
