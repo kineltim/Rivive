@@ -46,8 +46,15 @@ jobs:
         env:
           RIVIVE_DX11_WARP: "1"
         run: |
-          python tests/package_windows_angle.py target/release/deps
-          cargo test --locked --release --bin rivive windows_direct3d_frame -- --ignored --nocapture
+          python tests/package_windows_angle.py target/release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $messages = cargo test --locked --release --bin rivive --no-run --message-format=json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $test = $messages | ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object { $_.profile.test -and $_.target.name -eq 'rivive' -and $_.executable }
+          if (@($test).Count -ne 1) { throw 'Expected one Rivive test executable' }
+          Copy-Item -LiteralPath $test.executable -Destination target/release/check-renderers.exe
+          & ./target/release/check-renderers.exe windows_direct3d_frame --ignored --nocapture
       - name: Verify version and package
         shell: bash
         env:
@@ -67,7 +74,7 @@ jobs:
             exit 1
           fi
           if [[ "$RUNNER_OS" == Windows ]]; then
-            cp -R target/release/deps/angle Rivive/
+            cp -R target/release/angle Rivive/
             7z a -tzip "$ARCHIVE" Rivive
             7z t "$ARCHIVE"
           else
