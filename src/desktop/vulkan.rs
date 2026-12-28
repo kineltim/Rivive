@@ -185,10 +185,14 @@ impl Gpu {
             Ok(value) => Backend::parse(&value).context("invalid RIVIVE_BACKEND")?,
             Err(_) => selected,
         };
+        let strict = std::env::var("RIVIVE_REQUIRE_BACKEND").as_deref() == Ok("1");
         let mut errors = Vec::new();
-        for backend in
-            std::iter::once(selected).chain(Backend::ALL.iter().copied().filter(|&b| b != selected))
-        {
+        for backend in std::iter::once(selected).chain(
+            Backend::ALL
+                .iter()
+                .copied()
+                .filter(|&b| !strict && b != selected),
+        ) {
             let mut attempt = |name, samples| {
                 Self::open(window.clone(), backend, name, samples).map_err(|e| {
                     let message = format!("{}: {e:#}", backend.name);

@@ -8,6 +8,77 @@ use winit::{
     window::{Fullscreen, Window},
 };
 
+// These entries launch the Windows binary, so never persist them as a native
+// backend or use them in the Linux adapter fallback list.
+#[cfg(target_os = "linux")]
+const WINE_RENDERERS: &[&str] = &["DirectX 11 (Wine)", "DirectX 12 (Wine)"];
+#[cfg(not(target_os = "linux"))]
+const WINE_RENDERERS: &[&str] = &[];
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Wine {
+    selected: Option<usize>,
+    process: Option<std::process::Child>,
+    error: Option<&'static str>,
+}
+
+#[cfg(target_os = "linux")]
+impl Wine {
+    fn launch(&mut self, index: usize, ru: bool) {
+        let tr = language(ru);
+        let Ok(exe) = std::env::current_exe() else {
+            self.error = Some(tr("Cannot locate Rivive", "Не найден каталог Rivive"));
+            return;
+        };
+        let dir = exe.with_file_name("windows");
+        if !dir.join("rivive.exe").is_file() {
+            self.error = Some(tr(
+                "Missing windows/rivive.exe",
+                "Нет файла windows/rivive.exe",
+            ));
+            return;
+        }
+        if index == 0
+            && !["libEGL.dll", "libGLESv2.dll"]
+                .iter()
+                .all(|dll| dir.join("angle").join(dll).is_file())
+        {
+            self.error = Some(tr(
+                "Missing DLLs in windows/angle",
+                "Нет DLL в windows/angle",
+            ));
+            return;
+        }
+        let mut wine = std::process::Command::new("wine");
+        if index == 1 && dir.join("d3dcompiler_47.dll").is_file() {
+            let mut overrides = std::env::var_os("WINEDLLOVERRIDES").unwrap_or_default();
+            if !overrides.is_empty() {
+                overrides.push(";");
+            }
+            overrides.push("d3dcompiler_47=n,b");
+            wine.env("WINEDLLOVERRIDES", overrides);
+        }
+        match wine
+            .current_dir(dir)
+            .arg("./rivive.exe")
+            .env("RIVIVE_BACKEND", ["dx11", "dx12"][index])
+            .env("RIVIVE_REQUIRE_BACKEND", "1")
+            .env("RIVIVE_WINE", "1")
+            .spawn()
+        {
+            Ok(child) => {
+                self.process = Some(child);
+                self.error = None;
+            }
+            Err(e) => {
+                eprintln!("Wine: {e}");
+                self.error = Some(tr("Could not start Wine", "Не удалось запустить Wine"));
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::desktop) struct Display {
     monitors: Vec<MonitorHandle>,
@@ -32,6 +103,8 @@ pub(in crate::desktop) struct Display {
     warning: String,
     resize: bool,
     scanned: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    wine: Wine,
 }
 
 fn presets(max: (u32, u32), extra: impl Iterator<Item = (u32, u32)>) -> Vec<(u32, u32)> {
@@ -247,13 +320,20 @@ impl App {
             }
         };
         let renderer = backend_label(self.display.backend);
+        #[cfg(target_os = "linux")]
+        let wine = self.display.wine.selected;
+        #[cfg(not(target_os = "linux"))]
+        let wine: Option<usize> = None;
+        let renderer = wine.map_or(renderer, |index| WINE_RENDERERS[index]);
         // The adapter list starts with "auto" and belongs to the active API.
-        let show_gpu =
-            self.display.adapters.len() > 2 && self.display.backend == self.display.active_backend;
+        let show_gpu = wine.is_none()
+            && self.display.adapters.len() > 2
+            && self.display.backend == self.display.active_backend;
         let selected_backend = Backend::ALL
             .iter()
             .position(|b| *b == self.display.backend)
             .unwrap_or_default();
+        let selected_backend = wine.map_or(selected_backend, |index| Backend::ALL.len() + index);
         let selected_gpu = self
             .display
             .adapters
@@ -295,6 +375,33 @@ impl App {
                 self.settings.video_menu = Some((i, [current, selected_backend, selected_gpu][i]));
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Some(index) = wine {
+            let state = &mut self.display.wine;
+            let running = state.process.is_some();
+            let label = if running {
+                tr("Windows client running", "Windows-клиент запущен")
+            } else {
+                tr("Launch in a separate window", "Запустить в отдельном окне")
+            };
+            if appearance::small_button(c, Rect::new(left, 320., width, 26.), label, pointer)
+                && click
+                && !running
+            {
+                state.launch(index, self.ru);
+            }
+            let hint = state.error.unwrap_or(tr(
+                "Uses the Windows profile",
+                "Используется профиль Windows",
+            ));
+            c.outlined(
+                &fit(c, hint, width - 8., 14),
+                left + 4.,
+                367.,
+                14,
+                if state.error.is_some() { PINK } else { MUTED },
+            );
+        }
         if show_gpu {
             let heading = tr("Graphics card", "Видеокарта");
             c.outlined(
@@ -312,7 +419,18 @@ impl App {
             c.gpu.presentation(),
             c.gpu.samples
         );
-        c.outlined(&fit(c, &status, width - 8., 14), left + 4., 414., 14, MUTED);
+        let status_y = if menu.is_some_and(|(i, _)| i == 1) && !WINE_RENDERERS.is_empty() {
+            452.
+        } else {
+            414.
+        };
+        c.outlined(
+            &fit(c, &status, width - 8., 14),
+            left + 4.,
+            status_y,
+            14,
+            MUTED,
+        );
         if self.keys.camera.gfx_vsync == 0 && c.gpu.presentation() == "FIFO" {
             c.outlined(
                 tr(
@@ -320,7 +438,7 @@ impl App {
                     "Драйвер поддерживает только синхронный вывод",
                 ),
                 left + 4.,
-                434.,
+                status_y + 20.,
                 14,
                 PINK,
             );
@@ -335,7 +453,7 @@ impl App {
                     tr("Using fallback renderer", "Используется резервный рендерер")
                 },
                 left + 4.,
-                434.,
+                status_y + 20.,
                 14,
                 PINK,
             );
@@ -343,7 +461,7 @@ impl App {
             c.outlined(
                 &fit(c, &self.display.active_gpu, width - 8., 14),
                 left + 4.,
-                434.,
+                status_y + 20.,
                 14,
                 MUTED,
             );
@@ -490,7 +608,11 @@ impl App {
             }
         }
         if let Some((i, selected)) = menu {
-            let count = [labels.len(), Backend::ALL.len(), d.adapters.len().max(1)][i];
+            let count = [
+                labels.len(),
+                Backend::ALL.len() + WINE_RENDERERS.len(),
+                d.adapters.len().max(1),
+            ][i];
             let last = count - 1;
             let selected = selected.min(last);
             let selected = if self.keys.pressed(KeyCode::Home) {
@@ -516,6 +638,7 @@ impl App {
             for j in start..start + shown {
                 let label = match i {
                     0 => labels[j],
+                    1 if j >= Backend::ALL.len() => WINE_RENDERERS[j - Backend::ALL.len()],
                     1 => backend_label(Backend::ALL[j]),
                     _ if j == 0 => tr("Automatic", "Автоматически"),
                     _ => &self.display.adapters[j],
@@ -540,7 +663,14 @@ impl App {
                         self.set_row("gfx_borderless", i32::from(j == 1));
                         self.set_row("gfx_fullscreen", [0, 0, 3, 2, 1][j]);
                     } else if i == 1 {
-                        self.display.backend = Backend::ALL[j];
+                        #[cfg(target_os = "linux")]
+                        {
+                            self.display.wine.selected = j.checked_sub(Backend::ALL.len());
+                            self.display.wine.error = None;
+                        }
+                        if let Some(&backend) = Backend::ALL.get(j) {
+                            self.display.backend = backend;
+                        }
                     } else if let Some(name) = self.display.adapters.get(j) {
                         self.display.gpu_name.clone_from(name);
                     }
@@ -560,6 +690,16 @@ impl App {
         let d = &mut self.display;
         let o = &self.options;
         let tr = language(self.ru);
+        #[cfg(target_os = "linux")]
+        if let Some(child) = &mut d.wine.process
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            d.wine.process = None;
+            d.wine.error = (!status.success()).then_some(tr(
+                "Wine failed. See terminal.",
+                "Ошибка Wine. См. терминал.",
+            ));
+        }
         let mode = o.gfx_fullscreen;
         if mode > 0 {
             d.last_fullscreen = mode;
@@ -602,8 +742,13 @@ impl App {
                     d.desktop = Some((mon.clone(), mon.size(), hz));
                 }
                 let (_, size, desktop_hz) = d.desktop.as_ref().unwrap();
-                let mut modes: Vec<_> = mon
-                    .video_modes()
+                // Wine can return DEVMODE entries without DM_DISPLAYFREQUENCY.
+                // winit asserts on those, so use the desktop mode under Wine.
+                let wine = cfg!(windows) && std::env::var("RIVIVE_WINE").as_deref() == Ok("1");
+                let mut modes: Vec<_> = (!wine)
+                    .then(|| mon.video_modes())
+                    .into_iter()
+                    .flatten()
                     .filter(|v| {
                         let [w, h, hz] = mode_key(v);
                         w >= 480 && h >= 320 && hz > 0
