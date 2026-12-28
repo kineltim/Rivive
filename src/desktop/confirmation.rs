@@ -10,6 +10,9 @@ pub(super) enum Request {
     Restart,
     SwitchServer { locked: bool },
     LocalServer,
+    StartingLocal,
+    LocalFailed,
+    ResetControls,
     Demos,
 }
 
@@ -73,16 +76,21 @@ impl App {
         let k = &self.keys;
         let scale = (k.size / vec2(1024., 720.)).min_element().max(f32::EPSILON);
         let pointer = (k.cursor - k.size * 0.5) / scale + vec2(512., 360.);
+        let single = matches!(request, Request::StartingLocal | Request::LocalFailed);
         let cancel = k.pressed(KeyCode::Escape)
             || k.pressed(KeyCode::KeyN)
-            || k.clicked() && CANCEL.contains(pointer);
-        let accept =
-            k.enter() || k.pressed(KeyCode::KeyY) || k.clicked() && ACCEPT.contains(pointer);
+            || k.clicked() && (if single { dialog::SINGLE } else { CANCEL }).contains(pointer);
+        let accept = k.enter()
+            || k.pressed(KeyCode::KeyY)
+            || !single && k.clicked() && ACCEPT.contains(pointer);
         self.keys.reset();
-        if (!accept && !cancel) || !self.keys.focused {
+        if request != Request::StartingLocal && ((!accept && !cancel) || !self.keys.focused) {
             return false;
         }
         self.keys.confirmation = None;
+        if request == Request::LocalFailed {
+            self.error.clear();
+        }
         if !cancel {
             match request {
                 Request::Quit => return true,
@@ -92,6 +100,9 @@ impl App {
                 }
                 Request::Disconnect => self.disconnect(),
                 Request::LocalServer => self.join_menu_server(),
+                Request::StartingLocal => self.finish_menu_join(),
+                Request::LocalFailed => (),
+                Request::ResetControls => self.keys.bindings = binds::Bindings::default(),
                 Request::SwitchServer { locked } => {
                     let address = self.browser.host.clone();
                     self.disconnect();
@@ -121,13 +132,55 @@ impl App {
         let title = match action {
             Request::Quit => tr("Quit", "Выход"),
             Request::Restart => tr("Restart", "Перезапуск"),
+            Request::ResetControls => tr("Reset controls", "Сброс настроек"),
+            Request::StartingLocal | Request::LocalFailed => {
+                tr("Starting local server", "Запуск локального сервера")
+            }
             Request::Disconnect | Request::Dummy => tr("Disconnect", "Отключение"),
             Request::SwitchServer { .. } | Request::LocalServer => {
                 tr("Change server", "Смена сервера")
             }
             Request::Demos => tr("Demos", "Демо"),
         };
+        let m = c.menu_layout(self.keys.cursor);
+        dialog::frame(
+            c,
+            title,
+            if self.client.is_some() {
+                self.hud.menu_color(true)
+            } else {
+                BLACK.with_alpha(0.5)
+            },
+        );
         let question = match action {
+            Request::ResetControls => {
+                let question = tr(
+                    "Are you sure that you want to reset the controls to their defaults?",
+                    "Вы уверены, что хотите сбросить игру до настроек по умолчанию?",
+                );
+                for (i, line) in chat::wrap(question, 714., |s| c.width(s, 23))
+                    .into_iter()
+                    .take(6)
+                    .enumerate()
+                {
+                    c.outlined(line, 155., 290. + 23. * i as f32, 23, WHITE);
+                }
+                dialog::action(c, CANCEL, m, tr("Cancel", "Отмена"));
+                dialog::action(c, ACCEPT, m, tr("Reset", "Сброс"));
+                c.screen_layout();
+                return;
+            }
+            Request::StartingLocal | Request::LocalFailed => {
+                let label = if action == Request::LocalFailed {
+                    dialog::line(c, &self.error, 293., 20, WHITE);
+                    tr("Ok", "ОК")
+                } else {
+                    tr("Abort", "Отмена")
+                };
+                dialog::action(c, dialog::SINGLE, m, label);
+                c.screen_layout();
+                return;
+            }
             Request::Quit => tr(
                 "Are you sure that you want to quit?",
                 "Вы уверены, что хотите выйти?",
@@ -143,16 +196,6 @@ impl App {
             }
             Request::Demos => tr("Disconnect and open demos?", "Отключиться и открыть демо?"),
         };
-        let m = c.menu_layout(self.keys.cursor);
-        dialog::frame(
-            c,
-            title,
-            if self.client.is_some() {
-                self.hud.menu_color(true)
-            } else {
-                BLACK.with_alpha(0.5)
-            },
-        );
         dialog::line(c, question, 293., 24, WHITE);
         let time = self
             .client

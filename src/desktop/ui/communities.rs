@@ -56,7 +56,8 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, col: usize, a
         _ => 3,
     };
     let height = if col == 1 { 26.4 } else { 20.4 };
-    let mut grid = Rect::new(x, y + header, w, h - header);
+    // At exactly four flag rows, 128.4 - 22.8 rounds below 4 * 26.4.
+    let mut grid = Rect::new(x, y + header, w, ((h - header) * 10.).round() / 10.);
     let total = rows.len().div_ceil(columns) as f32 * height;
     let offset = g.inline_offsets[col].compact(c, k, m, &mut grid, total, height * 2.);
     let cw = grid.w / columns as f32;

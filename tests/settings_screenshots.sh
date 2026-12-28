@@ -35,7 +35,7 @@ case $kind in
         "$bin" 'gfx_fullscreen 0' 'gfx_screen_width 1280' 'gfx_screen_height 800' \
             "cl_languagefile \"$lang\"" 'gfx_refresh_rate 60' \
             'cl_menu_map ""' 'snd_enable_music 0' 'cl_show_welcome 0' 'cl_skip_start_menu 0' \
-            'ui_settings_page 0' 'gfx_display_all_video_modes 1' >"$out/$kind.log" 2>&1 &
+            'ui_settings_page 0' 'br_indicate_finished 0' 'gfx_display_all_video_modes 1' >"$out/$kind.log" 2>&1 &
         ;;
     rivive)
         mkdir -p cfg/rivive
@@ -256,14 +256,12 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     xdotool key p
     sleep 7
     shot internet
-    offset=0
-    if [[ $kind == rivive ]]; then offset=-24; fi
-    visit types 1186 "$((579+offset))"
-    visit type 1050 "$((617+offset))"
-    visit reset 1050 "$((617+offset))" 2
-    visit countries 1050 "$((579+offset))"
-    visit country 1020 "$((610+offset))"
-    visit country-reset 1020 "$((610+offset))" 2
+    visit types 1186 555
+    visit type 1050 588
+    visit reset 1050 588 2
+    visit countries 1050 555
+    visit country 1020 586
+    visit country-reset 1020 586 2
     visit community 1060 91
     visit community-reset 1060 91 2
     visit favorites 326 30
@@ -281,7 +279,7 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     xdotool key F6
     shot after-f6
     visit copy 1100 321
-    visit filters 1020 200
+    visit filters 1020 195
     for pair in tab:Tab friends-tab:Tab shift-tab:shift+Tab focus:ctrl+f exclude:ctrl+shift+x; do
         xdotool key "${pair#*:}"
         shot "${pair%:*}"
@@ -290,6 +288,55 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
 fi
 if [[ ${PAUSE_TOUR:-0} != 1 ]]; then xdotool key s; fi
 sleep 1
+if [[ ${CHAT_BINDS_TOUR:-0} == 1 ]]; then
+    visit controls 1180 380
+    for pair in j:384 l:421; do
+        key=${pair%:*}
+        visit "capture-$key" 886 "${pair#*:}"
+        xdotool key "$key"
+        shot "assigned-$key"
+    done
+    visit add 746 384
+    xdotool key Escape
+    shot cancelled
+    visit add-again 746 384
+    xdotool key z
+    shot additional
+    visit removed 886 414 3
+    visit reset 942 748
+    xdotool key Escape
+    shot kept
+    xdotool key Escape
+    sleep .5
+    xdotool key F1
+    sleep .7
+    xdotool type --delay 35 quit
+    xdotool key Return
+    wait "$game"
+    # Check the inline key reader, not just the saved command. Text and
+    # the cursor can cover part of the green background.
+    for pair in capture-j:371 capture-l:408 add:400 cancelled:400; do
+        image="$out/$kind-${pair%:*}.png"
+        magick "$image" -crop "250x26+761+${pair#*:}" +repage \
+            -fx 'g>r+0.21 && g>b+0.21 ? 1 : 0' -format '%[fx:mean]\n' info: |
+            awk -v state="${pair%:*}" '{ok = (state == "cancelled" ? $1 < 0.05 : $1 > 0.5)} END {exit !ok}'
+    done
+    if [[ $kind == ddnet ]]; then
+        grep -Fx 'bind j "+show_chat; chat all /c "' settings_ddnet.cfg
+        grep -Fx 'bind l "+show_chat; chat all /"' settings_ddnet.cfg
+        if grep -Fx 'bind z "+show_chat; chat all /c "' settings_ddnet.cfg; then exit 1; fi
+    else
+        python3 - <<'PY'
+import json
+binds = json.load(open("cfg/rivive/settings.json"))["binds"]
+assert binds["j"] == "+show_chat; chat all /c ", binds
+assert binds["l"] == "+show_chat; chat all /", binds
+assert binds["i"] == binds["slash"] == "", binds
+assert binds.get("z") != "+show_chat; chat all /c ", binds
+PY
+    fi
+    exit
+fi
 if [[ ${PAGE_TOUR:-0} == 1 ]]; then
     # PageDown in DDNet's resolution list can change the window to 320x240.
     # Exercise graphics last so the next tab is never clicked at the old scale.

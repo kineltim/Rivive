@@ -1,6 +1,6 @@
 [package]
 name = "rivive"
-version = "0.10.54"
+version = "0.10.55"
 edition = "2024"
 license = "Zlib"
 description = "Independent Rust port of the DDNet client"
@@ -13,7 +13,7 @@ wgpu-hal = { path = "vendor/wgpu-hal" }
 default = ["desktop"]
 websockets = ["desktop", "dep:tungstenite", "dep:socket2", "dep:libc"]
 desktop = [
-    "chrono/clock", "dep:rustix", "dep:rayon",
+    "chrono/clock", "serde_json/preserve_order", "dep:rustix", "dep:rayon",
     "dep:dbus", "dep:gilrs-core", "dep:wgpu", "dep:winit", "dep:pollster", "dep:glam", "dep:bytemuck",
     "dep:ab_glyph", "dep:fontdue", "dep:image", "dep:arboard", "dep:cpal", "dep:opus-pure",
 ]

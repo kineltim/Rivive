@@ -51,13 +51,18 @@ for attempt in {1..100}; do
 done
 grep -q 'entered the game' "$out/server.log"
 shot hud
-for pair in Tab:scoreboard i:stats e:emotes; do
+# DDNet's race defaults use equals for spectate_next.
+press F1
+xdotool type --delay 25 "bind equals +statboard"
+press Return
+press F1
+for pair in Tab:scoreboard equal:stats e:emotes; do
     xdotool keydown "${pair%:*}"
     shot "${pair#*:}"
     xdotool keyup "${pair%:*}"
     sleep .4
 done
-for pair in t:chat y:team-chat F1:local-console F2:remote-console ctrl+F1:controls F9:volume g:ghost-menu; do
+for pair in t:chat y:team-chat i:converse slash:chat-command F1:local-console F2:remote-console ctrl+F1:controls F9:volume g:ghost-menu; do
     press "${pair%:*}"
     shot "${pair#*:}"
     press Escape

@@ -540,6 +540,9 @@ impl Preferences {
             obj.remove("password");
             obj.remove("ui_server_address");
         }
+        // The community directory needs insertion order, but profile keys
+        // should stay sorted across saves, including user-defined bindings.
+        v.sort_all_objects();
         fs::create_dir_all(path.parent().unwrap())?;
         let temp = path.with_extension(uuid::Uuid::new_v4().to_string());
         let mut options = fs::OpenOptions::new();

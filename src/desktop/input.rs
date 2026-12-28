@@ -28,11 +28,10 @@ pub struct Keys {
     pub(super) board: super::scoreboard::Cursor,
     pub console_open: bool,
     pub demo_keys: bool,
-    pub bind_open: bool,
+    pub(super) binding: Option<super::controls::KeyReader>,
     pub game_menu: bool,
     pub(super) confirmation: Option<super::confirmation::Request>,
     pub captured: Option<(Button, u8)>,
-    candidate: Option<(Button, u8)>,
     // Resolve a chord once, at the press event. Releasing a modifier ends
     // the action until the primary key is pressed again.
     masks: HashMap<Button, u8>,
@@ -87,11 +86,10 @@ impl Keys {
             board: Default::default(),
             console_open: false,
             demo_keys: false,
-            bind_open: false,
+            binding: None,
             game_menu: false,
             confirmation: None,
             captured: None,
-            candidate: None,
             masks: HashMap::new(),
             ended: HashSet::new(),
             down: HashSet::new(),
@@ -187,7 +185,7 @@ impl Keys {
         self.console_open || self.other_overlay_open()
     }
     pub(super) fn other_overlay_open(&self) -> bool {
-        self.confirmation.is_some() || self.game_menu || self.bind_open
+        self.confirmation.is_some() || self.game_menu || self.binding.is_some()
     }
     pub fn left_down(&self) -> bool {
         self.button_down(MouseButton::Left)
@@ -249,6 +247,15 @@ impl Keys {
             .get(b, self.masks.get(&b).copied().unwrap_or_default())
     }
     fn release_button(&mut self, b: Button) {
+        // Opening the reader clears masks, so the click that opened it
+        // cannot become the new binding when the mouse is released.
+        if self.binding.is_some() && self.masks.contains_key(&b) {
+            let mods = self
+                .down
+                .iter()
+                .fold(0, |mask, &key| mask | modifier(Button::Key(key)));
+            self.captured.get_or_insert((b, mods & !modifier(b)));
+        }
         let mask = self.masks.get(&b).copied().unwrap_or_default();
         self.released_actions.extend(
             self.bindings
@@ -266,9 +273,6 @@ impl Keys {
     pub(super) fn release_key(&mut self, code: KeyCode) {
         self.release_button(Button::Key(code));
         self.down.remove(&code);
-        if self.bind_open && self.candidate.is_some_and(|(b, _)| b == Button::Key(code)) {
-            self.captured = self.candidate.take();
-        }
         let mask = modifier(Button::Key(code));
         if mask != 0 {
             self.ended.extend(
@@ -306,13 +310,8 @@ impl Keys {
             .down
             .iter()
             .fold(0, |mask, &key| mask | modifier(Button::Key(key)));
-        if self.bind_open {
-            if modifier(b) == 0 {
-                self.candidate = None;
-                self.captured = Some((b, mods));
-            } else {
-                self.candidate = Some((b, mods & !modifier(b)));
-            }
+        if self.binding.is_some() && matches!(b, Button::WheelUp | Button::WheelDown) {
+            self.captured.get_or_insert((b, mods));
         }
         self.masks.insert(b, self.bindings.resolve(b, mods));
         self.ended.remove(&b);
@@ -369,7 +368,6 @@ impl Keys {
         self.down.clear();
         self.pad_down.clear();
         self.pad_drag = false;
-        self.candidate = None;
         self.masks.clear();
         self.ended.clear();
         self.buttons.clear();

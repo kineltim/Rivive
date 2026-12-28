@@ -1,8 +1,5 @@
 //! Rebind gameplay controls without typing a console command.
-use super::{
-    ui::{MUTED, center, fit},
-    *,
-};
+use super::*;
 
 pub(super) const ITEMS: &[(Action, &str, &str)] = &[
     (Action::Left, "Move left", "Влево"),
@@ -21,9 +18,11 @@ pub(super) const ITEMS: &[(Action, &str, &str)] = &[
     (Action::Kill, "Respawn", "Возродиться"),
     (Action::Ready, "Ready (0.7)", "Готовность (0.7)"),
     (Action::Emote, "Emoticon", "Эмоции"),
-    (Action::Chat, "Chat", "Общий чат"),
-    (Action::ShowChat, "Show chat", "Показать чат"),
+    (Action::Chat, "Chat", "Чат"),
     (Action::TeamChat, "Team chat", "Командный чат"),
+    (Action::CONVERSE, "Converse", "Личный чат"),
+    (Action::CHAT_COMMAND, "Chat command", "Чат-команда"),
+    (Action::ShowChat, "Show chat", "Показывать чат"),
     (Action::Scoreboard, "Scoreboard", "Таблица игроков"),
     (Action::ScoreCursor, "Scoreboard cursor", "Курсор таблицы"),
     (Action::Statboard, "Statistics", "Статистика"),
@@ -36,13 +35,13 @@ pub(super) const ITEMS: &[(Action, &str, &str)] = &[
     (Action::SpecLock, "Lock camera", "Закрепить камеру"),
     (Action::GhostMenu, "Race ghosts", "Призраки заездов"),
     (Action::Voting, "Voting menu", "Голосования"),
-    (Action::Yes, "Vote yes", "Голос за"),
-    (Action::No, "Vote no", "Голос против"),
+    (Action::Yes, "Vote yes", "За"),
+    (Action::No, "Vote no", "Против"),
     (Action::Entities, "Game tiles", "Игровые тайлы"),
     (Action::Dummy, "Connect dummy", "Подключить Dummy"),
-    (Action::Swap, "Swap players", "Сменить игрока"),
-    (Action::Copy, "Copy moves", "Повтор движений"),
-    (Action::Hammer, "Dummy hammer", "Молоток Dummy"),
+    (Action::Swap, "Swap players", "Переключение дамми"),
+    (Action::Copy, "Copy moves", "Повт. движений"),
+    (Action::Hammer, "Dummy hammer", "Полёт с дамми"),
     (
         Action::Teleport,
         "Practice: teleport to cursor",
@@ -75,7 +74,51 @@ pub(super) const ITEMS: &[(Action, &str, &str)] = &[
 ];
 
 #[test]
-fn capture_replaces_only_the_selected_assignment_and_confirms_conflicts() -> Result<()> {
+fn chat_capture_rebinds_prefills_and_reset_restores_ddnet_commands() -> Result<()> {
+    let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+    app.keys.focused = true;
+    app.open_settings();
+    let press = |app: &mut App, key| {
+        app.keys.press(key, false, None);
+        app.keys.release_key(key);
+        app.controls_input();
+    };
+    app.command(r#"bind j "+show_chat; chat all /c ""#)?;
+    app.command(r#"bind slash "chat all /""#)?;
+    for (action, old, key, new, text) in [
+        (Action::CONVERSE, "j", KeyCode::KeyR, "r", "/c "),
+        (Action::CHAT_COMMAND, "slash", KeyCode::KeyL, "l", "/"),
+    ] {
+        let index = ITEMS.iter().position(|v| v.0 == action).unwrap();
+        assert!(app.keys.bindings.assigned(&action).iter().any(|k| k == old));
+        app.edit_binding(index, Some(old.into()));
+        press(&mut app, key);
+        assert!(app.keys.binding.is_none());
+        assert_eq!(app.keys.bindings.describe(old)?, format!("{old}  →  —"));
+        assert_eq!(
+            app.keys.bindings.describe(new)?,
+            format!("{new}  →  +show_chat; chat all {text}")
+        );
+        let saved = app.keys.bindings.save();
+        app.command("binds_reset")?;
+        app.keys.bindings.load(&saved);
+        assert_eq!(
+            app.keys.bindings.get(binds::Button::Key(key), 0),
+            &[Action::ShowChat, Action::ChatDraft(text.into(), false)]
+        );
+    }
+    app.confirm_switch(confirmation::Request::ResetControls);
+    app.keys.press(KeyCode::Enter, false, None);
+    assert!(!app.confirm_input());
+    assert_eq!(app.keys.bindings.assigned(&Action::CONVERSE), ["i"]);
+    assert_eq!(app.keys.bindings.assigned(&Action::CHAT_COMMAND), ["slash"]);
+    assert_eq!(app.keys.bindings.assigned(&Action::ShowChat), ["u"]);
+    assert!(app.keys.bindings.assigned(&Action::Statboard).is_empty());
+    Ok(())
+}
+
+#[test]
+fn capture_replaces_on_release_and_preserves_other_commands() -> Result<()> {
     let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
     app.keys.focused = true;
     app.keys.game_menu = true;
@@ -83,25 +126,26 @@ fn capture_replaces_only_the_selected_assignment_and_confirms_conflicts() -> Res
     let left = ITEMS.iter().position(|v| v.0 == Action::Left).unwrap();
     let press = |app: &mut App, key| {
         app.keys.press(key, false, None);
-        app.controls_input();
         app.keys.release_key(key);
+        app.controls_input();
     };
     app.keys.bindings.bind("a", "+left; +jump")?;
     app.keys.bindings.bind("r", "+right")?;
-    app.edit_binding(Some(left), Some("a".into()));
-    press(&mut app, KeyCode::KeyR);
-    assert!(app.keys.bind_open);
+    app.edit_binding(left, Some("a".into()));
+    app.keys.press(KeyCode::KeyR, false, None);
+    app.controls_input();
+    assert!(app.keys.binding.is_some());
     press(&mut app, KeyCode::Escape);
+    assert_eq!(app.keys.bindings.describe("r")?, "r  →  +right");
     assert!(
         app.keys
             .bindings
             .assigned(&Action::Left)
             .contains(&"a".into())
     );
-    app.edit_binding(Some(left), Some("a".into()));
+    app.edit_binding(left, Some("a".into()));
     press(&mut app, KeyCode::KeyR);
-    press(&mut app, KeyCode::Enter);
-    assert!(!app.keys.bind_open && app.keys.game_menu && app.start_settings);
+    assert!(app.keys.binding.is_none() && app.keys.game_menu && app.start_settings);
     assert!(
         app.keys
             .bindings
@@ -120,189 +164,67 @@ fn capture_replaces_only_the_selected_assignment_and_confirms_conflicts() -> Res
             .assigned(&Action::Jump)
             .contains(&"a".into())
     );
-    app.edit_binding(Some(left), None);
+    app.edit_binding(left, None);
     app.keys.press(KeyCode::ControlLeft, false, None);
     press(&mut app, KeyCode::KeyL);
     assert!(app.keys.bindings.assigned(&Action::Left).len() >= 2);
-    app.clear_binding(left);
-    press(&mut app, KeyCode::Enter);
-    assert!(app.keys.bindings.assigned(&Action::Left).is_empty());
-    app.edit_binding(None, None);
-    press(&mut app, KeyCode::Enter);
-    assert!(
-        app.keys
-            .bindings
-            .assigned(&Action::Left)
-            .contains(&"a".into())
-    );
+    assert_eq!(app.keys.bindings.describe("ctrl+l")?, "ctrl+l  →  +left");
+    app.edit_binding(left, None);
+    app.disconnect();
+    assert!(app.keys.binding.is_none());
     Ok(())
 }
-const OK: Rect = Rect::new(300., 395., 202., 46.);
-const CANCEL: Rect = Rect::new(522., 395., 202., 46.);
 #[derive(Default)]
-enum Prompt {
-    #[default]
-    None,
-    Key,
-    Replace(String, String),
-    Clear,
-    Defaults,
-}
-#[derive(Default)]
-pub(super) struct Panel {
-    previous: Option<String>,
-    row: usize,
-    prompt: Prompt,
-    message: String,
+pub(super) struct KeyReader {
+    pub row: usize,
+    pub previous: Option<String>,
+    pub message: String,
 }
 impl App {
-    pub(super) fn edit_binding(&mut self, index: Option<usize>, previous: Option<String>) {
+    pub(super) fn edit_binding(&mut self, row: usize, previous: Option<String>) {
         self.controls.release();
-        self.keys.bind_open = true;
         self.keys.reset();
-        self.control_panel = Panel::default();
-        self.control_panel.previous = previous;
-        self.control_panel.row = index.unwrap_or(0);
-        self.control_panel.prompt = if index.is_some() {
-            Prompt::Key
-        } else {
-            Prompt::Defaults
-        };
-    }
-    pub(super) fn clear_binding(&mut self, index: usize) {
-        self.edit_binding(Some(index), None);
-        self.control_panel.prompt = Prompt::Clear;
+        self.keys.binding = Some(KeyReader {
+            row,
+            previous,
+            message: String::new(),
+        });
     }
     pub(super) fn controls_input(&mut self) {
         let k = &mut self.keys;
-        let p = &mut self.control_panel;
-        let mouse = (k.cursor - k.size * 0.5) / (k.size / vec2(1024., 720.)).min_element()
-            + vec2(512., 360.);
-        let clicked = k.clicked();
-        let click = |r: Rect| clicked && r.contains(mouse);
-        let esc = k.pressed(KeyCode::Escape);
-        let action = &ITEMS[p.row].0;
-        let tr = language(self.locale);
-        let mut done = esc || !k.focused;
-        if !done && matches!(p.prompt, Prompt::Key) {
-            if let Some((b, mask)) = k.captured {
-                let chosen = binds::Bindings::key_name(b, mask);
-                let old = k.bindings.get(b, mask);
-                match chosen {
-                    Err(_) => p.message = tr("Reserved key", "Зарезервированная клавиша").into(),
-                    Ok(_) if old.contains(action) => done = true,
-                    Ok(name) if old.is_empty() => {
-                        if let Err(e) = k.bindings.bind(&name, &action.command()) {
-                            p.message = e.to_string();
-                        } else {
-                            if let Some(key) = p.previous.take() {
-                                k.bindings.remove_assignment(&key, action);
-                            }
-                            done = true;
-                        }
-                    }
-                    Ok(name) => {
-                        p.message.clear();
-                        p.prompt = Prompt::Replace(
-                            name,
-                            old.iter()
-                                .map(Action::command)
-                                .collect::<Vec<_>>()
-                                .join("; "),
-                        );
-                    }
-                }
-            }
-        } else if !done && (k.enter() || click(OK)) {
-            match &p.prompt {
-                Prompt::Replace(name, _) => {
-                    if let Err(e) = k.bindings.bind(name, &action.command()) {
-                        p.message = e.to_string();
-                    } else if let Some(key) = p.previous.take() {
-                        k.bindings.remove_assignment(&key, action);
-                    }
-                }
-                Prompt::Clear => k.bindings.remove_action(action),
-                Prompt::Defaults => k.bindings = binds::Bindings::default(),
-                _ => {}
-            }
-            done = true;
-        } else if click(CANCEL) {
-            done = true;
-        }
-        if done {
-            k.bind_open = false;
-            *p = Panel::default();
+        if !k.focused || k.pressed(KeyCode::Escape) {
+            k.binding = None;
             k.reset();
-        } else {
-            k.finish();
+            return;
         }
-    }
-    pub fn draw_controls(&self, c: &Canvas) {
-        c.screen_layout();
-        c.clear_background(BLACK.with_alpha(0.40));
-        let mouse = c.menu_layout(self.keys.cursor);
-        let tr = language(self.locale);
-        let p = &self.control_panel;
-        let button = |r: Rect, label: &str| {
-            c.rounded(
-                r,
-                5.,
-                if r.contains(mouse) {
-                    WHITE.with_alpha(0.23)
-                } else {
-                    WHITE.with_alpha(0.08)
-                },
-            );
-            center(c, label, r.x + r.w * 0.5, r.y + r.h * 0.5 + 6., 17, WHITE);
+        let Some((b, mask)) = k.captured else {
+            k.finish();
+            return;
         };
-
-        {
-            c.rounded(
-                Rect::new(182., 241., 660., 230.),
-                14.,
-                BLACK.with_alpha(0.85),
-            );
-            let (_, en, ru) = ITEMS[p.row];
-            let title = match p.prompt {
-                Prompt::Key => tr("Press a key or button", "Нажмите клавишу или кнопку мыши"),
-                Prompt::Replace(..) => tr("Replace this binding?", "Заменить привязку?"),
-                Prompt::Defaults => tr("Restore all default bindings?", "Сбросить все привязки?"),
-                _ => tr("Clear keys for this action?", "Очистить клавиши действия?"),
-            };
-            center(c, title, 512., 293., 24, WHITE);
-            let desc = match &p.prompt {
-                Prompt::Replace(key, old) => format!(
-                    "{}    {}   →   {}",
-                    key.to_ascii_uppercase(),
-                    old,
-                    tr(en, ru)
-                ),
-                Prompt::Defaults => tr(
-                    "Your custom shortcuts will be removed",
-                    "Пользовательские привязки будут удалены",
-                )
-                .into(),
-                _ => tr(en, ru).into(),
-            };
-            center(c, &fit(c, &desc, 610., 19), 512., 348., 19, WHITE);
-            if matches!(p.prompt, Prompt::Key) {
-                center(
-                    c,
-                    if p.message.is_empty() {
-                        tr("Esc  Cancel", "Esc  Отмена")
-                    } else {
-                        &p.message
-                    },
-                    512.,
-                    420.,
-                    18,
-                    MUTED,
-                );
-            } else {
-                button(OK, tr("Confirm   Enter", "Принять   Enter"));
-                button(CANCEL, tr("Cancel   Esc", "Отмена   Esc"));
+        let Some(mut reader) = k.binding.take() else {
+            return;
+        };
+        let action = &ITEMS[reader.row].0;
+        match binds::Bindings::key_name(b, mask) {
+            Err(_) => {
+                reader.message =
+                    language(self.locale)("Reserved key", "Зарезервированная клавиша").into();
+                k.binding = Some(reader);
+            }
+            Ok(name) => {
+                // Re-selecting a key must not erase the other commands on it.
+                let already_bound = binds::assignment(k.bindings.get(b, mask), action).is_some();
+                if !already_bound && let Err(e) = k.bindings.bind(&name, &action.binding_command())
+                {
+                    reader.message = e.to_string();
+                    k.binding = Some(reader);
+                } else if let Some(old) = reader.previous
+                    && old != name
+                {
+                    k.bindings.remove_assignment(&old, action);
+                }
             }
         }
+        k.reset();
     }
 }

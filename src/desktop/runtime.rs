@@ -44,7 +44,7 @@ impl App {
             return true;
         }
         self.keys.confirmation = None;
-        self.keys.bind_open = false;
+        self.keys.binding = None;
         self.keys.console_open = false;
         self.keys.reset();
         false
@@ -214,10 +214,7 @@ impl Session {
         app.poll_input_fifo();
         app.poll_replay();
         app.poll_video();
-        if let Err(e) = app.poll_menu_server() {
-            app.menu_server = None;
-            app.error = e.to_string();
-        }
+        app.poll_menu_server();
         if let Err(e) = app.poll_local() {
             app.local = None;
             app.error = e.to_string();
@@ -313,7 +310,7 @@ impl Session {
         if app.editor.is_some() {
             app.console_input();
         } else if app.keys.confirmation.is_none() && !app.demo_dialog_input() {
-            if app.keys.bind_open {
+            if app.keys.binding.is_some() {
                 app.controls_input();
             } else {
                 app.scoreboard_input();
@@ -498,8 +495,6 @@ impl Session {
             }
             if app.keys.confirmation.is_some() {
                 app.draw_confirmation(&self.renderer.canvas);
-            } else if app.keys.bind_open {
-                app.draw_controls(&self.renderer.canvas);
             } else if app.keys.game_menu {
                 app.draw_pause(&self.renderer);
             } else if app.keys.console_open {

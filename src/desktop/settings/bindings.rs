@@ -94,7 +94,7 @@ impl App {
             WHITE,
         );
         if reset.contains(m) && click {
-            self.edit_binding(None, None);
+            self.confirm_switch(confirmation::Request::ResetControls);
             return;
         }
         let mouse = if area.contains(m) {
@@ -149,7 +149,13 @@ impl App {
             (
                 x,
                 tr("Chat", "Чат"),
-                &[Action::Chat, Action::TeamChat, Action::ShowChat],
+                &[
+                    Action::Chat,
+                    Action::TeamChat,
+                    Action::CONVERSE,
+                    Action::CHAT_COMMAND,
+                    Action::ShowChat,
+                ],
             ),
             (
                 x,
@@ -228,15 +234,27 @@ impl App {
                 });
                 let matched = !filter.is_empty()
                     && (label.to_lowercase().contains(&filter)
-                        || action.command().to_lowercase().contains(&filter));
+                        || action.binding_command().to_lowercase().contains(&filter));
                 if matched {
                     if changed || cycle {
                         list.closed[i] = false;
                     }
                     matches.push((idx, columns[col] + h));
                 }
-                let height = 28.8 + 26.4 * keys.len().saturating_sub(1) as f32;
-                rows.push((idx, label, keys, h, height, matched));
+                let reader = self.keys.binding.as_ref().filter(|r| r.row == idx);
+                let adding = reader.is_some_and(|r| r.previous.is_none());
+                let slots = (keys.len() + usize::from(adding)).max(1);
+                let height = 28.8 + 26.4 * (slots - 1) as f32;
+                if let Some(reader) = reader {
+                    let slot = keys
+                        .iter()
+                        .position(|k| Some(k) == reader.previous.as_ref())
+                        .unwrap_or(keys.len());
+                    let y = columns[col] + h + 26.4 * slot as f32;
+                    list.scroll
+                        .jump(list.scroll.offset.clamp(y + 38.4 - area.h, y - 9.6));
+                }
+                rows.push((idx, label, keys, h, height, matched, slots));
                 h += height + 4.8;
             }
             if rows.is_empty() {
@@ -389,7 +407,7 @@ impl App {
                     top += 26.;
                 }
             }
-            for (idx, label, keys, dy, height, matched) in rows {
+            for (idx, label, keys, dy, height, matched, slots) in rows {
                 let y = y + dy;
                 c.rounded(
                     Rect::new(x + 12., y, w - 24., height),
@@ -416,13 +434,6 @@ impl App {
                     size,
                     color,
                 );
-                if Rect::new(x + 12., y, w - 24., height).contains(mouse)
-                    && (self.keys.button_pressed(winit::event::MouseButton::Right)
-                        || self.keys.pressed(KeyCode::Delete))
-                    && !keys.is_empty()
-                {
-                    self.clear_binding(idx);
-                }
                 let add = Rect::new(start, y + 2.4, 24., 24.);
                 c.rounded(
                     add,
@@ -439,7 +450,7 @@ impl App {
                 if add.contains(mouse) && click {
                     edit = Some((idx, None));
                 }
-                for j in 0..keys.len().max(1) {
+                for j in 0..slots {
                     let key = keys.get(j);
                     let b = Rect::new(
                         start + 26.4,
@@ -447,34 +458,55 @@ impl App {
                         x + w - start - 40.8,
                         24.,
                     );
-                    let hot = b.contains(mouse);
-                    c.rounded(b, 5., WHITE.with_alpha(if hot { 0.65 } else { 0.5 }));
-                    if let Some(name) = key {
-                        let label = fit(c, name, b.w - 36., 16);
+                    let field = Rect::new(b.x, b.y, b.w - b.h, b.h);
+                    let trash = Rect::new(b.x + field.w, b.y, b.h, b.h);
+                    let reader = self
+                        .keys
+                        .binding
+                        .as_ref()
+                        .filter(|r| r.row == idx && r.previous.as_ref() == key);
+                    let tint =
+                        |r: Rect| WHITE.with_alpha(if r.contains(mouse) { 0.65 } else { 0.5 });
+                    let color = if reader.is_some() {
+                        Color([0., 1., 0., 0.4])
+                    } else {
+                        tint(field)
+                    };
+                    c.rounded_corners(field, 6., color, [true, false, true, false]);
+                    c.rounded_corners(trash, 6., tint(trash), [false, true, false, true]);
+                    let name = match reader {
+                        Some(r) if r.message.is_empty() => {
+                            tr("Press a key…", "Нажмите любую кнопку…")
+                        }
+                        Some(r) => &r.message,
+                        None => key.map_or("", String::as_str),
+                    };
+                    if !name.is_empty() {
+                        let label = fit(c, name, field.w - 4., 16);
                         c.outlined(
                             &label,
-                            b.x + (b.w - 24. - c.width(&label, 16)) / 2.,
+                            b.x + (field.w - c.width(&label, 16)) / 2.,
                             b.y + 18.,
                             16,
                             WHITE,
                         );
-                        c.outlined("\u{f2ed}", b.x + b.w - 20., b.y + 17., 14, WHITE);
                     }
-                    if hot && click {
-                        if let Some(name) = key
-                            && mouse.x > b.x + b.w - 24.
-                        {
-                            self.keys.bindings.remove_assignment(name, &ITEMS[idx].0);
-                        } else {
-                            edit = Some((idx, key.cloned()));
-                        }
+                    c.outlined("\u{f1f8}", trash.x + 5., trash.y + 18., 16, WHITE);
+                    if field.contains(mouse) && click {
+                        edit = Some((idx, key.cloned()));
+                    } else if let Some(name) = key
+                        && (trash.contains(mouse) && click
+                            || field.contains(mouse)
+                                && self.keys.button_pressed(winit::event::MouseButton::Right))
+                    {
+                        self.keys.bindings.remove_assignment(name, &ITEMS[idx].0);
                     }
                 }
             }
         }
         c.menu_clip(None);
         if let Some((idx, previous)) = edit {
-            self.edit_binding(Some(idx), previous);
+            self.edit_binding(idx, previous);
         }
     }
 }

@@ -225,7 +225,7 @@ impl Controls {
             match action {
                 Action::Chat | Action::TeamChat | Action::ChatDraft(..) => {
                     let (team, prefill) = match action {
-                        Action::ChatDraft(text, team) => (*team, text.as_str()),
+                        Action::ChatDraft(text, team) => (*team, text.as_ref()),
                         _ => (*action == Action::TeamChat, ""),
                     };
                     self.start_chat(team, prefill, keys.chat.reset);
@@ -505,7 +505,6 @@ struct App {
     last_dummy: Option<Instant>,
     hud: hud::Settings,
     pause: pause::Panel,
-    control_panel: controls::Panel,
     held_settings: Vec<settings_bind::Setting>,
     diagnostics: diagnostics::Overlay,
     controls: Controls,
@@ -592,7 +591,6 @@ impl App {
             last_dummy: None,
             pause: Default::default(),
             hud: hud::Settings::default(),
-            control_panel: Default::default(),
             held_settings: Vec::new(),
             diagnostics: Default::default(),
             controls: Controls::default(),
@@ -658,6 +656,7 @@ impl App {
         self.connection_prompt = None;
         self.stop_active_video();
         self.keys.confirmation = None;
+        self.keys.binding = None;
         self.navigation = Default::default();
         self.demo_panel = Default::default();
         self.keys.game_menu = false;

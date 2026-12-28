@@ -1450,12 +1450,12 @@ mod tests {
         assert!(a.keys.game_menu);
         a.pause_action(MenuAction::Settings, false)?;
         assert!(a.start_settings && a.keys.game_menu);
-        a.edit_binding(Some(0), None);
-        assert!(a.keys.bind_open);
+        a.edit_binding(0, None);
+        assert!(a.keys.binding.is_some());
         a.keys.press(KeyCode::Escape, false, None);
         a.controls_input();
         a.pause_input();
-        assert!(!a.keys.bind_open && a.start_settings && a.keys.game_menu);
+        assert!(a.keys.binding.is_none() && a.start_settings && a.keys.game_menu);
         a.close_settings();
         assert!(a.keys.game_menu);
         a.keys.press(KeyCode::Escape, false, None);

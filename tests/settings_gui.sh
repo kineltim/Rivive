@@ -171,13 +171,13 @@ tab 5; snap controls
 number 198 133 3; snap precise
 click 340 686; snap binds
 xdotool key Escape; sleep .38
-click 232 686; press b; snap conflict
-press Return; snap bound
-click 232 686; xdotool key Escape; sleep .38
+click 232 686; press b; snap bound
+# Adding a slot reveals the last binding. Reopen the tab at its initial offset.
+tab 5
 # Collapse Movement and Weapon to expose the Spectator controls.
 click 480 646; click 480 707
 press Page_Down
-click 80 456; snap spectatorcontrols
+click 80 516; snap spectatorcontrols
 tab 6; snap graphics
 # An oversized preset must not expand the window beyond the virtual desktop.
 click 815 120

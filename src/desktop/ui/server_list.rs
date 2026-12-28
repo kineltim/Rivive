@@ -546,7 +546,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         .into_iter()
         .enumerate()
         {
-            if i == 1 && !ranks {
+            if !b.groups.ranks_available || i == 1 && !ranks {
                 break;
             }
             let rect = Rect::new(x, y - 9. + i as f32 * 21.6, 232., 18.);
@@ -584,9 +584,15 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 return true;
             }
         }
-        let top = y + if ranks { 39.6 } else { 18. };
+        let top = y + if !b.groups.ranks_available {
+            -3.6
+        } else if ranks {
+            39.6
+        } else {
+            18.
+        };
         let col = if b.groups.show_types { 2 } else { 1 };
-        if !b.groups.rows[col].is_empty()
+        if b.groups.filters_available
             && communities::compact(
                 renderer,
                 app,

@@ -76,9 +76,12 @@ if test "$MANUAL_ADDRESS" = 1; then
     menu_click 300 759
     press ctrl+a
     xdotool type --delay 50 -- "tw-0.7+udp://127.0.0.1:$port"
+    # Give the address edit a frame before Ctrl+F changes the active field.
+    sleep .32
     press ctrl+f
     press ctrl+a
     xdotool type --delay 50 -- "NoMatchesRivive"
+    sleep .32
     press ctrl+r
     sleep 1.5
     press F1

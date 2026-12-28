@@ -18,6 +18,9 @@ printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 mkdir -p cfg/rivive/presets data/ddnet
 cat >data/ddnet/settings_ddnet.cfg <<'PROFILE'
 bind shift+ctrl+j "+jump"
+bind j "+show_chat; chat all /c "
+bind l "+show_chat; chat all /"
+bind w "+toggle cl_dummy_hammer 1 0"
 bind a "kill"
 cl_assets_entities "comfort"
 cl_asset_game "game_06"
@@ -85,6 +88,9 @@ p=json.load(open("cfg/rivive/settings.json"))
 assert os.stat("cfg/rivive/settings.json").st_mode & 0o077 == 0
 assert p["cl_assets_entities"]=="comfort" and p["cl_asset_game"]=="game_06"
 assert p["binds"]["shift+ctrl+j"]=="+jump" and "a" not in p["binds"]
+assert p["binds"]["j"] == "+show_chat; chat all /c "
+assert p["binds"]["l"] == "+show_chat; chat all /"
+assert "w" not in p["binds"]
 assert p["cl_timeout_seed"] == "testprofile"
 assert p["cl_dummy_restore_weapon"]==0 and p["cl_dummy_resetonswitch"]==2
 assert (p["snd_volume"],p["snd_chat_volume"],p["snd_game_volume"])==(30,41,24)
@@ -117,6 +123,7 @@ assert hud_width(a)>1.2*hud_width(b)
 assert ImageStat.Stat(ImageChops.difference(a,b).convert("L")).mean[0]>8
 FRAME
 press F1
+console 'binds_sync_ddnet replace'
 console dummy_connect
 sleep 1.8
 console 'cl_dummy 1; reset cl_dummy'
@@ -151,6 +158,9 @@ assert "inp_mousesens  99999" in last
 for key in ("cl_dummy","cl_dummy_hammer","cl_dummy_copy_moves"):
     assert f"{key}  1" in last and f"{key}  0" in last
 p=json.load(open("cfg/rivive/settings.json"))
+assert p["binds"]["w"] == "+toggle cl_dummy_hammer 1 0"
+assert p["binds"]["j"] == "+show_chat; chat all /c "
+assert p["binds"]["l"] == "+show_chat; chat all /"
 assert p["cl_timeout_seed"] == "testprofile"
 assert p["ui_color"] == 0xe4a046ae and p["ui_close_window_after_changing_setting"] == 0
 assert p["sensitivity"]==999.99, p["sensitivity"]

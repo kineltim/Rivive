@@ -136,20 +136,59 @@ impl Local {
 pub(super) struct MenuServer {
     server: Local,
     ready: bool,
-    pub joining: bool,
+}
+impl MenuServer {
+    fn poll(&mut self) -> Result<()> {
+        ensure!(
+            self.server.child.as_mut().unwrap().try_wait()?.is_none(),
+            "local server exited"
+        );
+        if !self.ready {
+            match self.server.ready.try_recv() {
+                Ok(true) => self.ready = true,
+                Err(mpsc::TryRecvError::Empty) => (),
+                _ => bail!("local server did not start"),
+            }
+        }
+        Ok(())
+    }
 }
 impl App {
     pub(super) fn join_menu_server(&mut self) {
-        if self.menu_server.is_some() {
-            self.browser.refresh();
-        } else if let Err(e) = self.toggle_menu_server() {
-            self.browser.status = e.to_string();
+        if self.menu_server.is_none()
+            && let Err(e) = self.toggle_menu_server()
+        {
+            self.local_start_error(e);
             return;
         }
+        // The dialog owns the intent to join. Disconnecting or redirecting
+        // clears it, even if the child reports readiness much later.
+        self.confirm_switch(confirmation::Request::StartingLocal);
+    }
+
+    pub(super) fn finish_menu_join(&mut self) {
+        let Some(host) = &self.menu_server else {
+            return;
+        };
+        if self.pending.is_some() {
+            return;
+        }
+        if !host.ready {
+            self.keys.confirmation = Some(confirmation::Request::StartingLocal);
+            return;
+        }
+        let address = host.server.peer.to_string();
         if self.client.is_some() {
             self.disconnect();
         }
-        self.menu_server.as_mut().unwrap().joining = true;
+        self.config.password.clear();
+        self.join_from_browser(address, false);
+    }
+
+    fn local_start_error(&mut self, e: anyhow::Error) {
+        self.error = e.to_string();
+        self.console.error(self.error.clone());
+        self.confirm_switch(confirmation::Request::LocalFailed);
     }
 
     pub(super) fn toggle_menu_server(&mut self) -> Result<()> {
@@ -158,33 +197,22 @@ impl App {
             self.menu_server = Some(MenuServer {
                 server: Local::tutorial(self.config.maps.as_deref())?,
                 ready: false,
-                joining: false,
             });
         }
         Ok(())
     }
 
-    pub(super) fn poll_menu_server(&mut self) -> Result<()> {
-        let Some(host) = &mut self.menu_server else {
-            return Ok(());
-        };
-        ensure!(
-            host.server.child.as_mut().unwrap().try_wait()?.is_none(),
-            "local server exited"
-        );
-        if !host.ready {
-            match host.server.ready.try_recv() {
-                Ok(true) => host.ready = true,
-                Err(mpsc::TryRecvError::Empty) => return Ok(()),
-                _ => bail!("local server did not start"),
+    pub(super) fn poll_menu_server(&mut self) {
+        if let Some(host) = &mut self.menu_server
+            && let Err(e) = host.poll()
+        {
+            self.menu_server = None;
+            if self.keys.confirmation == Some(confirmation::Request::StartingLocal) {
+                self.local_start_error(e);
+            } else {
+                self.error = e.to_string();
             }
         }
-        if std::mem::take(&mut host.joining) && self.client.is_none() && self.pending.is_none() {
-            let address = host.server.peer.to_string();
-            self.config.password.clear();
-            self.join_from_browser(address, false);
-        }
-        Ok(())
     }
 
     pub(super) fn test_map(&mut self) -> Result<()> {
@@ -242,6 +270,66 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "requires DDNET_SERVER, Tutorial.map and loopback UDP"]
+    fn menu_server_wait_keeps_the_session_until_ready() -> Result<()> {
+        use confirmation::Request;
+        let (_server, addr) = crate::test_server::start_with(&[])?;
+        let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+        app.keys.focused = true;
+        app.command(&format!("connect {addr}"))?;
+        let start = Instant::now();
+        while app.active_client().state() != State::Online {
+            ensure!(start.elapsed() < Duration::from_secs(10), "join timeout");
+            app.update_network(None)?;
+            thread::sleep(Duration::from_millis(5));
+        }
+        let port = app.active_client().local_port().unwrap();
+        app.config.password = "original".into();
+        let begin = |app: &mut App| {
+            app.confirm_switch(Request::LocalServer);
+            app.keys.press(KeyCode::Enter, false, None);
+            assert!(!app.confirm_input());
+            assert_eq!(app.keys.confirmation, Some(Request::StartingLocal));
+            let (tx, rx) = mpsc::channel();
+            app.menu_server.as_mut().unwrap().server.ready = rx;
+            app.poll_menu_server();
+            app.confirm_input();
+            assert_eq!(app.active_client().local_port(), Some(port));
+            tx
+        };
+        let failed = begin(&mut app);
+        failed.send(false)?;
+        app.poll_menu_server();
+        assert!(app.menu_server.is_none());
+        assert_eq!(app.keys.confirmation, Some(Request::LocalFailed));
+        assert_eq!(app.active_client().local_port(), Some(port));
+        assert_eq!(app.config.password, "original");
+        app.keys.press(KeyCode::Enter, false, None);
+        app.confirm_input();
+
+        // Even when readiness and Escape coincide, cancellation wins.
+        let ready = begin(&mut app);
+        ready.send(true)?;
+        app.keys.press(KeyCode::Escape, false, None);
+        app.poll_menu_server();
+        app.confirm_input();
+        app.poll_menu_server();
+        app.confirm_input();
+        assert!(app.keys.confirmation.is_none());
+        assert_eq!(app.active_client().local_port(), Some(port));
+        assert_eq!(app.config.password, "original");
+
+        app.toggle_menu_server()?;
+        let stale = begin(&mut app);
+        app.disconnect();
+        stale.send(true)?;
+        app.poll_menu_server();
+        app.confirm_input();
+        assert!(app.client.is_none());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER, Tutorial.map and loopback UDP"]
     fn menu_server_survives_disconnect_until_stopped() -> Result<()> {
         let mut app = App::new(
             vec2(1280., 800.),
@@ -256,13 +344,14 @@ mod tests {
         let dir = app.menu_server.as_ref().unwrap().server.dir.clone();
         app.browser.set_page(7, false);
         for _ in 0..2 {
-            app.poll_menu_server()?;
+            app.poll_menu_server();
             assert!(app.client.is_none());
             app.join_menu_server();
             assert_eq!(app.menu_server.as_ref().unwrap().server.dir, dir);
             let start = Instant::now();
             loop {
-                app.poll_menu_server()?;
+                app.poll_menu_server();
+                app.confirm_input();
                 if let Some(c) = &mut app.client {
                     c.update(&Input::default())?;
                     if c.state() == State::Online {

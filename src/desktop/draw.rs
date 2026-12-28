@@ -877,9 +877,6 @@ impl Renderer {
         } else {
             app.hud.cl_showhud != 0
         };
-        if app.keys.bind_open && app.reports.drawing.is_none() {
-            return;
-        }
         if visible {
             self.indicators(app, c, s, now);
         }

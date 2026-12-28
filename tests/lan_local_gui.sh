@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start Tutorial from the empty LAN page, disconnect and rejoin the same server.
-# Usage: tests/lan_local_gui.sh [binary] [screenshot-prefix]
+# Usage: [LAN_FAILURE=1] tests/lan_local_gui.sh [binary] [screenshot-prefix]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 binary=$(realpath "${1:-./rivive}")
@@ -33,12 +33,28 @@ timeout -k 3s 75s "${network[@]}" xvfb-run -n "${XVFB_SERVER:-317}" \
 # Some xvfb-run versions still run the command if the display was occupied.
 pgrep -P "$PPID" -x Xvfb >/dev/null
 source "$gui_ready"
-setsid "$1" --mute --bindaddr 127.0.0.1 --no-cache --no-http >game.log 2>&1 &
+args=()
+if [[ ${LAN_FAILURE:-0} == 1 ]]; then
+    # Stay on an independent server outside the discovery port range.
+    port=$(python3 -c 'import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+    printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
+    "$DDNET_SERVER" 'sv_register 0' 'bindaddr 127.0.0.1' "sv_port $port" 'sv_map Tutorial' 'sv_motd ""' >server.log 2>&1 &
+    original=$!
+    mkdir maps
+    cp "$(dirname "$DDNET_SERVER")/data/maps/Tutorial.map" maps/
+    args=("127.0.0.1:$port" --maps "$PWD/maps")
+    export DDNET_SERVER="$PWD/failing-server"
+    printf '#!/bin/sh\nsleep 2\nexit 1\n' >"$DDNET_SERVER"
+    chmod +x "$DDNET_SERVER"
+    sleep 1
+fi
+setsid "$1" "${args[@]}" --mute --bindaddr 127.0.0.1 --no-cache --no-http >game.log 2>&1 &
 game=$!
 cleanup() {
     # On failure the client may still own a DDNet-Server child.
     kill -- "-$game" 2>/dev/null || true
     wait "$game" 2>/dev/null || true
+    if [[ -n ${original:-} ]]; then kill "$original" 2>/dev/null || true; fi
     tail -30 game.log >&2
 }
 trap cleanup EXIT
@@ -84,6 +100,53 @@ join() {
 }
 
 sleep 1
+if [[ ${LAN_FAILURE:-0} == 1 ]]; then
+    sleep 2
+    press F1
+    status_dump
+    grep -F "Online   127.0.0.1:$port   Tutorial" status.txt
+    client_port=$(awk '/^UDP main / {print $3}' status.txt)
+    test -n "$client_port"
+    for mode in cancelled exited no-map missing; do
+        press F1
+        press Escape
+        menu_click 470 29
+        menu_click 160 60
+        sleep 1.4
+        menu_click 500 416
+        press Return
+        if [[ $mode == cancelled ]]; then
+            snap starting
+            press Escape
+            sleep 2.2
+            snap "$mode"
+        else
+            case "$mode" in
+                exited)
+                    sleep 2.2
+                    grep -F 'local server exited' game.log
+                    rm maps/Tutorial.map ;;
+                no-map)
+                    grep -F 'Tutorial.map not found' game.log
+                    rm ./failing-server ;;
+                missing) grep -F 'No such file or directory' game.log ;;
+            esac
+            snap "$mode"
+            press Return
+        fi
+        press Escape
+        press F1
+        status_dump
+        grep -F "Online   127.0.0.1:$port   Tutorial" status.txt
+        test "$(awk '/^UDP main / {print $3}' status.txt)" = "$client_port"
+    done
+    console exit
+    wait "$game"
+    kill "$original"
+    wait "$original" || true
+    trap - EXIT
+    exit
+fi
 join start
 first=$endpoint
 server=$(pgrep -P "$game" -x DDNet-Server)

@@ -53,7 +53,7 @@ impl State {
             return;
         }
         self.held ^= mask;
-        if self.menu && !keys.bind_open {
+        if self.menu && keys.binding.is_none() {
             keys.pad_menu(button, down);
             if down {
                 return;
@@ -402,8 +402,10 @@ mod tests {
         assert!(!k.clicked() && k.left_down());
         state.edge(k, 0, false);
         assert!(!k.left_down());
-        k.bind_open = true;
+        k.binding = Some(Default::default());
         state.edge(k, 5, true);
+        assert!(k.captured.is_none());
+        state.edge(k, 5, false);
         assert_eq!(k.captured, Some((Button::Pad(5), 0)));
         let mut data = serde_json::json!({});
         k.camera.save(&mut data);

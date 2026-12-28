@@ -490,10 +490,8 @@ impl Renderer {
             if let Err(e) = app.toggle_menu_server() {
                 app.error = e.to_string();
             }
-        } else if (clicked == Some(6) || shortcut(KeyCode::KeyJ))
-            && let Some(host) = &mut app.menu_server
-        {
-            host.joining = true;
+        } else if (clicked == Some(6) || shortcut(KeyCode::KeyJ)) && app.menu_server.is_some() {
+            app.join_menu_server();
         }
         if !app.error.is_empty() {
             let msg = fit(c, &app.error, 915., 17);
@@ -562,7 +560,7 @@ impl Renderer {
         }
         self.menu_camera.advance(app);
         self.backdrop(&app.hud);
-        if app.keys.overlay_open() {
+        if app.keys.confirmation.is_some() || app.keys.console_open || app.keys.game_menu {
             if app.keys.console_open
                 && !app.browsing
                 && !app.start_settings
@@ -578,7 +576,7 @@ impl Renderer {
         let mouse = self.canvas.menu_layout(app.keys.cursor);
         let canvas = &self.canvas;
         let tr = language(app.locale);
-        if app.local.is_some() || app.menu_server.as_ref().is_some_and(|s| s.joining) {
+        if app.local.is_some() {
             dialog::frame(
                 canvas,
                 tr("Starting local server", "Запуск локального сервера"),
@@ -589,9 +587,6 @@ impl Renderer {
                 || app.keys.pressed(KeyCode::Escape)
             {
                 app.local = None;
-                if let Some(host) = &mut app.menu_server {
-                    host.joining = false;
-                }
                 app.keys.reset();
             }
             return true;

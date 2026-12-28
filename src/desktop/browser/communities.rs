@@ -16,18 +16,14 @@ fn valid(s: &str) -> bool {
 #[derive(Debug)]
 pub struct Tag {
     pub id: String,
-    pub name: String,
     pub region: String,
-    pub flag: i32,
     pub kind: String,
 }
 impl Default for Tag {
     fn default() -> Self {
         Self {
             id: "none".into(),
-            name: "None".into(),
             region: "none".into(),
-            flag: -1,
             kind: "None".into(),
         }
     }
@@ -38,9 +34,21 @@ struct Directory {
     icons: Vec<icons::Spec>,
     location: Location,
     servers: BTreeMap<SocketAddr, Arc<Tag>>,
-    names: BTreeMap<String, String>,
+    communities: Vec<Community>,
+}
+#[derive(Default)]
+struct Community {
+    id: String,
+    name: String,
+    ranks: bool,
+    countries: Vec<(String, i32)>,
+    types: Vec<String>,
 }
 impl Directory {
+    fn community(&self, id: &str) -> Option<&Community> {
+        self.communities.iter().find(|c| c.id == id)
+    }
+
     fn parse(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() as u64 <= LIMIT, "community directory too large");
         let root: Value = serde_json::from_slice(bytes)?;
@@ -65,7 +73,7 @@ impl Directory {
                 continue;
             };
             let name = clean(&c["name"]);
-            if name.is_empty() || dir.names.contains_key(id) {
+            if name.is_empty() || dir.community(id).is_some() {
                 continue;
             }
             let rows = c["servers"]
@@ -77,6 +85,13 @@ impl Directory {
                     _ => None,
                 });
             let Some(rows) = rows else { continue };
+            let mut community = Community {
+                id: id.into(),
+                name,
+                ranks: c["has_finishes"] == true,
+                ..Default::default()
+            };
+            let mut seen_types = BTreeSet::new();
             for row in rows {
                 let Some(region) = row["name"].as_str().filter(|s| valid(s)) else {
                     continue;
@@ -87,18 +102,20 @@ impl Directory {
                 let Some(types) = row["servers"].as_object() else {
                     continue;
                 };
+                community.countries.push((region.into(), flag as i32));
                 for (kind, addresses) in types {
                     if !valid(kind) {
                         continue;
                     }
-                    let Some(addrs) = addresses.as_array() else {
+                    let Some(addrs) = addresses.as_array().filter(|a| !a.is_empty()) else {
                         continue;
                     };
+                    if seen_types.insert(kind) {
+                        community.types.push(kind.clone());
+                    }
                     let tag = Arc::new(Tag {
                         id: id.into(),
-                        name: name.clone(),
                         region: region.into(),
-                        flag: flag as i32,
                         kind: kind.clone(),
                     });
                     for peer in addrs
@@ -117,9 +134,17 @@ impl Directory {
             {
                 dir.icons.push(icon);
             }
-            dir.names.insert(id.into(), name);
+            dir.communities.push(community);
         }
         ensure!(!dir.servers.is_empty(), "no community servers");
+        let none = Tag::default();
+        dir.communities.push(Community {
+            id: none.id,
+            name: "None".into(),
+            countries: vec![(none.region, -1)],
+            types: vec![none.kind],
+            ranks: false,
+        });
         Ok(dir)
     }
     fn fetch(cache: Option<&Path>) -> Result<Self> {
@@ -175,6 +200,8 @@ pub struct Groups {
     pub active: Option<String>,
     pub inline_offsets: [Region; 3],
     pub show_types: bool,
+    pub ranks_available: bool,
+    pub filters_available: bool,
     pub rows: [Vec<Row>; 3],
     masked: [BTreeSet<String>; 2],
 }
@@ -183,7 +210,6 @@ pub struct Row {
     pub key: String,
     pub label: String,
     pub flag: Option<i32>,
-    pub count: usize,
     pub players: usize,
 }
 impl Groups {
@@ -210,9 +236,8 @@ impl Groups {
     }
     pub fn name(&self, id: &str) -> String {
         self.directory
-            .names
-            .get(id)
-            .cloned()
+            .community(id)
+            .map(|c| c.name.clone())
             .unwrap_or_else(|| id.into())
     }
     pub fn refresh(&mut self) {
@@ -247,7 +272,7 @@ impl Groups {
             if self
                 .active
                 .as_ref()
-                .is_some_and(|id| !self.directory.names.contains_key(id) && id != "none")
+                .is_some_and(|id| self.directory.community(id).is_none())
             {
                 self.active = None;
             }
@@ -435,42 +460,52 @@ impl Groups {
     }
     // Counts and selectable values are recalculated on changes, never in the draw loop.
     pub fn recount(&mut self, entries: &[Entry]) {
-        let mut columns: [BTreeMap<&str, Row>; 3] = Default::default();
-        // The community directory may be ready before the master list.
-        // Let the player configure filters while the list is still loading.
-        let fallback = self
-            .directory
-            .servers
-            .values()
-            .filter(|_| entries.is_empty());
-        for t in entries.iter().map(|e| &e.group).chain(fallback) {
-            for (i, key) in [t.id.as_str(), t.region.as_str(), t.kind.as_str()]
-                .into_iter()
-                .enumerate()
-            {
-                if i != 0 && !self.selected(&t.id) {
-                    break;
-                }
-                columns[i]
-                    .entry(key)
-                    .or_insert_with(|| Row {
-                        key: key.into(),
-                        label: if i == 0 { t.name.clone() } else { key.into() },
-                        flag: (i == 1).then_some(t.flag),
-                        count: 0,
-                        players: 0,
-                    })
-                    .count += 1;
-            }
-        }
+        let mut totals = BTreeMap::new();
         for entry in entries {
-            if let Some(row) = columns[0].get_mut(entry.group.id.as_str()) {
-                row.players += entry.players;
+            *totals.entry(entry.group.id.as_str()).or_insert(0) += entry.players;
+        }
+        // CCommunityCache visits selected communities in player order and
+        // keeps the directory order within each, including offline regions.
+        let mut communities: Vec<_> = self.directory.communities.iter().collect();
+        let players = |c: &Community| totals.get(c.id.as_str()).copied().unwrap_or_default();
+        communities.sort_by_key(|c| std::cmp::Reverse(players(c)));
+        self.rows = Default::default();
+        self.ranks_available = false;
+        self.filters_available = false;
+        let mut countries = BTreeSet::new();
+        let mut types = BTreeSet::new();
+        for community in communities {
+            self.rows[0].push(Row {
+                key: community.id.clone(),
+                label: community.name.clone(),
+                players: players(community),
+                flag: None,
+            });
+            if !self.selected(&community.id) {
+                continue;
+            }
+            self.ranks_available |= community.ranks;
+            self.filters_available |= community.id != "none";
+            for country in &community.countries {
+                if countries.insert(country) {
+                    self.rows[1].push(Row {
+                        key: country.0.clone(),
+                        label: country.0.clone(),
+                        flag: Some(country.1),
+                        ..Default::default()
+                    });
+                }
+            }
+            for kind in &community.types {
+                if types.insert(kind) {
+                    self.rows[2].push(Row {
+                        key: kind.clone(),
+                        label: kind.clone(),
+                        ..Default::default()
+                    });
+                }
             }
         }
-        self.rows = columns.map(|m| m.into_values().collect());
-        self.rows[0]
-            .sort_by_key(|row| (std::cmp::Reverse(row.players), std::cmp::Reverse(row.count)));
         for i in 0..2 {
             let map = if i == 0 { &self.regions } else { &self.types };
             let mask = &mut self.masked[i];
@@ -484,7 +519,7 @@ impl Groups {
                     }
                 }
                 // Selecting every exclusion is equivalent to clearing this column in DDNet.
-                if mask.len() == self.rows[i + 1].len() {
+                if self.rows[i + 1].iter().all(|row| mask.contains(&row.key)) {
                     mask.clear();
                 }
             }
@@ -516,7 +551,7 @@ mod tests {
             "map-download-url":"https://mirror.ddnet.org/maps",
             "news":"New maps",
             "communities":[
-                {"id":"ddnet","name":"Network"},
+                {"id":"ddnet","name":"Network","has_finishes":true},
                 {"id":"kog","name":"King of Gores"},
                 {"id":"another","name":"Private Club","icon":{"servers":[
                     {"name":"RUS","flagId":643,"servers":{"Trick Map":["127.0.0.4:8303","bogus"]}}]}},
@@ -525,7 +560,7 @@ mod tests {
                 {"id":"broken","name":"Serverless"}
             ],
             "servers":[
-                {"name":"RUS","flagId":643,"servers":{"Race":["127.0.0.1:8303"]}},
+                {"name":"RUS","flagId":643,"servers":{"Race":["127.0.0.1:8303"],"Empty":[],"Block":["127.0.0.8:8303"]}},
                 {"name":"EUR","flagId":901,"servers":{"Test":["127.0.0.2:8303"]}}
             ],
             "servers-kog":[{"name":"EUR","flagId":901,"servers":{"Gores":["127.0.0.3:8303"]}}]
@@ -548,6 +583,28 @@ mod tests {
         b.search();
         b
     }
+    #[test]
+    fn country_and_type_filters_follow_selected_directories_even_before_refresh() {
+        let mut b = sample();
+        let keys = |rows: &[Row]| rows.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        b.entries.clear();
+        b.search();
+        assert_eq!(keys(&b.groups.rows[1]), ["RUS", "EUR", "DEU", "none"]);
+        assert_eq!(
+            keys(&b.groups.rows[2]),
+            ["Race", "Block", "Test", "Gores", "Trick Map", "DM", "None"]
+        );
+        assert!(b.groups.ranks_available && b.groups.filters_available);
+        b.groups.active = Some("kog".into());
+        b.search();
+        assert_eq!(keys(&b.groups.rows[1]), ["EUR"]);
+        assert_eq!(keys(&b.groups.rows[2]), ["Gores"]);
+        assert!(!b.groups.ranks_available && b.groups.filters_available);
+        b.groups.active = Some("none".into());
+        b.search();
+        assert!(!b.groups.ranks_available && !b.groups.filters_available);
+    }
+
     #[test]
     fn reset_keeps_the_community_tab_and_other_tabs_filters() {
         let mut b = sample();
@@ -638,9 +695,9 @@ mod tests {
         let mut b = sample();
         let ids: Vec<_> = b.entries.iter().map(|e| e.group.id.as_str()).collect();
         assert_eq!(ids, ["ddnet", "ddnet", "kog", "another", "modern", "none"]);
-        assert_eq!(b.groups.rows[0][0].count, 2);
+        assert_eq!(b.groups.rows[0][0].key, "ddnet");
         let group = &b.entries[3].group;
-        assert_eq!(group.name, "Private Club");
+        assert_eq!(b.groups.name(&group.id), "Private Club");
         assert_eq!(group.region, "RUS");
         assert_eq!(group.kind, "Trick Map");
         b.groups
@@ -679,6 +736,11 @@ mod tests {
         b.search();
         assert_eq!(b.filtered, [0]);
         b.groups.filter_click(2, "Race", MouseButton::Right);
+        b.search();
+        // Block remains selectable even without a live server. Excluding
+        // that last type clears all the exclusions for this community.
+        assert!(b.filtered.is_empty());
+        b.groups.filter_click(2, "Block", MouseButton::Right);
         b.search();
         assert_eq!(b.filtered, [0, 1]);
         b.groups.filter_click(1, "EUR", MouseButton::Left);
@@ -759,7 +821,7 @@ mod tests {
             "{} DDNet servers among {} compatible servers, {} communities",
             b.filtered.len(),
             b.entries.len(),
-            b.groups.directory.names.len()
+            b.groups.directory.communities.len()
         );
         assert!(b.filtered.iter().all(|&i| b.entries[i].group.id == "ddnet"));
         Ok(())

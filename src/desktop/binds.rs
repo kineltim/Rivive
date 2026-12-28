@@ -2,7 +2,7 @@
 use super::settings_bind::Setting as ConfigSetting;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use std::{collections::HashMap, env, fs, io::Read, path::PathBuf};
+use std::{borrow::Cow, collections::HashMap, env, fs, io::Read, path::PathBuf};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -261,7 +261,7 @@ pub enum Action {
     SensDown,
     Setting(ConfigSetting),
     Say(String, bool),
-    ChatDraft(String, bool),
+    ChatDraft(Cow<'static, str>, bool),
     ShowChat,
     Echo(String),
     ClearChat,
@@ -279,7 +279,7 @@ const ACTIONS: &[(Action, &str, &[Button])] = &[
     (Fire, "+fire", &[Mouse(MouseButton::Left)]),
     (Preview, "+showhookcoll", &[Key(KeyS)]),
     (Emote, "+emote", &[Key(ShiftLeft), Key(KeyE)]),
-    (Statboard, "+statboard", &[Key(KeyI)]),
+    (Statboard, "+statboard", &[]),
     (Scoreboard, "+scoreboard", &[Key(Tab)]),
     (
         ScoreCursor,
@@ -293,7 +293,7 @@ const ACTIONS: &[(Action, &str, &[Button])] = &[
     (Weapon(5), "+weapon5", &[Key(Digit5)]),
     (Previous, "+prevweapon", &[WheelUp]),
     (Next, "+nextweapon", &[WheelDown]),
-    (Chat, "chat all", &[Key(KeyT), Key(Enter), Key(NumpadEnter)]),
+    (Chat, "chat all", &[Key(KeyT), Key(Enter)]),
     (TeamChat, "chat team", &[Key(KeyY)]),
     (ShowChat, "+show_chat", &[Key(KeyU)]),
     (ClearChat, "clear_chat", &[]),
@@ -308,8 +308,12 @@ const ACTIONS: &[(Action, &str, &[Button])] = &[
         "+spectate",
         &[Key(ShiftRight), Mouse(MouseButton::Middle)],
     ),
-    (SpecNext, "spectate_next", &[Key(ArrowRight)]),
-    (SpecPrevious, "spectate_previous", &[Key(ArrowLeft)]),
+    (SpecNext, "spectate_next", &[Key(ArrowRight), Key(Equal)]),
+    (
+        SpecPrevious,
+        "spectate_previous",
+        &[Key(ArrowLeft), Key(Minus)],
+    ),
     (SpecClosest, "spectate_closest", &[]),
     (SpecAuto, "spectate_multiview auto", &[]),
     (SpecLock, "spec_lock", &[Key(KeyF)]),
@@ -322,8 +326,8 @@ const ACTIONS: &[(Action, &str, &[Button])] = &[
     (Swap, "toggle cl_dummy 0 1", &[Key(KeyX)]),
     (Action::Copy, "toggle cl_dummy_copy_moves 0 1", &[Key(KeyC)]),
     (Hammer, "toggle cl_dummy_hammer 0 1", &[Key(KeyH)]),
-    (ZoomIn, "zoom+", &[Key(Equal), Key(NumpadAdd)]),
-    (ZoomOut, "zoom-", &[Key(Minus), Key(NumpadSubtract)]),
+    (ZoomIn, "zoom+", &[Key(NumpadAdd)]),
+    (ZoomOut, "zoom-", &[Key(NumpadSubtract)]),
     (ZoomReset, "zoom", &[Key(Digit0), Key(NumpadMultiply)]),
     (Mute, "mute", &[Key(KeyM)]),
     (Louder, "volume+", &[Key(Period)]),
@@ -348,8 +352,12 @@ pub(super) fn parse_team(arg: &str) -> Result<i32> {
 }
 
 impl Action {
+    pub(super) const CONVERSE: Self = ChatDraft(Cow::Borrowed("/c "), false);
+    pub(super) const CHAT_COMMAND: Self = ChatDraft(Cow::Borrowed("/"), false);
+
     pub(super) fn parse(command: &str) -> Result<Self> {
-        let cmd = unquote(command);
+        let raw = unquote_binding(command);
+        let cmd = raw.trim_end();
         if let Some((action, _, _)) = ACTIONS
             .iter()
             .find(|(_, name, _)| cmd.eq_ignore_ascii_case(name))
@@ -359,11 +367,21 @@ impl Action {
         if let Some(setting) = ConfigSetting::parse(cmd)? {
             return Ok(Setting(setting));
         }
-        for prefix in ["say ", "say_team ", "chat all ", "chat team ", "echo "] {
+        for (prefix, team) in [("chat all ", false), ("chat team ", true)] {
+            if let Some(arg) = raw.strip_prefix(prefix) {
+                // DDNet's unquoted `chat all /c ` includes a final space.
+                let text = if arg.trim_start().starts_with('"') {
+                    decode_argument(arg)
+                } else {
+                    arg.trim_start().to_owned()
+                };
+                return Ok(ChatDraft(valid_chat_text(text)?.into(), team));
+            }
+        }
+        for prefix in ["say ", "say_team ", "echo "] {
             if let Some(arg) = cmd.strip_prefix(prefix) {
                 let message = chat_text(arg)?;
                 return Ok(match prefix {
-                    "chat all " | "chat team " => ChatDraft(message, prefix == "chat team "),
                     "echo " => Echo(message),
                     _ => Say(message, prefix == "say_team "),
                 });
@@ -395,6 +413,18 @@ impl Action {
         }
         bail!("Unknown action '{cmd}'")
     }
+    fn opens_chat(&self) -> bool {
+        matches!(self, Chat | TeamChat | ChatDraft(..))
+    }
+
+    pub(super) fn binding_command(&self) -> String {
+        if self.opens_chat() {
+            format!("+show_chat; {}", self.command())
+        } else {
+            self.command()
+        }
+    }
+
     pub fn command(&self) -> String {
         if let Setting(setting) = self {
             return setting.command();
@@ -413,6 +443,9 @@ impl Action {
             Echo(text) => return format!("echo {}", quote(text)),
             Icon(id) => return format!("emote {id}"),
             SwitchTeam(id) => return format!("team {id}"),
+            ChatDraft(message, false) if self == &Self::CONVERSE || self == &Self::CHAT_COMMAND => {
+                return format!("chat all {message}");
+            }
             ChatDraft(message, team) => {
                 return format!(
                     "chat {} {}",
@@ -444,7 +477,9 @@ pub(super) fn decode_argument(arg: &str) -> String {
     out
 }
 pub fn chat_text(arg: &str) -> Result<String> {
-    let out = decode_argument(arg);
+    valid_chat_text(decode_argument(arg))
+}
+fn valid_chat_text(out: String) -> Result<String> {
     ensure!(
         !out.is_empty() && out.len() <= 255 && !out.chars().any(char::is_control),
         "Invalid chat message"
@@ -453,10 +488,14 @@ pub fn chat_text(arg: &str) -> Result<String> {
 }
 
 pub fn unquote(value: &str) -> &str {
+    unquote_binding(value.trim())
+}
+
+fn unquote_binding(value: &str) -> &str {
     let v = value.trim();
     v.strip_prefix('"')
         .and_then(|v| v.strip_suffix('"'))
-        .unwrap_or(v)
+        .unwrap_or_else(|| value.trim_start())
 }
 
 pub fn actions() -> impl Iterator<Item = &'static str> {
@@ -515,7 +554,7 @@ impl Chord {
 // Parse all actions before replacing a binding. Chat text inside quotes can
 // contain a semicolon, and loading an old single-action binding stays valid.
 fn sequence(line: &str) -> Result<Vec<Action>> {
-    let line = unquote(line);
+    let line = unquote_binding(line);
     ensure!(line.len() <= 1024, "binding too long");
     let mut actions = Vec::new();
     let mut quoted = false;
@@ -530,7 +569,7 @@ fn sequence(line: &str) -> Result<Vec<Action>> {
             '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
             ';' if !quoted => {
-                actions.push(Action::parse(line[start..i].trim())?);
+                actions.push(Action::parse(&line[start..i])?);
                 start = i + 1;
             }
             _ => {}
@@ -538,7 +577,7 @@ fn sequence(line: &str) -> Result<Vec<Action>> {
     }
     ensure!(!quoted, "missing closing quote");
     if !line[start..].trim().is_empty() {
-        actions.push(Action::parse(line[start..].trim())?);
+        actions.push(Action::parse(&line[start..])?);
     }
     ensure!(
         !actions.is_empty() && actions.len() <= 16,
@@ -552,6 +591,29 @@ fn commands(actions: &[Action]) -> String {
         .map(Action::command)
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+// DDNet lists "+show_chat; chat ..." as one shortcut. Keep both actions for
+// input dispatch, but move or delete them together in the controls editor.
+pub(super) fn assignment(actions: &[Action], action: &Action) -> Option<std::ops::Range<usize>> {
+    let mut start = 0;
+    while start < actions.len() {
+        let end = match &actions[start..] {
+            [ShowChat, next, ..] if next.opens_chat() => start + 2,
+            _ => start + 1,
+        };
+        if &actions[end - 1] == action {
+            return Some(start..end);
+        }
+        start = end;
+    }
+    None
+}
+
+fn remove_assignments(actions: &mut Vec<Action>, action: &Action) {
+    while let Some(range) = assignment(actions, action) {
+        actions.drain(range);
+    }
 }
 
 pub struct Bindings(HashMap<Chord, Vec<Action>>);
@@ -619,13 +681,16 @@ impl Default for Bindings {
         for (action, _, keys) in ACTIONS {
             for b in *keys {
                 // Arrow keys move the local tee in play and cycle targets in spec.
-                map.entry(Chord(*b, 0))
-                    .or_insert_with(Vec::new)
-                    .push(action.clone());
+                let actions = map.entry(Chord(*b, 0)).or_insert_with(Vec::new);
+                if action.opens_chat() {
+                    actions.push(ShowChat);
+                }
+                actions.push(action.clone());
             }
         }
         map.insert(Chord(Key(KeyQ), 0), vec![Say("/spec".into(), false)]);
-        map.insert(Chord(Key(Slash), 0), vec![ChatDraft("/".into(), false)]);
+        map.insert(Chord(Key(KeyI), 0), vec![ShowChat, Action::CONVERSE]);
+        map.insert(Chord(Key(Slash), 0), vec![ShowChat, Action::CHAT_COMMAND]);
         Self(map)
     }
 }
@@ -688,23 +753,17 @@ impl Bindings {
         let mut keys = self
             .0
             .iter()
-            .filter(|(_, a)| a.contains(action))
+            .filter(|(_, a)| assignment(a, action).is_some())
             .map(|(k, _)| k.name())
             .collect::<Vec<_>>();
         keys.sort();
         keys
     }
-    pub fn remove_action(&mut self, action: &Action) {
-        self.0.retain(|_, seq| {
-            seq.retain(|a| a != action);
-            !seq.is_empty()
-        });
-    }
     pub fn remove_assignment(&mut self, key: &str, action: &Action) {
         if let Ok(chord) = Chord::parse(key)
             && let Some(sequence) = self.0.get_mut(&chord)
         {
-            sequence.retain(|a| a != action);
+            remove_assignments(sequence, action);
             if sequence.is_empty() {
                 self.0.remove(&chord);
             }
@@ -737,7 +796,7 @@ impl Bindings {
     pub fn label(&self, action: Action, locale: crate::desktop::Locale) -> String {
         match KEYS
             .iter()
-            .find(|(_, key)| self.get(*key, 0).contains(&action))
+            .find(|(_, key)| assignment(self.get(*key, 0), &action).is_some())
             .map(|(name, _)| *name)
         {
             Some("mouse1") => if locale.is_russian() { "ЛКМ" } else { "LMB" }.into(),
@@ -748,7 +807,7 @@ impl Bindings {
             None => self
                 .0
                 .iter()
-                .filter(|(_, a)| a.contains(&action))
+                .filter(|(_, a)| assignment(a, &action).is_some())
                 .map(|(chord, _)| chord.name().to_ascii_uppercase())
                 .min()
                 .unwrap_or_else(|| "—".into()),
@@ -771,8 +830,22 @@ impl Bindings {
         list.sort();
         list.into_iter()
     }
+    // Profiles store only differences. Missing keys in a saved object still
+    // mean the original defaults; a new profile has no binds object at all.
+    fn apply_profile_defaults(&mut self) {
+        for key in [KeyT, Enter, NumpadEnter] {
+            self.0.insert(Chord(Key(key), 0), vec![Chat]);
+        }
+        self.0.insert(Chord(Key(KeyY), 0), vec![TeamChat]);
+        self.0.insert(Chord(Key(Minus), 0), vec![ZoomOut]);
+        self.0.insert(Chord(Key(KeyI), 0), vec![Statboard]);
+        self.0.insert(Chord(Key(Equal), 0), vec![ZoomIn]);
+        self.0
+            .insert(Chord(Key(Slash), 0), vec![Action::CHAT_COMMAND]);
+    }
     pub fn save(&self) -> Value {
-        let base = Self::default();
+        let mut base = Self::default();
+        base.apply_profile_defaults();
         let mut entries = serde_json::Map::new();
         for chord in self.0.keys().chain(base.0.keys()) {
             if base.0.get(chord) != self.0.get(chord) {
@@ -786,6 +859,7 @@ impl Bindings {
     }
     pub fn load(&mut self, data: &Value) {
         if let Some(map) = data.as_object() {
+            self.apply_profile_defaults();
             for (key, value) in map {
                 if let Some(command) = value.as_str() {
                     let _ = self.bind(key, command);
@@ -846,7 +920,7 @@ impl Bindings {
         if level < 1 {
             self.0
                 .entry(Chord(Key(Slash), 0))
-                .or_insert_with(|| vec![ShowChat, ChatDraft("/".into(), false)]);
+                .or_insert_with(|| vec![ShowChat, Action::CHAT_COMMAND]);
         }
         if level < 2 {
             let middle = self
@@ -863,6 +937,98 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_defaults_and_legacy_profile_deltas() {
+        let mut b = Bindings::default();
+        b.load(&Value::Null);
+        b.upgrade_race_binds(0);
+        assert_eq!(b.get(Key(KeyI), 0), &[ShowChat, Action::CONVERSE]);
+        assert_eq!(b.get(Key(Slash), 0), &[ShowChat, Action::CHAT_COMMAND]);
+        assert_eq!(b.assigned(&ShowChat), ["u"]);
+        assert!(b.assigned(&Statboard).is_empty());
+        assert_eq!(b.get(Key(Equal), 0), &[SpecNext]);
+        assert_eq!(b.get(Key(Minus), 0), &[SpecPrevious]);
+        assert_eq!(b.assigned(&Chat), ["return", "t"]);
+        assert_eq!(b.get(Key(Enter), 0), &[ShowChat, Chat]);
+        assert_eq!(b.get(Key(KeyY), 0), &[ShowChat, TeamChat]);
+        assert_eq!(b.assigned(&ZoomIn), ["kp_plus"]);
+        let saved = b.save();
+        assert_eq!(saved["i"], "+show_chat; chat all /c ");
+        assert_eq!(saved["slash"], "+show_chat; chat all /");
+        assert_eq!(saved["equals"], "spectate_next");
+        assert_eq!(saved["kp_enter"], "");
+        let mut restored = Bindings::default();
+        restored.load(&saved);
+        assert_eq!(restored.0, b.0);
+
+        let mut legacy = Bindings::default();
+        legacy.load(&serde_json::json!({}));
+        assert_eq!(legacy.get(Key(KeyI), 0), &[Statboard]);
+        assert_eq!(legacy.get(Key(Equal), 0), &[ZoomIn]);
+        assert_eq!(legacy.get(Key(Minus), 0), &[ZoomOut]);
+        assert_eq!(legacy.get(Key(NumpadEnter), 0), &[Chat]);
+        assert_eq!(legacy.get(Key(Slash), 0), &[Action::CHAT_COMMAND]);
+        assert_eq!(legacy.save(), serde_json::json!({}));
+        legacy.load(&serde_json::json!({"i": "+jump", "slash": "", "equals": "kill"}));
+        legacy.upgrade_race_binds(3);
+        assert_eq!(legacy.get(Key(KeyI), 0), &[Jump]);
+        assert_eq!(legacy.get(Key(Equal), 0), &[Kill]);
+        assert!(legacy.get(Key(Slash), 0).is_empty());
+        let mut restored = Bindings::default();
+        restored.load(&legacy.save());
+        assert_eq!(restored.0, legacy.0);
+    }
+
+    #[test]
+    fn ddnet_chat_shortcuts_keep_prefills_and_edit_as_pairs() -> Result<()> {
+        let mut b = Bindings::default();
+        b.clear();
+        let cfg = r#"bind i "+show_chat; chat all /c "
+bind slash "+show_chat; chat all /"
+bind t "+show_chat; chat all"
+bind y "+show_chat; chat team"
+bind u "+show_chat"
+bind j "+show_chat; chat all /w Blue "
+bind l "+show_chat; chat team \"/c \""
+bind ctrl+p "+jump; +show_chat; chat all \"/c \"; +hook"
+bind r "chat all \"/\"""#;
+        let report = b.import_ddnet(cfg, false, false);
+        assert_eq!(report.keys.len(), 9);
+        assert_eq!(b.assigned(&Action::CONVERSE), ["ctrl+p", "i"]);
+        assert_eq!(b.assigned(&Action::CHAT_COMMAND), ["r", "slash"]);
+        assert_eq!(b.assigned(&ShowChat), ["u"]);
+        assert_eq!(b.assigned(&Chat), ["t"]);
+        assert_eq!(b.assigned(&TeamChat), ["y"]);
+        for (key, action) in [(KeyT, Chat), (KeyY, TeamChat)] {
+            assert_eq!(sequence(&action.binding_command())?, b.get(Key(key), 0));
+        }
+        assert_eq!(
+            b.get(Key(KeyJ), 0),
+            &[ShowChat, ChatDraft("/w Blue ".into(), false)]
+        );
+        assert_eq!(
+            b.get(Key(KeyL), 0),
+            &[ShowChat, ChatDraft("/c ".into(), true)]
+        );
+        let mut restored = Bindings::default();
+        restored.load(&b.save());
+        assert_eq!(restored.0, b.0);
+        b.remove_assignment("u", &ShowChat);
+        assert!(b.get(Key(KeyU), 0).is_empty());
+        assert_eq!(b.get(Key(KeyI), 0), &[ShowChat, Action::CONVERSE]);
+        b.remove_assignment("ctrl+p", &Action::CONVERSE);
+        assert_eq!(b.get(Key(KeyP), 2), &[Jump, Hook]);
+        b.remove_assignment("slash", &Action::CHAT_COMMAND);
+        assert!(b.get(Key(Slash), 0).is_empty());
+        assert!(!b.get(Key(KeyR), 0).is_empty());
+        b.remove_assignment("r", &Action::CHAT_COMMAND);
+        assert!(b.get(Key(KeyR), 0).is_empty());
+        assert_eq!(b.get(Key(KeyJ), 0), restored.get(Key(KeyJ), 0));
+        assert_eq!(b.get(Key(KeyL), 0), restored.get(Key(KeyL), 0));
+        Ok(())
+    }
+
     #[test]
     fn race_bind_upgrade_keeps_custom_hammer_and_only_adds_missing_levels() -> Result<()> {
         let mut b = Bindings::default();
@@ -1016,7 +1182,19 @@ mod tests {
     fn overrides_round_trip_and_bad_entries_leave_defaults() -> Result<()> {
         let mut b = Bindings::default();
         assert_eq!(b.list().count(), b.0.len());
-        assert_eq!(b.save(), serde_json::json!({}));
+        assert_eq!(
+            b.save(),
+            serde_json::json!({
+                "t": "+show_chat; chat all",
+                "return": "+show_chat; chat all",
+                "kp_enter": "",
+                "y": "+show_chat; chat team",
+                "i": "+show_chat; chat all /c ",
+                "slash": "+show_chat; chat all /",
+                "equals": "spectate_next",
+                "minus": "spectate_previous"
+            })
+        );
         b.bind("space", "")?;
         b.bind("MOUSE4", "\"+jump\"")?;
         b.bind("r", "say_team Привет!")?;
