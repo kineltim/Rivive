@@ -1864,6 +1864,12 @@ mod tests {
         assert!(c.preinputs.share(100, 7, &shared));
         assert!(c.preinputs.get(101, 7).unwrap().hook);
         assert!(c.preinputs.previous_input(7).is_some());
+        for key in ["cl_antiping", "cl_antiping_players"] {
+            opts.set(key, 0)?;
+            c.set_prediction_options(opts);
+            assert!(c.preinputs.get(101, 7).unwrap().hook);
+            opts.set(key, 1)?;
+        }
         opts.set("cl_predict_dummy", 0)?;
         c.set_prediction_options(opts);
         assert!(c.preinputs.get(101, 7).is_none());

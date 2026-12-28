@@ -20,7 +20,6 @@ pub struct Tag {
     pub region: String,
     pub flag: i32,
     pub kind: String,
-    pub search: String,
 }
 impl Default for Tag {
     fn default() -> Self {
@@ -30,7 +29,6 @@ impl Default for Tag {
             region: "none".into(),
             flag: -1,
             kind: "None".into(),
-            search: String::new(),
         }
     }
 }
@@ -102,7 +100,6 @@ impl Directory {
                         region: region.into(),
                         flag: flag as i32,
                         kind: kind.clone(),
-                        search: format!("{id} {name} {region} {kind}").to_lowercase(),
                     });
                     for peer in addrs
                         .iter()
@@ -659,7 +656,7 @@ mod tests {
         b.entries[3].name = "DDNet Tutorial".into();
         b.entries[3].ping = Ping::Measured(0);
         b.entries[1].playing = (54, 64);
-        b.filter = "no matches".into();
+        b.filters.br_filter_string = "no matches".into();
         b.search();
         assert_eq!(b.tutorial().as_deref(), Some("127.0.0.2:8303"));
         b.entries[1].playing = (55, 64);
@@ -681,10 +678,15 @@ mod tests {
         let ids: Vec<_> = b.entries.iter().map(|e| e.group.id.as_str()).collect();
         assert_eq!(ids, ["ddnet", "ddnet", "kog", "another", "modern", "none"]);
         assert_eq!(b.groups.rows[0][0].count, 2);
-        b.filter = "club trick rus".into();
+        let group = &b.entries[3].group;
+        assert_eq!(group.name, "Private Club");
+        assert_eq!(group.region, "RUS");
+        assert_eq!(group.kind, "Trick Map");
+        b.groups
+            .filter_click(0, "another", winit::event::MouseButton::Left);
         b.search();
         assert_eq!(b.filtered, [3]);
-        b.filter.clear();
+        b.reset_filters();
         b.favorites_only = true;
         b.favorites
             .command("add_favorite", &["127.0.0.4".into()])

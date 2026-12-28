@@ -11,6 +11,14 @@ pub(super) struct Peer {
     pub hooked: i32,
 }
 impl Peer {
+    // DDNet CanKeepHook checks teams. Solo and hook restrictions affect
+    // acquisition and drag independently of an existing attachment.
+    pub(super) fn can_keep_hook(self, other: Self) -> bool {
+        self.team == other.team || (self.flags | other.flags) & SUPER != 0
+    }
+    fn can_pull(self, other: Self, tune: &Tuning) -> bool {
+        self.interacts(other) && tune.0[32] != 0. && self.flags & NO_HOOK == 0
+    }
     pub(super) fn interacts(self, other: Self) -> bool {
         self.id != other.id
             && ((self.flags | other.flags) & SUPER != 0
@@ -121,12 +129,12 @@ impl Body {
             if dist > 42. && tune.0[8] > 0. {
                 let drag = tune.0[10] * (dist / tune.0[8]);
                 let limit = tune.0[11];
-                if me.hooked == other.id && me.hookable(other, tune) {
+                if me.hooked == other.id && me.can_pull(other, tune) {
                     self.vx = saturated(self.vx, -drag * dx * 0.25, limit);
                     self.vy = saturated(self.vy, -drag * dy * 0.25, limit);
                     pull = Some((index, [drag * dx * 1.5, drag * dy * 1.5]));
                 }
-                if contacts.is_none() && other.hooked == me.id && other.hookable(me, tune) {
+                if contacts.is_none() && other.hooked == me.id && other.can_pull(me, tune) {
                     self.vx = saturated(self.vx, -drag * dx * 1.5, limit);
                     self.vy = saturated(self.vy, -drag * dy * 1.5, limit);
                 }

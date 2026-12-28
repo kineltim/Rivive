@@ -21,11 +21,23 @@ mod wardrobe;
 mod test_server;
 
 fn resolve(address: &str, bind: &rivive::UdpBinding) -> Result<SocketAddr> {
-    let s = address
-        .trim()
+    let address = address.trim();
+    let s = if let Some(url) = address
         .strip_prefix("tw-0.6+udp://")
-        .or_else(|| address.trim().strip_prefix("tw-0.7+udp://"))
-        .unwrap_or(address.trim());
+        .or_else(|| address.strip_prefix("tw-0.7+udp://"))
+    {
+        let authority = url.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority
+            .split_once('@')
+            .map_or(authority, |(_, host)| host);
+        ensure!(!host.is_empty() && !host.contains('@'), "invalid UDP URL");
+        host
+    } else {
+        address
+    };
+    if let Some(ip) = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return Ok(SocketAddr::new(IpAddr::V6(ip.parse()?), 8303));
+    }
     if let Ok(ip) = s.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, 8303));
     }
@@ -41,6 +53,23 @@ fn resolve(address: &str, bind: &rivive::UdpBinding) -> Result<SocketAddr> {
     } else {
         addrs.find(SocketAddr::is_ipv4).unwrap_or(first)
     })
+}
+#[test]
+fn udp_urls_resolve_only_the_host_and_port() -> Result<()> {
+    let bind = rivive::UdpBinding::new("", 0)?;
+    for (url, expected) in [
+        ("tw-0.6+udp://127.0.0.1:8304/", "127.0.0.1:8304"),
+        ("tw-0.7+udp://user@[::1]:8305/path?x=@#a", "[::1]:8305"),
+        ("tw-0.7+udp://[::1]#fragment", "[::1]:8303"),
+        ("tw-0.6+udp://127.0.0.1?x=1", "127.0.0.1:8303"),
+        ("127.0.0.1", "127.0.0.1:8303"),
+    ] {
+        assert_eq!(resolve(url, &bind)?, expected.parse::<SocketAddr>()?);
+    }
+    for bad in ["tw-0.7+udp:///empty", "tw-0.6+udp://a@b@127.0.0.1"] {
+        assert!(resolve(bad, &bind).is_err());
+    }
+    Ok(())
 }
 fn main() -> Result<()> {
     let mut config = Config {

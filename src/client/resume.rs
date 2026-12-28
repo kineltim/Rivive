@@ -20,13 +20,9 @@ impl RetryReason {
     pub(super) fn closed(reason: &str) -> anyhow::Error {
         let lower = reason.to_ascii_lowercase();
         let err = anyhow::anyhow!("server disconnected: {reason:?}");
-        if lower.contains("server is full")
-            || lower.contains("server full")
-            || lower.contains("reserved slot")
-            || lower.contains("only reserved")
-        {
+        if lower.contains("full") || lower.contains("reserved") {
             err.context(Self::Full)
-        } else if lower.starts_with("timeout") || lower.starts_with("too weak connection") {
+        } else if lower.contains("timeout") || lower.contains("too weak connection") {
             err.context(Self::Timeout)
         } else {
             err
@@ -232,6 +228,10 @@ mod tests {
         for (msg, reason) in [
             ("This server is full", Some(RetryReason::Full)),
             ("Only reserved slots left", Some(RetryReason::Full)),
+            ("Reserved", Some(RetryReason::Full)),
+            ("Queue FULL", Some(RetryReason::Full)),
+            ("Connection timeout", Some(RetryReason::Timeout)),
+            ("Network: Too weak connection", Some(RetryReason::Timeout)),
             ("Timeout", Some(RetryReason::Timeout)),
             (
                 "Too weak connection (not acked for 5 seconds)",

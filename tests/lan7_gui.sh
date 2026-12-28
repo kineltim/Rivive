@@ -67,6 +67,7 @@ console() { xdotool type --delay 30 -- "$1"; press Return; }
 sleep 1
 press F2
 sleep 1.4
+press ctrl+a
 xdotool type --delay 60 -- "RiviveLAN$port"
 press ctrl+p
 press F7
@@ -92,6 +93,7 @@ else
 fi
 console exit
 wait "$game"
+python3 -c 'import json, os; assert json.load(open("cfg/rivive/settings.json"))["br_filter_string"] == "RiviveLAN" + os.environ["port"]'
 grep -F "tw-0.7+udp://127.0.0.1:$port" "$XDG_CONFIG_HOME/rivive/settings.json" >/dev/null
 touch passed
 GUI

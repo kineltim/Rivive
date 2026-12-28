@@ -255,6 +255,16 @@ fn hook_hit(map: &Map, [x, y]: [f32; 2], [dx, dy]: [f32; 2]) -> Option<i32> {
 // choose a random teleporter exit instead of guessing its destination.
 const UNKNOWN_EXIT: i32 = -2;
 impl Hook {
+    fn aim_direction(input: Input) -> [f32; 2] {
+        let [x, y] = input.target.map(|v| v as f32);
+        let len = x.hypot(y);
+        if len > 0. {
+            [x / len, y / len]
+        } else {
+            [0., -1.]
+        }
+    }
+
     fn quantize(&mut self) {
         self.pos = self.pos.map(f32::round);
         self.dir = self.dir.map(|v| (v * 256.).round() / 256.);
@@ -281,13 +291,7 @@ impl Hook {
                 return (origin, false);
             }
             if self.state == IDLE {
-                let [x, y] = i.target.map(|v| v as f32);
-                let len = x.hypot(y);
-                self.dir = if len > 0. {
-                    [x / len, y / len]
-                } else {
-                    [0., -1.]
-                };
+                self.dir = Self::aim_direction(i);
                 self.pos = std::array::from_fn(|k| origin[k] + self.dir[k] * 42.);
                 self.player = -1;
                 self.state = FLYING;
@@ -359,6 +363,9 @@ impl Hook {
                 } else if let Some(dest) = exit
                     && self.state == FLYING
                 {
+                    if let Some(i) = input {
+                        self.dir = Self::aim_direction(i);
+                    }
                     self.pos = std::array::from_fn(|k| dest[k] + self.dir[k] * 42.);
                     self.base = Some(self.pos);
                     self.portal = Some([end.map(f32::round), dest]);
@@ -379,7 +386,7 @@ impl Hook {
             self.tick = self.tick.saturating_add(1);
             if let Some(peer) = peers
                 .iter()
-                .find(|p| p.id == self.player && me.hookable(**p, tune))
+                .find(|p| p.id == self.player && me.can_keep_hook(**p))
                 && self.tick <= 60
             {
                 self.pos = peer.pos;
@@ -801,6 +808,35 @@ mod race_tests {
         show_hook: false,
     };
     #[test]
+    fn attached_hook_survives_disabled_drag_but_not_a_team_change() {
+        for disable_by_flag in [false, true] {
+            let (map, mut tune, mut tee) = setup();
+            let mut peer = Peer {
+                id: 1,
+                pos: [155., 80.],
+                hooked: -1,
+                ..Default::default()
+            };
+            tee.step(&map, &tune, Some(AIM), &[peer]);
+            assert_eq!(tee.hook.player, peer.id);
+            assert!(tee.vx > 0.);
+            tee.vx = 0.;
+            if disable_by_flag {
+                tee.flags |= NO_HOOK;
+            } else {
+                tune.0[32] = 0.;
+            }
+            peer.pos[0] += 10.;
+            tee.step(&map, &tune, Some(AIM), &[peer]);
+            assert_eq!(tee.hook.player, peer.id);
+            assert_eq!(tee.hook.pos, peer.pos);
+            assert_eq!(tee.vx, 0.);
+            peer.team = 1;
+            tee.step(&map, &tune, Some(AIM), &[peer]);
+            assert_eq!(tee.hook.player, -1);
+        }
+    }
+    #[test]
     fn hook_finds_nearest_compatible_tee_and_releases() {
         let (map, mut tune, mut b) = setup();
         let other = Peer {
@@ -968,6 +1004,36 @@ mod race_tests {
         assert_eq!(b.direction, 0);
     }
 
+    #[test]
+    fn hook_portal_uses_aim_on_entry_tick() {
+        let (mut map, tune, mut tee) = setup();
+        map.tele = vec![[0, 0]; map.tiles.len()];
+        map.tele[2 * 24 + 6] = [2, 15];
+        map.tele[2 * 24 + 12] = [2, 27];
+        map.index_exits();
+        map.tiles[6 * 24 + 12] = 1;
+        map.tiles[2 * 24 + 15] = 1;
+
+        tee.step(&map, &tune, Some(AIM), &[]);
+        assert_eq!(tee.hook.pos, [170., 80.]);
+        assert_eq!(tee.hook.dir, [1., 0.]);
+
+        let down = Input {
+            target: [0, 100],
+            ..AIM
+        };
+        tee.step(&map, &tune, Some(down), &[]);
+        assert_eq!(tee.hook.portal, Some([[192., 80.], [400., 80.]]));
+        assert_eq!(tee.hook.state, FLYING);
+        assert_eq!(tee.hook.pos, [400., 122.]);
+        assert_eq!(tee.hook.base, Some(tee.hook.pos));
+        assert_eq!(tee.hook.dir, [0., 1.]);
+
+        tee.step(&map, &tune, Some(AIM), &[]);
+        assert_eq!(tee.hook.state, ATTACHED);
+        assert_eq!(tee.hook.pos, [400., 192.]);
+        assert_eq!(tee.hook.dir, [0., 1.]);
+    }
     #[test]
     fn crossing_tiles_and_deterministic_portals() {
         let (mut map, tune, mut b) = setup();

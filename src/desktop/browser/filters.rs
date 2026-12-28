@@ -1,5 +1,4 @@
-//! Mirror CServerBrowser::Filter and UpdateServerFilteredPlayers. The broad
-//! quick search in Rivive is applied separately, including address and region.
+//! Mirror CServerBrowser::Filter and UpdateServerFilteredPlayers.
 use super::{Entry, Player};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -23,6 +22,10 @@ macro_rules! options {
             }
         }
         impl Filters {
+            // DDNet initializes the search to Novice, but Reset filters clears it.
+            pub fn initial() -> Self {
+                Self { br_filter_string: "Novice".into(), ..Self::default() }
+            }
             pub fn load(&mut self, data:&Value) {
                 $(if let Some(n @ 0..=1) = data[stringify!($toggle)].as_i64() {
                     self.$toggle = n == 1;
@@ -261,13 +264,46 @@ mod tests {
         assert_eq!(names(&mut b), ["Test Race"]);
         b.category = Filter::Friends;
         b.favorites_only = true;
-        b.filter = "x".into();
+        b.filters.br_filter_string = "x".into();
         b.reset_filters();
         assert_eq!(b.page(), 8);
         assert!(b.filtered.is_empty());
         b.set_page(6, false);
         assert_eq!(b.filtered.len(), 2);
         assert!(b.friends.contains("Runner", "Blue"));
+    }
+    #[test]
+    fn initial_search_respects_an_explicit_empty_profile_and_reset() {
+        let mut b = Browser {
+            filters: Filters::initial(),
+            ..Default::default()
+        };
+        b.filters.load(&json!({}));
+        assert_eq!(b.filters.br_filter_string, "Novice");
+        b.reset_filters();
+        assert!(b.filters.br_filter_string.is_empty());
+        let mut profile = json!({});
+        b.filters.save(&mut profile);
+        let mut restored = Filters::initial();
+        restored.load(&profile);
+        assert!(restored.br_filter_string.is_empty());
+    }
+    #[test]
+    fn search_command_page_switch_and_clear() -> Result<()> {
+        let mut b = sample();
+        b.filters.command("br_filter_string", "Test Race")?;
+        assert_eq!(names(&mut b), ["Test Race"]);
+        b.set_page(7, false);
+        b.set_page(6, false);
+        b.entries = sample().entries;
+        assert_eq!(names(&mut b), ["Test Race"]);
+        b.filters.br_filter_string = r#""Race";Runner"#.into();
+        assert_eq!(names(&mut b), ["Test Race", "Locked"]);
+        b.filters.br_filter_string = r#""Race""#.into();
+        assert_eq!(names(&mut b), ["Locked"]);
+        b.filters.br_filter_string.clear();
+        assert_eq!(names(&mut b), ["Test Race", "Locked"]);
+        Ok(())
     }
     #[test]
     fn quoted_terms_alternatives_and_exclusions() {
@@ -289,7 +325,7 @@ mod tests {
         b.filters.br_exclude_string = "\"Лёд\";other".into();
         assert_eq!(names(&mut b), ["Locked"]);
         b.reset_filters();
-        b.filter = "connect".into();
+        b.filters.br_filter_string = "connect".into();
         assert!(names(&mut b).is_empty());
         b.filters.br_filter_connecting_players = false;
         assert_eq!(names(&mut b), ["Test Race", "Locked"]);

@@ -1,5 +1,40 @@
 use super::*;
-use crate::desktop::browser::PlayerSkin;
+use crate::desktop::browser::{Filters, PlayerSkin};
+
+fn input_field<'a>(i: usize, f: &'a mut Filters, host: &'a mut String) -> &'a mut String {
+    match i {
+        0 => &mut f.br_filter_string,
+        1 => &mut f.br_exclude_string,
+        2 => host,
+        3 => &mut f.br_filter_gametype,
+        _ => &mut f.br_filter_serveraddress,
+    }
+}
+
+#[test]
+fn search_field_shares_command_and_profile_value() -> anyhow::Result<()> {
+    let mut f = Filters::default();
+    let mut host = String::new();
+    f.command("br_filter_string", "Novice")?;
+    let search = input_field(0, &mut f, &mut host);
+    assert_eq!(search, "Novice");
+    *search = r#"Novice;"Tutorial""#.into();
+    let mut profile = serde_json::json!({});
+    f.save(&mut profile);
+    let mut restored = Filters::default();
+    restored.load(&profile);
+    let search = input_field(0, &mut restored, &mut host);
+    assert_eq!(search, r#"Novice;"Tutorial""#);
+    search.clear();
+    assert_eq!(
+        restored.command("br_filter_string", "")?,
+        "br_filter_string "
+    );
+    restored.save(&mut profile);
+    f.load(&profile);
+    assert!(input_field(0, &mut f, &mut host).is_empty());
+    Ok(())
+}
 
 pub(super) struct Columns {
     pub star: Rect,
@@ -259,13 +294,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         }
         let hot = rect.contains(m);
         let clear = i < 3 && hot && m.x >= rect.x + rect.w - 20.;
-        let field = match i {
-            0 => &mut b.filter,
-            1 => &mut f.br_exclude_string,
-            2 => &mut b.host,
-            3 => &mut f.br_filter_gametype,
-            _ => &mut f.br_filter_serveraddress,
-        };
+        let field = input_field(i, f, &mut b.host);
         if hot && k.clicked() {
             b.input = i;
             app.selected = true;
@@ -278,7 +307,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         let active = b.input == i;
         if active {
             let before = field.clone();
-            k.edit(field, if i == 2 { 160 } else { 72 }, &mut app.selected);
+            k.edit(field, if i == 2 { 160 } else { 127 }, &mut app.selected);
             changed |= i != 2 && before != *field;
         }
         let font = if i < 3 { 16 } else { 14 };

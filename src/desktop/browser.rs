@@ -79,7 +79,6 @@ fn local(server: LanServer) -> Entry {
         playing: (info.players as usize, info.max_players as usize),
         login: false,
         connecting: [0; 2],
-        search: String::new(),
         ping: Ping::Measured(ping.as_millis()),
     }
     .indexed()
@@ -142,7 +141,6 @@ pub struct Entry {
     pub login: bool,
     playing: (usize, usize),
     connecting: [usize; 2],
-    search: String,
 }
 impl Entry {
     pub fn dual(&self) -> bool {
@@ -195,35 +193,11 @@ impl Entry {
                 })
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        self.search = format!(
-            "{} {} {} {} {}",
-            self.name,
-            self.map,
-            self.mode,
-            self.country,
-            if self.dual() {
-                "tw-0.6 tw-0.7"
-            } else if self.sixup {
-                "tw-0.7"
-            } else {
-                "tw-0.6"
-            }
-        )
-        .to_lowercase();
-        for address in self.addresses.iter().chain(&self.alternate) {
-            self.search.push(' ');
-            self.search.push_str(&address.to_string());
-        }
         for p in &self.clients {
             if filters::connecting(p) {
                 self.connecting[0] += 1;
                 self.connecting[1] += usize::from(p.playing);
-                continue;
             }
-            self.search.push(' ');
-            self.search.push_str(&p.name.to_lowercase());
-            self.search.push(' ');
-            self.search.push_str(&p.clan.to_lowercase());
         }
         self
     }
@@ -369,7 +343,6 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
                 players,
                 capacity,
                 locked,
-                search: String::new(),
             }
             .indexed(),
         );
@@ -427,7 +400,6 @@ pub struct Browser {
     pub details: Option<usize>,
     pub entries: Vec<Entry>,
     pub filtered: Vec<usize>,
-    pub filter: String,
     pub filters: Filters,
     pub filter_field: Option<usize>,
     pub selected: usize,
@@ -457,7 +429,6 @@ impl Browser {
         }
         self.cancel_probes();
         self.category = Filter::All;
-        self.filter.clear();
         self.search();
     }
     pub fn switch_protocol(&mut self) {
@@ -687,7 +658,6 @@ impl Browser {
         self.motion = Default::default();
         self.pages.contacts.dirty = true;
         self.estimate_latency();
-        let query = self.filter.to_lowercase();
         let groups_enabled = !self.lan && self.groups.ready();
         if groups_enabled {
             self.groups.recount(&self.entries);
@@ -731,15 +701,6 @@ impl Browser {
                         .clients
                         .iter()
                         .any(|p| self.friends.contains(&p.name, &p.clan)),
-                })
-                .filter(|(_, s)| {
-                    query.split_whitespace().all(|w| {
-                        s.search.contains(w)
-                            || s.group.search.contains(w)
-                            || (!self.filters.br_filter_connecting_players
-                                && s.connecting[0] > 0
-                                && "(connecting)".contains(w))
-                    })
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -804,13 +765,11 @@ mod tests {
     }
     #[test]
     fn protocol_switch_routes_search_copy_refresh_and_favorites() -> Result<()> {
-        let mut b = Browser {
-            filter: "tw-0.7".into(),
-            ..Default::default()
-        };
+        let mut b = Browser::default();
+        b.filters.br_filter_string = "Dual;Seven".into();
         refresh_dual_list(&mut b)?;
         assert_eq!(b.filtered.len(), 2);
-        b.filter = "[::1]:8304".into();
+        b.filters.br_filter_serveraddress = "[::1]:8304".into();
         b.search();
         assert_eq!(b.filtered, [0]);
         assert_eq!(b.entries[0].endpoint(), "127.0.0.1:8303");
@@ -928,14 +887,16 @@ mod tests {
         let entries=parse(br#"{"servers":[{"addresses":["tw-0.7+udp://127.0.0.1:8303"],"info":{"name":"other"}},{"addresses":["tw-0.6+udp://127.0.0.1:8303"],"location":"eu:de","info":{"name":"Race","game_type":"DDRace","map":{"name":"Tutorial"},"max_clients":64,"clients":[{}]}}]}"#).unwrap();
         let mut b = Browser {
             entries,
-            filter: "DE tut ddrace".into(),
             ..Default::default()
         };
+        b.filters.br_filter_string = "tut".into();
+        b.filters.br_filter_gametype = "ddrace".into();
         b.search();
         assert_eq!(b.filtered, [1]);
+        assert_eq!(b.entries[1].country, "DE");
         assert!(b.entries[0].sixup && !b.entries[1].sixup);
         assert_eq!(b.entries[1].players, 1);
-        b.filter = "ctf".into();
+        b.filters.br_filter_gametype = "ctf".into();
         b.search();
         assert!(b.filtered.is_empty());
     }
@@ -970,10 +931,12 @@ mod tests {
         assert!(matches!(b.entries[id].ping, Ping::Measured(45)));
         b.record_ping(address, Ping::Timeout);
         assert!(matches!(b.entries[id].ping, Ping::Timeout));
-        b.filter = "run CAT".into();
-        b.search();
-        assert_eq!(b.filtered, [id]);
-        b.filter.clear();
+        for query in ["run", "CAT"] {
+            b.filters.br_filter_string = query.into();
+            b.search();
+            assert_eq!(b.filtered, [id]);
+        }
+        b.filters.br_filter_string.clear();
         b.favorite(id);
         b.favorites_only = true;
         b.search();

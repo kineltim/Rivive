@@ -136,6 +136,25 @@ if [[ ${PAUSE_TOUR:-0} == 1 ]]; then
     visit resumed 75 29
     exit
 fi
+if [[ ${SEARCH_TOUR:-0} == 1 ]]; then
+    xdotool key p
+    sleep 2
+    shot initial
+    xdotool key F1
+    sleep .6
+    xdotool type --delay 40 'br_filter_string Tutorial'
+    xdotool key Return
+    sleep .4
+    xdotool key F1
+    sleep .6
+    shot command
+    visit search 312 706
+    xdotool key ctrl+a BackSpace
+    shot cleared
+    xdotool type --delay 40 Novice
+    shot typed
+    exit
+fi
 if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
     xdotool key p
     sleep 7

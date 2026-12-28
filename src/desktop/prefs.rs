@@ -1,5 +1,5 @@
 //! Only explicitly starred server addresses are saved. Never save passwords.
-use super::{App, Locale};
+use super::{App, Locale, browser};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf};
@@ -124,6 +124,7 @@ impl Preferences {
         app.display.preferred = serde_json::from_value::<(u32, u32)>(v["window_size"].clone())
             .ok()
             .filter(|&(w, h)| (480..=16384).contains(&w) && (320..=16384).contains(&h));
+        app.browser.filters = browser::Filters::initial();
         app.browser.filters.load(v);
         app.browser.groups.load(v);
         app.browser.load_pages(v);

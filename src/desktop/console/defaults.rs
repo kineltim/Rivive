@@ -16,7 +16,7 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         chat::Settings::default().save(&mut v);
         camera::Settings::default().save(&mut v);
         reports::Reports::default().save(&mut v);
-        browser::Filters::default().save(&mut v);
+        browser::Filters::initial().save(&mut v);
         browser::Browser::default().save_order(&mut v);
         browser::Browser::default().save_pages(&mut v);
         v["cl_map_download_url"]=json!(cfg.map_download.base());

@@ -1049,7 +1049,7 @@ impl Renderer {
             return;
         }
         if k.ctrl_pressed(KeyCode::KeyZ) {
-            action = Some(0);
+            action = Some(if k.shift_pressed(KeyCode::KeyZ) { 1 } else { 0 });
         }
         if k.ctrl_pressed(KeyCode::KeyY) {
             action = Some(1);

@@ -91,7 +91,8 @@ impl PredictionOptions {
         self.cl_predict != 0
     }
     pub(crate) fn dummy(self) -> bool {
-        self.cl_predict_dummy != 0 && self.players() != 0
+        // The second local player's inputs are known even without AntiPing.
+        self.enabled() && self.cl_predict_dummy != 0
     }
     pub(crate) fn antiping(self) -> bool {
         self.enabled() && self.cl_antiping != 0

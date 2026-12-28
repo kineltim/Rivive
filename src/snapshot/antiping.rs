@@ -297,6 +297,34 @@ fn hammer_contact_survives_snapshot_without_repeating_impulse() {
 }
 
 #[test]
+fn local_partner_can_pull_main_without_remote_prediction() {
+    let s = frame(100);
+    let inputs = (101..=105).map(|t| (t, Input::default())).collect();
+    let hook = Input {
+        hook: true,
+        target: [-100, 0],
+        ..Default::default()
+    };
+    let mut pre = PreInputs::default();
+    assert!(pre.share(100, 1, &(101..=105).map(|t| (t, hook)).collect()));
+    for key in ["cl_antiping", "cl_antiping_players"] {
+        let mut options = opts(1);
+        options.set(key, 0).unwrap();
+        assert!(options.dummy());
+        let world = Prediction::new(
+            &map(),
+            &Tuning::default(),
+            &s,
+            &[0; 128],
+            &inputs,
+            &pre,
+            options,
+        );
+        assert!(world.pose(0).unwrap().position[0] > 100);
+        assert_eq!(world.authoritative(0).unwrap().position[0], 100);
+    }
+}
+#[test]
 fn local_partner_ignores_remote_prediction_limit() {
     let s = frame(100);
     let mut pre = PreInputs::default();

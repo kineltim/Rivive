@@ -85,6 +85,10 @@ cp data/rivive/maps/Portal.map aligned.map
 press ctrl+z
 press ctrl+s
 if cmp -s aligned.map data/rivive/maps/Portal.map; then exit 1; fi
+press ctrl+shift+z
+press ctrl+s
+cmp aligned.map data/rivive/maps/Portal.map
+press ctrl+z
 press ctrl+y
 press ctrl+s
 cmp aligned.map data/rivive/maps/Portal.map

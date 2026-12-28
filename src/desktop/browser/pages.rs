@@ -164,7 +164,6 @@ impl Browser {
             self.entries.clear();
             self.status.clear();
             self.category = Filter::All;
-            self.filter.clear();
         }
         self.cancel_probes();
         self.lan = lan;
@@ -359,7 +358,7 @@ mod tests {
         b.friends.add("A", "old")?;
         b.friends.add("", "tag")?;
         b.friends.add("Z", "")?;
-        b.filter = "hidden".into();
+        b.filters.br_filter_string = "hidden".into();
         b.search();
         b.update_contacts();
         assert!(b.filtered.is_empty());
