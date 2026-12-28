@@ -21,6 +21,31 @@ impl TeeColors {
     }
 }
 impl Config {
+    pub fn player_name(&self) -> &str {
+        if !self.name.is_empty() {
+            &self.name
+        } else if !self.steam_name.is_empty() {
+            &self.steam_name
+        } else {
+            "nameless tee"
+        }
+    }
+
+    // Resolve only the connection copy. Keep empty fields editable in the profile.
+    pub(super) fn resolve_names(&mut self) {
+        if self.name.is_empty() {
+            if self.dummy_name.is_empty() {
+                self.dummy_name = if self.steam_name.is_empty() {
+                    "brainless tee".into()
+                } else {
+                    let mut name = format!("[D] {}", self.steam_name);
+                    name.truncate(name.floor_char_boundary(15));
+                    name
+                };
+            }
+            self.name = self.player_name().to_owned();
+        }
+    }
     pub(super) fn validate_profile(&self) -> Result<()> {
         ensure!(
             self.skin.len() < 24
@@ -84,11 +109,26 @@ impl Config {
         self.colors = self.dummy_colors;
     }
 }
+#[test]
+fn cached_player_name_fits_both_wire_profiles() {
+    let mut cfg = Config {
+        name: String::new(),
+        steam_name: "Кирилли".into(),
+        ..Default::default()
+    };
+    cfg.resolve_names();
+    assert_eq!(cfg.name, "Кирилли");
+    cfg.use_dummy();
+    assert_eq!(cfg.name, "[D] Кирил");
+    assert!(cfg.validate_profile().is_ok());
+}
+
 impl Client {
     /// Update the player fields only. Network address, password and map
     /// settings remain properties of the current connection.
     pub fn update_profile(&mut self, source: &Config) -> Result<()> {
         let mut next = source.clone();
+        next.resolve_names();
         if self.is_dummy {
             next.use_dummy();
         }

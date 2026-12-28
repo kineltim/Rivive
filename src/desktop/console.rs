@@ -6,11 +6,15 @@ use super::{
 use anyhow::{bail, ensure};
 use std::collections::VecDeque;
 mod defaults;
+#[cfg(target_os = "linux")]
+mod fifo;
 mod logging;
 mod remote;
 mod script;
 
 pub(super) const COMMANDS: &[&str] = &[
+    #[cfg(target_os = "linux")]
+    "cl_input_fifo",
     "logfile",
     "cl_menu_map",
     "cl_map_download_url",
@@ -185,6 +189,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "cl_demo_slice_end",
     "demo_slice_end",
     "player_name",
+    "steam_name",
     "player_clan",
     "player_country",
     "skins",
@@ -326,6 +331,8 @@ struct Benchmark {
 
 #[derive(Default)]
 pub(super) struct Console {
+    #[cfg(target_os = "linux")]
+    fifo: fifo::Input,
     log: logging::Output,
     pub quit: bool,
     pub restart: bool,
@@ -992,6 +999,14 @@ impl App {
             self.console.trace(format!("command: {name}"));
         }
         match name.as_str() {
+            #[cfg(target_os = "linux")]
+            "cl_input_fifo" => {
+                if !arg.is_empty() {
+                    self.console.set_input_fifo(binds::unquote(arg))?;
+                }
+                self.console
+                    .print(format!("cl_input_fifo  {}", self.console.input_fifo()));
+            }
             "logfile" => {
                 if !arg.is_empty() {
                     self.console.set_logfile(binds::unquote(arg))?;
@@ -1775,6 +1790,7 @@ impl App {
                 self.console.print(tr("Disconnected", "Отключено"));
             }
             "player_name"
+            | "steam_name"
             | "player_clan"
             | "player_country"
             | "player_skin"
@@ -1878,14 +1894,16 @@ impl App {
                         }
                     }
                     _ => {
-                        let who = if dummy {
+                        let who = if name == "steam_name" {
+                            &mut cfg.steam_name
+                        } else if dummy {
                             &mut cfg.dummy_name
                         } else {
                             &mut cfg.name
                         };
                         if !arg.is_empty() {
                             ensure!(
-                                (dummy || !value.trim().is_empty())
+                                (value.is_empty() || !value.trim().is_empty())
                                     && value.len() < 16
                                     && !value.chars().any(char::is_control),
                                 "name must be at most 15 UTF-8 bytes"

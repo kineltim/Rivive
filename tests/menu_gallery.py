@@ -5,11 +5,16 @@ from urllib.parse import quote
 
 root = Path(__file__).resolve().parents[1] / "target"
 groups = [
+    ("Старт и диалоги", "start"),
     ("Настройки", "settings"),
     ("Браузер", "browser/after"),
     ("Игра и демо", "game/after"),
     ("Редактор", "editor/after"),
     ("Редактор 3440x1440", "editor/wide"),
+    ("DDNet 20.4: настройки", "ddnet"),
+    ("DDNet 20.4: браузер", "ddnet/browser"),
+    ("DDNet 20.4: пауза", "ddnet/pause"),
+    ("Старт до правок", "start-before"),
     ("Браузер до правок", "browser"),
     ("Редактор до правок", "editor"),
     ("Первый обход игры и демо", "game"),
@@ -24,11 +29,35 @@ section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px
 a{color:#91dacc;text-decoration:none}a:hover{text-decoration:underline}
 img{display:block;width:100%;margin-bottom:.4em;border-radius:6px}
 input{padding:.7em;border:0;border-radius:5px;margin:1.5em 0;font:inherit}
+.pairs{grid-template-columns:repeat(2,minmax(0,1fr))}
 [hidden]{display:none}
 </style><body id="top"><h1>Rivive | Обход меню</h1>
 <input type="search" placeholder="Поиск по названию кадра" aria-label="Поиск"><nav>"""
 sections = []
 total = 0
+comparisons = []
+for original in sorted((root / "tour-ddnet").rglob("ddnet-*.png")):
+    key = original.stem.removeprefix("ddnet-")
+    group = original.parent.name
+    if group == "pause":
+        if key == "start":
+            continue
+        current = root / f"tour-game/after/{key}.png"
+    elif group == "browser":
+        if key not in {"internet", "favorites", "lan", "friends", "countries", "types", "filters"}:
+            continue
+        current = root / f"tour-browser/after/{key}.png"
+    else:
+        current = root / f"tour-settings/rivive-{key}.png"
+    if current.exists():
+        for label, path in [("DDNet 20.4", original), ("Rivive", current)]:
+            url = quote(path.relative_to(root).as_posix())
+            comparisons.append(f'<a href="{url}">{label}: {escape(key)}<img loading="lazy" src="{url}" alt=""></a>')
+if comparisons:
+    page += f'<a href="#pairs">Сравнение ({len(comparisons)//2} пар)</a>'
+    sections.append('<h2 id="pairs">DDNet 20.4 и Rivive <a href="#top">Наверх</a></h2><section class="pairs">')
+    sections.extend(comparisons)
+    sections.append("</section>")
 for i, (title, folder) in enumerate(groups):
     shots = sorted((root / f"tour-{folder}").glob("*.png"))
     if not shots:
@@ -37,7 +66,7 @@ for i, (title, folder) in enumerate(groups):
     page += f'<a href="#s{i}">{title} ({len(shots)})</a>'
     sections.append(f'<h2 id="s{i}">{title} <a href="#top">Наверх</a></h2><section>')
     for path in shots:
-        label = escape(path.stem.removeprefix("rivive-"))
+        label = escape(path.stem.removeprefix("rivive-").removeprefix("ddnet-"))
         url = quote(path.relative_to(root).as_posix())
         sections.append(f'<a href="{url}"><img loading="lazy" src="{url}" alt="">{label}</a>')
     sections.append("</section>")

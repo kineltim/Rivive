@@ -54,15 +54,15 @@ pub(super) struct Panel {
 }
 const TABS: [(&str, &str); 11] = [
     ("Language", "Язык"),
-    ("General", "Общие"),
+    ("General", "Основное"),
     ("Player", "Игрок"),
-    ("Tee", "Персонаж"),
-    ("Appearance", "Внешний вид"),
+    ("Tee", "Тии"),
+    ("Appearance", "Отображение"),
     ("Controls", "Управление"),
     ("Graphics", "Графика"),
     ("Sound", "Звук"),
     ("DDNet", "DDNet"),
-    ("Assets", "Ресурсы"),
+    ("Assets", "Текстуры"),
     ("Credits", "Авторы"),
 ];
 
@@ -527,7 +527,7 @@ impl App {
     }
     fn profile_switch(&mut self, c: &Canvas, m: Vec2) -> bool {
         let tr = language(self.ru);
-        for (i, label) in [tr("Main player", "Основной игрок"), "Dummy"]
+        for (i, label) in [tr("Main player", "Основной игрок"), tr("Dummy", "Дамми")]
             .into_iter()
             .enumerate()
         {

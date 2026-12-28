@@ -15,7 +15,7 @@ pub(in crate::desktop) fn line(c: &Canvas, s: &str, y: f32, size: u16, color: Co
 }
 pub(in crate::desktop) fn action(c: &Canvas, rect: Rect, mouse: Vec2, label: &str) -> bool {
     let hot = rect.contains(mouse);
-    c.rounded(rect, 5., WHITE.with_alpha(if hot { 0.75 } else { 0.5 }));
+    c.rounded(rect, 5., WHITE.with_alpha(if hot { 0.38 } else { 0.19 }));
     let size = if c.width(label, 19) > rect.w - 8. {
         16
     } else {

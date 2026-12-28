@@ -75,6 +75,12 @@ impl Preferences {
             app.options.cl_show_welcome = 0;
         }
         app.sync_log_levels();
+        #[cfg(target_os = "linux")]
+        if let Some(name) = v["cl_input_fifo"].as_str()
+            && let Err(e) = app.console.set_input_fifo(name)
+        {
+            app.console.error(e.to_string());
+        }
         if let Some(name) = v["logfile"].as_str()
             && let Err(e) = app.console.set_logfile(name)
         {
@@ -297,13 +303,21 @@ impl Preferences {
             app.options.snd_enable_music = 1;
         }
         app.muted |= v["muted"].as_bool().unwrap_or(false);
+        if let Some(name) = v["steam_name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 15 && !s.chars().any(char::is_control))
+        {
+            app.config.steam_name = name.into();
+        }
         for (key, flag, value) in [
             ("name", "--name", &mut app.config.name),
             ("dummy_name", "--dummy-name", &mut app.config.dummy_name),
         ] {
             if !env::args().any(|a| a == flag)
                 && let Some(name) = v[key].as_str().filter(|s| {
-                    !s.trim().is_empty() && s.len() <= 15 && !s.chars().any(char::is_control)
+                    (s.is_empty() || !s.trim().is_empty())
+                        && s.len() <= 15
+                        && !s.chars().any(char::is_control)
                 })
             {
                 *value = name.to_string();
@@ -325,6 +339,10 @@ impl Preferences {
         app.hud.save(v);
         app.options.save(v);
         v["logfile"] = app.console.logfile().into();
+        #[cfg(target_os = "linux")]
+        {
+            v["cl_input_fifo"] = app.console.input_fifo().into();
+        }
         v.as_object_mut().unwrap().remove("ddnet_news");
         v["rivive_news_revision"] = json!(super::ui::news::revision());
         v["cl_map_download_url"] = json!(app.config.map_download.base());
@@ -423,7 +441,8 @@ impl Preferences {
         if !env::args().any(|a| a == "--mute") {
             v["muted"] = json!(app.muted);
         }
-        if !env::args().any(|a| a == "--name") && !app.config.name.trim().is_empty() {
+        v["steam_name"] = json!(app.config.steam_name);
+        if !env::args().any(|a| a == "--name") {
             v["name"] = json!(app.config.name);
         }
         if !env::args().any(|a| a == "--skin") {
@@ -530,6 +549,24 @@ impl Preferences {
 mod tests {
     use super::*;
     use crate::desktop::*;
+    #[test]
+    fn empty_name_uses_cached_steam_profile_without_overwriting_it() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        a.command("steam_name Тест")?;
+        assert_eq!(a.config.player_name(), "Rust tee");
+        a.command("player_name \"\"")?;
+        assert_eq!(a.config.player_name(), "Тест");
+        let mut profile = json!({});
+        Preferences::collect(&a, &mut profile);
+        let mut b = App::new(vec2(1280., 800.), Config::default(), None, true);
+        Preferences(profile).apply(&mut b);
+        assert!(b.config.name.is_empty());
+        assert_eq!(b.config.player_name(), "Тест");
+        b.command("reset steam_name")?;
+        assert_eq!(b.config.player_name(), "nameless tee");
+        Ok(())
+    }
+
     #[test]
     fn legacy_prediction_upgrade_is_applied_once() -> Result<()> {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);

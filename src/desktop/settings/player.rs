@@ -30,7 +30,10 @@ impl App {
     pub(super) fn player_tabs(&mut self, c: &Canvas, m: Vec2, left: f32, right: f32) -> bool {
         let tr = language(self.ru);
         let w = (right - left - 24.) / 4.;
-        for (i, label) in [tr("Player", "Игрок"), "Dummy"].into_iter().enumerate() {
+        for (i, label) in [tr("Player", "Игрок"), tr("Dummy", "Дамми")]
+            .into_iter()
+            .enumerate()
+        {
             let b = Rect::new(left + i as f32 * w, 64., w, 24.);
             let hot = b.contains(m);
             let active = self.edit_dummy == (i == 1);
@@ -110,7 +113,17 @@ impl App {
             } else if active {
                 c.draw_rectangle(x + caret, b.y + 3., 1., 18., WHITE);
             }
-            c.outlined(line, x, b.y + 17., 16, WHITE);
+            if i == 0 && !active && line.is_empty() && !self.edit_dummy {
+                c.outlined(
+                    self.config.player_name(),
+                    x,
+                    b.y + 17.,
+                    16,
+                    WHITE.with_alpha(0.7),
+                );
+            } else {
+                c.outlined(line, x, b.y + 17., 16, WHITE);
+            }
             c.menu_clip(None);
         }
         if self.keys.pressed(KeyCode::Tab) && !self.settings.flags.searching {

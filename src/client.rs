@@ -72,6 +72,7 @@ pub struct Config {
     /// Private to the local profile. Only derived codes go on the wire.
     pub timeout_seed: String,
     pub name: String,
+    pub steam_name: String,
     pub foes: crate::Contacts,
     pub dummy_name: String,
     pub dummy_clan: Option<String>,
@@ -126,6 +127,7 @@ impl Default for Config {
             join: JoinSettings::default(),
             timeout_seed: Uuid::new_v4().simple().to_string(),
             name: "Rust tee".into(),
+            steam_name: String::new(),
             foes: Default::default(),
             dummy_name: String::new(),
             dummy_clan: None,
@@ -437,7 +439,8 @@ impl Client {
         }
         Self::new(peer, config, true)
     }
-    fn new(peer: SocketAddr, config: Config, online: bool) -> Result<Self> {
+    fn new(peer: SocketAddr, mut config: Config, online: bool) -> Result<Self> {
+        config.resolve_names();
         config.validate_profile()?;
         ensure!(
             config.password.len() <= 128 && !config.password.contains('\0'),

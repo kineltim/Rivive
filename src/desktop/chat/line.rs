@@ -160,7 +160,7 @@ pub(in crate::desktop) fn preview(renderer: &Renderer, app: &App, area: Rect) {
     let c = &renderer.canvas;
     let o = &app.options;
     let tr = language(app.ru);
-    let player = &app.config.name;
+    let player = app.config.player_name();
     let system = format!(
         "'{player}' {}",
         tr("entered and joined the game", "вошёл в игру")

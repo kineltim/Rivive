@@ -28,6 +28,10 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         v["ui_server_address"] = json!("127.0.0.1:8303");
         v["password"] = json!("");
         v["logfile"] = json!("");
+        #[cfg(target_os = "linux")]
+        {
+            v["cl_input_fifo"] = json!("");
+        }
         // DDNet 20.4 config_variables.h. A per-part reset must leave the
         // other five textures and their custom colors intact.
         let colors: [u32; 6] = [0x1b6f74, 0xff0000ff, 0x1b6f74, 0x1b759e, 0x1c873e, 0xff];
@@ -73,7 +77,7 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         });
         let profile = json!({
             "player_skin":cfg.skin,"dummy_skin":cfg.dummy_skin,
-            "player_country":cfg.country,"player_name":cfg.name,"dummy_name":cfg.dummy_name,
+            "player_country":cfg.country,"player_name":cfg.name,"dummy_name":cfg.dummy_name,"steam_name":cfg.steam_name,
             "player_clan":cfg.clan,"cl_skin_filter_string":"",
             "cl_auto_demo_record":cfg.auto_demo_dir.is_some(),"cl_auto_demo_max":cfg.auto_demo_max,
             "cl_auto_demo_on_connect":cfg.auto_demo_on_connect,"cl_replays":cfg.replays,

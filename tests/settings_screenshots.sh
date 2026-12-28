@@ -23,7 +23,10 @@ echo 'pcm.!default { type null }' >"$ALSA_CONFIG_PATH"
 case $kind in
     ddnet)
         printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
+        lang=""
+        if [[ ${SETTINGS_RU:-0} == 1 ]]; then lang=languages/russian.txt; fi
         "$bin" 'gfx_fullscreen 0' 'gfx_screen_width 1280' 'gfx_screen_height 800' \
+            "cl_languagefile \"$lang\"" 'gfx_refresh_rate 60' \
             'cl_menu_map ""' 'snd_enable_music 0' 'cl_show_welcome 0' 'cl_skip_start_menu 0' \
             'ui_settings_page 0' 'gfx_display_all_video_modes 1' >"$out/$kind.log" 2>&1 &
         ;;
@@ -290,7 +293,7 @@ for i in "${!tabs[@]}"; do
         sleep .5
     fi
 done
-if [[ $kind == rivive && $ru == true ]]; then exit; fi
+if [[ ${SETTINGS_RU:-0} == 1 ]]; then exit; fi
 for page in demos browser editor; do
     xdotool key Escape
     sleep .6

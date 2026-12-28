@@ -145,6 +145,8 @@ impl Session {
     fn tick(&mut self) -> Result<bool> {
         let now = Instant::now();
         let app = &mut self.app;
+        #[cfg(target_os = "linux")]
+        app.poll_input_fifo();
         app.poll_replay();
         app.poll_video();
         self.renderer.update_packs(app);

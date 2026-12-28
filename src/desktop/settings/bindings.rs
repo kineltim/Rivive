@@ -143,7 +143,11 @@ impl App {
                 tr("Chat", "Чат"),
                 &[Action::Chat, Action::TeamChat, Action::ShowChat],
             ),
-            (x, "Dummy", &[Action::Swap, Action::Copy, Action::Hammer]),
+            (
+                x,
+                tr("Dummy", "Дамми"),
+                &[Action::Swap, Action::Copy, Action::Hammer],
+            ),
             (
                 x,
                 tr("Practice", "Тренировка"),

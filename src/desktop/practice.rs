@@ -396,14 +396,18 @@ impl Practice {
         } else if count == 0 {
             center(
                 c,
-                tr("No maps found", "Карты не найдены"),
+                if self.backups {
+                    tr("No backups found", "Резервные копии не найдены")
+                } else {
+                    tr("No maps found", "Карты не найдены")
+                },
                 721.,
                 251.,
                 20,
                 MUTED,
             );
         }
-        if picking {
+        if picking && count > 0 {
             let info = if self.backups {
                 tr("Restore as a new copy", "Восстановить в отдельную карту")
             } else {
@@ -423,7 +427,7 @@ impl Practice {
                     PINK,
                 );
             }
-        } else {
+        } else if count > 0 && !picking {
             for (y, option, label) in [
                 (415., &mut self.options.solo, tr("Solo mode", "Режим соло")),
                 (
@@ -520,15 +524,15 @@ impl Practice {
                 Err(e) => app.error = e.to_string(),
             }
         }
-        let count = format!("{} / {}", (self.row + 1).min(count), count);
-        text(c, &count, 86., 606., 17, MUTED);
+        let counter = format!("{} / {}", (self.row + 1).min(count), count);
+        text(c, &counter, 86., 606., 17, MUTED);
         let builtin = self
             .indices
             .get(self.row)
             .map(|&id| &self.entries[id])
             .filter(|e| e.path.is_none())
             .map(|e| e.name.as_str());
-        let hint = if picking {
+        let hint = if count == 0 || self.backups || picking {
             tr(
                 "↑ ↓  Select map     Tab  Maps / backups     Esc  Cancel",
                 "↑ ↓  Выбор карты     Tab  Карты / копии     Esc  Отмена",
@@ -544,8 +548,8 @@ impl Practice {
                     "Пройди старт и тайл пистолета. Стреляй вправо, затем влево. Беги вправо до финиша.",
                 ),
                 _ => tr(
-                    "↑ ↓  Select map     PgUp / PgDn  Page     Esc  Stop local game",
-                    "↑ ↓  Выбор карты     PgUp / PgDn  Страница     Esc  Остановить игру",
+                    "↑ ↓  Select map     PgUp / PgDn  Page     Esc  Back",
+                    "↑ ↓  Выбор карты     PgUp / PgDn  Страница     Esc  Назад",
                 ),
             }
         };

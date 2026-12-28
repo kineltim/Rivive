@@ -523,6 +523,12 @@ impl Renderer {
         }
         if quick {
             self.quick_connect(app, m);
+        } else if app.error.is_empty() {
+            let hint = tr(
+                "Tab  Quick connect     F5  Local maps     F6  Skins     F9  Sound",
+                "Tab  Подключение     F5  Своя игра     F6  Скины     F9  Звук",
+            );
+            c.outlined(hint, 512. - c.width(hint, 15) * 0.5, 563., 15, WHITE);
         }
         true
     }
@@ -1001,7 +1007,7 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     let tr = language(app.ru);
     let b = &mut app.browser;
     b.poll();
-    b.update_ranks(&app.config.name);
+    b.update_ranks(app.config.player_name());
     b.groups.icons.upload(canvas);
     if b.groups.open {
         communities::panel(renderer, app, mouse);
