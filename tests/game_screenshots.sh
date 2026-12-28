@@ -42,6 +42,11 @@ visit() {
 sleep 1
 kill -0 "$srv"
 start "$1" "127.0.0.1:$port"
+for attempt in {1..100}; do
+    if grep -q 'entered the game' "$out/server.log"; then break; fi
+    kill -0 "$game"
+    sleep .1
+done
 grep -q 'entered the game' "$out/server.log"
 shot hud
 for pair in Tab:scoreboard i:stats e:emotes; do

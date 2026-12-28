@@ -18,10 +18,10 @@ bash tests/browser_tour_gui.sh target/release/rivive target/tour-browser/after
 bash tests/game_screenshots.sh target/release/rivive target/tour-game/after
 bash tests/editor_screenshots.sh target/release/rivive target/tour-editor/after
 SIZE=3440x1440 bash tests/editor_screenshots.sh target/release/rivive target/tour-editor/wide
-python3 tests/menu_gallery.py
+python3 tests/menu_gallery.py --zip
 ```
 
-**Галерея.** `target/menu-gallery.html` открывает PNG из соседних каталогов. В подсчёт входят промежуточные состояния и повторные проходы. Сравнение с DDNet в архиве относится к более ранним сборкам.
+**Галерея.** `target/menu-gallery.html` открывает PNG из соседних каталогов. `--zip` добавляет HTML и снимки в `target/menu-gallery.zip`. В подсчёт входят промежуточные состояния и повторные проходы. Для эталонного редактора задайте `EDITOR_TOUR=1` и каталог `target/tour-ddnet/editor`. В `target/tour-extra` сохранены дополнительные кадры `tests/touch_gui.sh`, `tests/confirmation_gui.sh`, `tests/flags_gui.sh`, `tests/demo_controls_gui.sh` и `tests/library_gui.sh`. Выбор флага и готовность команд проверены на Teeworlds 0.7.5 с картой ctf1.
 
 **Настройки.** На Tutorial сняты `Ctrl+Shift+D`, `Ctrl+Shift+G` и границы тайлов, квадов и кластеров. Тесты проверяют касательные Безье, поворот и лимит 256 квадов, сохранение пользовательского `W` при миграции биндов и однократное обновление AntiPing. `cl_show_welcome` предлагает выбор из двух языков. `dbg_gfx` и `dbg_http` пишут в stderr. Журнал HTTP исключает путь и параметры запроса. `http_allow_insecure` разрешает HTTP только для вручную заданного зеркала карт на текущий сеанс. Справочник по-прежнему принимает только HTTPS. В сверке чисел `cl_config_version` имеет границы 0 и 0 в макросе DDNet, что отключает ограничение в `config.cpp`. Rivive принимает значения от 0 до 2147483647.
 

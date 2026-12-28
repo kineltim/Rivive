@@ -67,6 +67,27 @@ visit() {
         import -window "$win" "$out/$kind-$1.png"
 }
 shot start
+if [[ $kind == ddnet && ${EDITOR_TOUR:-0} == 1 ]]; then
+    xdotool key e
+    sleep 2
+    xdotool windowmove "$win" 0 0
+    shot editor
+    for pair in file:35 tools:125 settings:210; do
+        visit "${pair%:*}" "${pair#*:}" 13
+        xdotool key Escape
+        sleep .5
+    done
+    for pair in open:68 save-as:162 copy:182 details:210; do
+        visit file 35 13
+        visit "${pair%:*}" 49 "${pair#*:}"
+        xdotool key Escape
+        sleep .6
+    done
+    for pair in envelopes:1210 server:1075 history:945; do
+        visit "${pair%:*}" "${pair#*:}" 784
+    done
+    exit
+fi
 if [[ ${PAUSE_TOUR:-0} == 1 ]]; then
     server=${DDNET_SERVER:?absolute path to DDNet-Server}
     port=$(python3 -c 'import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
@@ -180,7 +201,7 @@ settings_ru() {
             visit general-camera 50 130
             visit general-record 590 390
             keyshot general-down Page_Down
-            pages general-down 6 ;;
+            pages general-down 7 ;;
         player)
             keyshot player-down Page_Down
             pages player-down 3
@@ -241,7 +262,7 @@ settings_ru() {
         graphics)
             colors graphics 390 254
             keyshot graphics-down Page_Down
-            pages graphics-down 2
+            pages graphics-down 3
             visit graphics-back 1180 428 ;;
         sound) keyshot sound-down Page_Down ;;
         ddnet)
