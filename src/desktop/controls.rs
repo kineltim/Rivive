@@ -127,7 +127,8 @@ impl App {
     }
     pub fn controls_input(&mut self) {
         if !self.keys.bind_open {
-            if !self.keys.overlay_open()
+            if self.client.is_some()
+                && !self.keys.overlay_open()
                 && self.controls.chat.is_none()
                 && self.keys.ctrl_pressed(KeyCode::F1)
             {

@@ -1022,7 +1022,9 @@ impl Renderer {
         if menu_open && command.is_none() {
             return;
         }
-        if command == Some(toolbar::Command::Open)
+        let practice = k.shift_pressed(KeyCode::F5);
+        if practice
+            || command == Some(toolbar::Command::Open)
             || k.ctrl_pressed(KeyCode::KeyO)
             || k.ctrl_pressed(KeyCode::KeyL)
         {
@@ -1030,7 +1032,7 @@ impl Renderer {
             e.confirm = false;
             e.drag = None;
             e.pan = None;
-            let picker = practice::Practice::new(app);
+            let picker = practice::Practice::new(app, practice);
             app.editor.as_mut().unwrap().picker = Some(Box::new(picker));
             app.keys.reset();
             return;

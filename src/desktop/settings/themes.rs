@@ -152,8 +152,6 @@ impl MenuCamera {
             1
         } else if app.news_scroll.is_some() {
             2
-        } else if app.practice.is_some() {
-            16
         } else if !app.browsing {
             0
         } else if b.lan {

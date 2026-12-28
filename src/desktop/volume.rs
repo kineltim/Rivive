@@ -51,11 +51,7 @@ impl App {
             return;
         }
         let menu = self.client.is_none();
-        let toggle = if menu {
-            self.keys.pressed(KeyCode::F9)
-        } else {
-            self.controls.chat.is_none() && self.keys.hit(Action::SoundPanel)
-        };
+        let toggle = !menu && self.controls.chat.is_none() && self.keys.hit(Action::SoundPanel);
         if !self.keys.sound_open {
             if toggle {
                 self.toggle_sound_panel();

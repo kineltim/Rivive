@@ -452,7 +452,6 @@ struct App {
     favorite_skins: std::collections::BTreeSet<String>,
     screenshot: screenshot::Screenshot,
     reports: reports::Reports,
-    practice: Option<practice::Practice>,
     library: Option<library::Library>,
     demo_options: library::Options,
     navigation: demos::Navigation,
@@ -485,7 +484,6 @@ struct App {
     locale: Locale,
     address: String,
     config: Config,
-    field: Option<usize>,
     connection_prompt: Option<ui::dialog::Prompt>,
     tutorial: Option<ui::dialog::Tutorial>,
     edit_dummy: bool,
@@ -548,7 +546,6 @@ impl App {
             favorite_skins: Default::default(),
             screenshot: Default::default(),
             reports: Default::default(),
-            practice: None,
             library: None,
             demo_options: Default::default(),
             navigation: Default::default(),
@@ -578,7 +575,6 @@ impl App {
             locale: Locale::ENGLISH,
             config,
             address: server.unwrap_or("127.0.0.1:8303").into(),
-            field: None,
             connection_prompt: None,
             tutorial: None,
             edit_dummy: false,
@@ -627,7 +623,6 @@ impl App {
         self.tutorial = None;
         self.connection_prompt = None;
         self.skin_picker = None;
-        self.practice = None;
         self.local = None;
         self.library = None;
         self.pending = None;

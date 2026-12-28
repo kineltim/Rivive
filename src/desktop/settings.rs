@@ -592,26 +592,6 @@ impl App {
                 );
             }
             y = 172.;
-        } else if tab == 5 {
-            if button(
-                &self.keys,
-                c,
-                Rect::new(54., 114., 722., 46.),
-                tr(
-                    "Keyboard and mouse bindings   Ctrl+F1",
-                    "Назначение клавиш и кнопок мыши   Ctrl+F1",
-                ),
-                m,
-                true,
-            ) {
-                if self.keys.game_menu {
-                    self.keys.game_menu = false;
-                    self.pause.child = true;
-                }
-                self.open_controls();
-                return;
-            }
-            y = 173.;
         } else if tab == 6 {
             text(
                 c,

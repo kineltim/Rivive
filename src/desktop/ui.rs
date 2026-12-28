@@ -234,7 +234,6 @@ impl Renderer {
                 app.news_scroll = None;
                 app.library = None;
                 app.browsing = false;
-                app.field = None;
                 app.keys.reset();
                 match i {
                     1..=3 | 8.. => {
@@ -277,110 +276,72 @@ impl Renderer {
             }
             return true;
         }
-        let quick = !app.keys.console_open
-            && (app.field.is_some()
-                || app.keys.pressed(KeyCode::Tab)
-                || app.keys.pressed(KeyCode::F7));
         art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
-        if !quick && !app.keys.console_open && app.options.cl_show_welcome != 0 {
-            let welcome = tr("Welcome to Rivive!", "Добро пожаловать в Rivive!");
-            let x = 512. - (c.width(welcome, 16) + 340.) * 0.5;
-            c.outlined(welcome, x, 223., 16, WHITE);
-            for (i, label) in ["English", "Русский", tr("Language", "Язык")]
-                .into_iter()
-                .enumerate()
-            {
-                let rect = Rect::new(
-                    x + c.width(welcome, 16) + 16. + i as f32 * 110.,
-                    201.,
-                    104.,
-                    32.,
-                );
-                let active = match i {
-                    0 => app.locale.is_english(),
-                    1 => app.locale.is_russian(),
-                    _ => false,
-                };
-                if button(&app.keys, c, rect, label, m, active) {
-                    if i == 2 {
-                        app.options.ui_settings_page = 0;
-                        app.open_settings();
-                    } else {
-                        app.locale = Locale::legacy(i == 1);
-                    }
-                    app.options.cl_show_welcome = 0;
-                    return true;
-                }
-            }
-            if app.keys.clicked()
-                || [KeyCode::KeyP, KeyCode::KeyS, KeyCode::KeyE, KeyCode::KeyD]
-                    .into_iter()
-                    .any(|key| app.keys.pressed(key))
-            {
-                app.options.cl_show_welcome = 0;
-            }
-        }
+        let shortcut = |key| {
+            app.keys.pressed(key)
+                && !app.keys.ctrl_pressed(key)
+                && !app.keys.shift_pressed(key)
+                && !app.keys.alt_pressed(key)
+        };
         let edge = (360. * c.size.x / c.size.y).max(512.);
         let version = tr(
             concat!("Rivive ", env!("CARGO_PKG_VERSION"), " (Alpha)"),
             concat!("Rivive ", env!("CARGO_PKG_VERSION"), " (альфа-тест)"),
         );
-        if !quick {
+        c.outlined(
+            version,
+            512. + edge - 60. - c.width(version, 16),
+            702.,
+            16,
+            WHITE,
+        );
+        let terminal = Rect::new(512. + edge - 108., 654., 48., 24.);
+        c.rounded(
+            terminal,
+            6.,
+            BLACK.with_alpha(if terminal.contains(m) { 0.25 } else { 0.1 }),
+        );
+        center(c, ">_", terminal.x + 24., 671., 16, WHITE);
+        if terminal.contains(m) && app.keys.clicked() {
+            app.toggle_console(false, false);
+            return true;
+        }
+        for (i, (label, url)) in [
+            (tr("News", "Новости"), ""),
+            (tr("Website", "Сайт"), "https://github.com/kineltim/Rivive"),
+            (tr("Tutorial", "Обучение"), ""),
+            (tr("Learn", "Вики"), "https://wiki.ddnet.org/"),
+            ("Discord", "https://ddnet.org/discord"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::new(512. - edge + 48., 564. + 30. * i as f32, 120., 24.);
+            let hot = r.contains(m);
+            let tint = if i == 0 && app.options.ui_unread_news != 0 {
+                Color::from_hex(0x00ff00)
+            } else {
+                BLACK
+            };
+            c.rounded(r, 6., tint.with_alpha(if hot { 0.375 } else { 0.25 }));
             c.outlined(
-                version,
-                512. + edge - 60. - c.width(version, 16),
-                702.,
+                label,
+                r.x + 60. - c.width(label, 16) * 0.5,
+                r.y + 17.,
                 16,
                 WHITE,
             );
-            let terminal = Rect::new(512. + edge - 108., 654., 48., 24.);
-            c.rounded(
-                terminal,
-                6.,
-                BLACK.with_alpha(if terminal.contains(m) { 0.25 } else { 0.1 }),
-            );
-            center(c, ">_", terminal.x + 24., 671., 16, WHITE);
-            if terminal.contains(m) && app.keys.clicked() {
-                app.toggle_console(false, false);
-                return true;
-            }
-            for (i, (label, url)) in [
-                (tr("News", "Новости"), ""),
-                (tr("Website", "Сайт"), "https://github.com/kineltim/Rivive"),
-                (tr("Tutorial", "Обучение"), ""),
-                (tr("Learn", "Вики"), "https://wiki.ddnet.org/"),
-                ("Discord", "https://ddnet.org/discord"),
-            ]
-            .into_iter()
-            .enumerate()
+            if !app.keys.console_open
+                && (hot && app.keys.clicked() || i == 0 && shortcut(KeyCode::KeyN))
             {
-                let r = Rect::new(512. - edge + 48., 564. + 30. * i as f32, 120., 24.);
-                let hot = r.contains(m);
-                let tint = if i == 0 && app.options.ui_unread_news != 0 {
-                    Color::from_hex(0x00ff00)
-                } else {
-                    BLACK
-                };
-                c.rounded(r, 6., tint.with_alpha(if hot { 0.375 } else { 0.25 }));
-                c.outlined(
-                    label,
-                    r.x + 60. - c.width(label, 16) * 0.5,
-                    r.y + 17.,
-                    16,
-                    WHITE,
-                );
-                if !app.keys.console_open
-                    && (hot && app.keys.clicked() || i == 0 && app.keys.pressed(KeyCode::KeyN))
-                {
-                    if i == 0 {
-                        app.news_scroll = Some(0);
-                    } else if i == 2 {
-                        app.start_tutorial();
-                    } else if let Err(e) = settings::open_link(url) {
-                        app.error = e.to_string();
-                    }
-                    return true;
+                if i == 0 {
+                    app.news_scroll = Some(0);
+                } else if i == 2 {
+                    app.start_tutorial();
+                } else if let Err(e) = settings::open_link(url) {
+                    app.error = e.to_string();
                 }
+                return true;
             }
         }
         let mut clicked = None;
@@ -395,9 +356,6 @@ impl Renderer {
         .into_iter()
         .enumerate()
         {
-            if quick && i == 5 {
-                continue;
-            }
             let r = Rect::new(
                 284.,
                 if i == 5 { 630. } else { 246. + 54. * i as f32 },
@@ -477,28 +435,21 @@ impl Renderer {
         if app.keys.console_open {
             return true;
         }
-        if app.keys.pressed(KeyCode::Escape) && app.field.take().is_some() {
-            app.selected = false;
-            return true;
-        }
-        if app.keys.clicked() && !Rect::new(46., 582., 932., 105.).contains(m) {
-            app.field = None;
-        }
-        let shortcuts = app.field.is_none();
         if app.keys.pressed(KeyCode::Escape) {
             app.confirm_switch(confirmation::Request::Quit);
             return true;
         }
-        if clicked == Some(5) || shortcuts && app.keys.pressed(KeyCode::KeyQ) {
+        if clicked == Some(5) || shortcut(KeyCode::KeyQ) {
             return false;
         }
-        if clicked == Some(4) || shortcuts && app.keys.pressed(KeyCode::KeyS) {
+        if clicked == Some(4) || shortcut(KeyCode::KeyS) {
             app.open_settings();
             return true;
         }
         if clicked == Some(0)
-            || app.keys.pressed(KeyCode::F2)
-            || shortcuts && (app.keys.pressed(KeyCode::KeyP) || app.keys.enter())
+            || shortcut(KeyCode::F2)
+            || shortcut(KeyCode::KeyP)
+            || app.keys.enter()
         {
             app.browsing = true;
             if app.browser.entries.is_empty() {
@@ -508,33 +459,23 @@ impl Renderer {
             }
             return true;
         }
-        if clicked == Some(1)
-            || app.keys.pressed(KeyCode::F3)
-            || shortcuts && app.keys.pressed(KeyCode::KeyD)
-        {
+        if clicked == Some(1) || shortcut(KeyCode::F3) || shortcut(KeyCode::KeyD) {
             app.library = Some(super::library::Library::open());
         }
-        if (clicked == Some(2)
-            || app.keys.pressed(KeyCode::F4)
-            || shortcuts && app.keys.pressed(KeyCode::KeyE))
-            && let Err(e) = app.editor_command("editor", "")
-        {
-            app.error = e.to_string();
+        if clicked == Some(2) || shortcut(KeyCode::F4) || shortcut(KeyCode::KeyE) {
+            if let Err(e) = app.editor_command("editor", "") {
+                app.error = e.to_string();
+            }
+            return true;
         }
-        if clicked == Some(3) || shortcuts && app.keys.pressed(KeyCode::KeyR) {
+        if clicked == Some(3) || shortcut(KeyCode::KeyR) {
             if let Err(e) = app.toggle_menu_server() {
                 app.error = e.to_string();
             }
-        } else if (clicked == Some(6) || shortcuts && app.keys.pressed(KeyCode::KeyJ))
+        } else if (clicked == Some(6) || shortcut(KeyCode::KeyJ))
             && let Some(host) = &mut app.menu_server
         {
             host.joining = true;
-        } else if app.keys.pressed(KeyCode::F5) {
-            app.practice = Some(super::practice::Practice::new(app));
-            app.error.clear();
-        }
-        if app.keys.pressed(KeyCode::F6) {
-            app.skin_picker = Some(skin::Picker::default());
         }
         if !app.error.is_empty() {
             let msg = fit(c, &app.error, 915., 17);
@@ -546,233 +487,7 @@ impl Renderer {
                 Color::from_hex(0xffb397),
             );
         }
-        if quick {
-            self.quick_connect(app, m);
-        } else if app.error.is_empty() {
-            let hint = tr(
-                "Tab  Quick connect     F5  Local maps     F6  Skins     F9  Sound",
-                "Tab  Подключение     F5  Своя игра     F6  Скины     F9  Звук",
-            );
-            c.outlined(hint, 512. - c.width(hint, 15) * 0.5, 563., 15, WHITE);
-        }
         true
-    }
-
-    fn quick_connect(&self, app: &mut App, mouse: Vec2) {
-        let canvas = &self.canvas;
-        let tr = language(app.locale);
-        canvas.rounded(
-            Rect::new(46., 582., 932., 105.),
-            13.,
-            BLACK.with_alpha(0.45),
-        );
-        if button(
-            &app.keys,
-            canvas,
-            Rect::new(63., 649., 146., 30.),
-            if app.edit_dummy {
-                tr("Main   F7", "Основной   F7")
-            } else {
-                "Dummy   F7"
-            },
-            mouse,
-            false,
-        ) || app.keys.pressed(KeyCode::F7)
-        {
-            app.edit_dummy = !app.edit_dummy;
-            app.field = Some(1);
-            app.selected = false;
-        }
-        if self.flags.button(
-            canvas,
-            app,
-            app.edit_dummy,
-            Rect::new(560., 588., 53., 30.),
-            mouse,
-        ) {
-            app.selected = false;
-            app.flag_picker = Some(country::Picker::new(app, &self.flags, app.edit_dummy));
-        }
-        let use_seven = app.use_skin7();
-        let (skin, name, name_label) = if app.edit_dummy {
-            (
-                &mut app.config.dummy_skin,
-                &mut app.config.dummy_name,
-                tr("Dummy name", "Имя Dummy"),
-            )
-        } else {
-            (
-                &mut app.config.skin,
-                &mut app.config.name,
-                tr("Player name", "Имя игрока"),
-            )
-        };
-        let native = if app.edit_dummy {
-            &mut app.config.dummy_skin7
-        } else {
-            &mut app.config.skin7
-        };
-        let colors = if app.edit_dummy {
-            app.config.dummy_colors
-        } else {
-            app.config.colors
-        };
-        let pos = vec2(136., 618.);
-        let angle = (mouse - pos).to_angle();
-        let eye = i32::from(app.config.join.eyes[usize::from(app.edit_dummy)]);
-        if use_seven {
-            let fallback;
-            let style = if let Some(s) = native.as_ref() {
-                s
-            } else {
-                fallback = rivive::Skin7::from_legacy(skin, colors);
-                &fallback
-            };
-            self.preview7(style, pos, 1.2, angle, eye);
-        } else {
-            self.tee(
-                (skin, colors.packed(), 1.),
-                pos,
-                1.2,
-                angle,
-                Default::default(),
-                eye,
-            );
-        }
-        let left = button(
-            &app.keys,
-            canvas,
-            Rect::new(63., 599., 32., 36.),
-            "‹",
-            mouse,
-            false,
-        );
-        let right = button(
-            &app.keys,
-            canvas,
-            Rect::new(177., 599., 32., 36.),
-            "›",
-            mouse,
-            false,
-        );
-        if left
-            || right
-            || app.field.is_none()
-                && (app.keys.pressed(KeyCode::ArrowLeft) || app.keys.pressed(KeyCode::ArrowRight))
-        {
-            if use_seven {
-                let presets = rivive::Skin7::presets();
-                let i = native
-                    .as_ref()
-                    .and_then(|s| presets.iter().position(|(_, p)| s == p))
-                    .unwrap_or_else(|| presets.iter().position(|(n, _)| *n == skin).unwrap_or(0));
-                let n = presets.len();
-                let delta = if left || app.keys.pressed(KeyCode::ArrowLeft) {
-                    n - 1
-                } else {
-                    1
-                };
-                if let Some((_, preset)) = (1..=n)
-                    .map(|step| &presets[(i + step * delta) % n])
-                    .find(|(name, _)| !name.starts_with("x_"))
-                {
-                    *native = Some(preset.clone());
-                }
-            } else {
-                let i = app
-                    .skin_names
-                    .iter()
-                    .position(|name| name == skin)
-                    .unwrap_or(0);
-                let delta = if left || app.keys.pressed(KeyCode::ArrowLeft) {
-                    app.skin_names.len().saturating_sub(1)
-                } else {
-                    1
-                };
-                let count = app.skin_names.len();
-                if let Some(next) = (1..=count)
-                    .map(|k| &app.skin_names[(i + k * delta) % count])
-                    .find(|n| app.skin_settings.allows(n))
-                {
-                    skin.clone_from(next);
-                }
-            }
-        }
-        let skin_hit = Rect::new(96., 588., 80., 60.);
-        if skin_hit.contains(mouse) && app.keys.clicked() {
-            app.skin_picker = Some(skin::Picker::default());
-        }
-        if app.keys.pressed(KeyCode::Tab) {
-            app.field = Some(if app.keys.shift_pressed(KeyCode::Tab) {
-                (app.field.unwrap_or(0) + 2) % 3
-            } else {
-                (app.field.unwrap_or(2) + 1) % 3
-            });
-        }
-        let old_address = app.address.clone();
-        for (i, (label, s, max)) in [
-            (tr("Server address", "Адрес сервера"), &mut app.address, 160),
-            (name_label, name, 15),
-            (tr("Password", "Пароль"), &mut app.config.password, 128),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (x, w) = [(227., 199.), (436., 177.), (623., 152.)][i];
-            let y = 622.;
-            let r = Rect::new(x, y, w, 42.);
-            if app.keys.clicked() && r.contains(mouse) {
-                app.field = Some(i);
-            }
-            text(canvas, label, x + 2., y - 9., 16, WHITE);
-            canvas.rounded(r, 6., BLACK.with_alpha(0.46));
-            if app.field == Some(i) {
-                app.keys.edit(s, max, &mut app.selected);
-                canvas.draw_rectangle(r.x + 5., r.y + r.h - 2., r.w - 10., 2., WHITE);
-            }
-            let mut field = if i == 2 {
-                "•".repeat(s.chars().count())
-            } else {
-                s.clone()
-            };
-            while canvas.width(&field, 17) > r.w - 30. {
-                field.remove(0);
-            }
-            if app.field == Some(i) {
-                if app.selected {
-                    canvas.draw_rectangle(x + 9., y + 8., canvas.width(&field, 17), 25., BLUE);
-                } else {
-                    field.push('│');
-                }
-            }
-            if i == 1 && app.edit_dummy && s.is_empty() {
-                text(
-                    canvas,
-                    tr("Auto (+2)", "Авто (+2)"),
-                    x + 17.,
-                    y + 26.,
-                    14,
-                    MUTED,
-                );
-            }
-            text(canvas, &field, x + 10., y + 27., 17, WHITE);
-        }
-        if app.address != old_address {
-            app.config.password.clear();
-        }
-
-        if button(
-            &app.keys,
-            canvas,
-            Rect::new(788., 620., 173., 46.),
-            tr("Connect   ↵", "Подключиться   ↵"),
-            mouse,
-            true,
-        ) || app.keys.enter()
-        {
-            app.start_settings = false;
-            app.connect();
-        }
     }
 }
 pub(super) fn menu_fade(canvas: &Canvas) -> Texture {
@@ -835,7 +550,6 @@ impl Renderer {
                 && !app.start_settings
                 && app.library.is_none()
                 && app.news_scroll.is_none()
-                && app.practice.is_none()
                 && app.pending.is_none()
                 && app.skin_picker.is_none()
             {
@@ -847,9 +561,7 @@ impl Renderer {
         let mouse = self.canvas.menu_layout(app.keys.cursor);
         let canvas = &self.canvas;
         let tr = language(app.locale);
-        if (app.local.is_some() && app.practice.is_none())
-            || app.menu_server.as_ref().is_some_and(|s| s.joining)
-        {
+        if app.local.is_some() || app.menu_server.as_ref().is_some_and(|s| s.joining) {
             dialog::frame(
                 canvas,
                 tr("Starting local server", "Запуск локального сервера"),
@@ -937,10 +649,6 @@ impl Renderer {
             }
         } else if app.start_settings {
             app.settings_menu(self, mouse);
-        } else if let Some(mut practice) = app.practice.take() {
-            if practice.show(canvas, app, mouse) {
-                app.practice = Some(practice);
-            }
         } else if app.library.as_ref().is_some_and(|l| !l.modal()) && self.menu_bar(app, mouse) {
             return true;
         } else if let Some(mut library) = app.library.take() {

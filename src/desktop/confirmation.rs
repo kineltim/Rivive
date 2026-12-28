@@ -34,7 +34,6 @@ impl App {
         self.browsing = false;
         self.selected = false;
         self.error.clear();
-        self.field = None;
         self.connection_prompt = locked.then_some(dialog::Prompt::Password);
         if !locked {
             self.connect();

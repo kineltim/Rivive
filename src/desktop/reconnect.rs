@@ -58,7 +58,6 @@ impl App {
                     ui::dialog::Prompt::Disconnected
                 },
             );
-            self.field = None;
             self.selected = false;
             self.keys.reset();
         }

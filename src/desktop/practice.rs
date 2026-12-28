@@ -63,6 +63,7 @@ fn load(path: Option<PathBuf>, name: &str) -> Result<Thumbnail> {
 
 #[derive(Default)]
 pub(super) struct Practice {
+    play: bool,
     entries: Vec<Entry>,
     indices: Vec<usize>,
     query: String,
@@ -78,8 +79,11 @@ pub(super) struct Practice {
     confirm: Option<usize>,
 }
 impl Practice {
-    pub fn new(app: &App) -> Self {
-        let mut p = Self::default();
+    pub fn new(app: &App, play: bool) -> Self {
+        let mut p = Self {
+            play,
+            ..Self::default()
+        };
         for (dir, edited) in [
             (editor::directory().ok(), true),
             (app.config.maps.clone(), false),
@@ -221,7 +225,7 @@ impl Practice {
         let tr = language(app.locale);
         let k = &app.keys;
         c.rounded(Rect::new(56., 46., 912., 626.), 14., BLACK.with_alpha(0.73));
-        let picking = app.editor.is_some();
+        let picking = !self.play;
         text(
             c,
             if picking {

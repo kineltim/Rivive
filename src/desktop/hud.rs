@@ -282,7 +282,8 @@ fn row(p: Rect, i: usize, n: usize) -> Rect {
 impl App {
     pub(super) fn hud_input(&mut self) {
         if !self.keys.hud_open {
-            if self.keys.overlay_open()
+            if self.client.is_none()
+                || self.keys.overlay_open()
                 || self.controls.chat.is_some()
                 || !self.keys.ctrl_pressed(KeyCode::F9)
             {

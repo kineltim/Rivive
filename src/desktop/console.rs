@@ -900,7 +900,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|c| c.state() == State::Online && c.playback().is_none())
             && self.controls.chat.is_none();
-        let local_key = self.keys.pressed(KeyCode::F1);
+        let local_key = self.keys.pressed(KeyCode::F1) && !self.keys.ctrl_pressed(KeyCode::F1);
         let esc = self.keys.console_open
             && (self.keys.pressed(KeyCode::Escape)
                 || self.keys.clicked()
@@ -2356,14 +2356,20 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_f1_reaches_controls_before_the_console() {
+    fn start_screen_ignores_legacy_panel_shortcuts() {
         let mut a = app();
         a.keys.press(KeyCode::ControlLeft, false, None);
         key(&mut a, KeyCode::F1, None);
+        key(&mut a, KeyCode::F9, None);
         a.keys.release_key(KeyCode::ControlLeft);
-        assert!(!a.keys.console_open);
         a.controls_input();
-        assert!(a.keys.bind_open);
+        a.hud_input();
+        a.console_input();
+        a.volume_input(None);
+        assert!(!a.keys.overlay_open());
+        a.keys.finish();
+        key(&mut a, KeyCode::F1, None);
+        assert!(a.keys.console_open);
     }
 
     #[test]

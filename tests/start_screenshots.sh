@@ -46,72 +46,33 @@ click() {
     xdotool mousemove "$1" "$2" sleep .2 mousedown 1 sleep .12 mouseup 1
     sleep .35
 }
-shot welcome
-click 5 400
 shot start
+for shortcut in Tab F5 F6 F7 F9 ctrl+F9 ctrl+F1 ctrl+s; do
+    key "$shortcut"
+    import -window "$win" check.png
+    # The animated background can move; the menu must stay in place.
+    magick "$out/rivive-start.png" check.png -compose difference -composite \
+        -colorspace gray -threshold 12% -format '%[fx:mean]' info: |
+        awk -v key="$shortcut" '$1 > 0.001 {print "Unexpected menu after " key > "/dev/stderr"; exit 1}'
+done
 key n
 shot news
 key End
 shot news-end
 key Escape
-key Tab
-shot quick-connect
-click 723 670
-shot countries
-key Escape
-key F7
-shot quick-dummy
-key F7
-key Escape
-key F5
+key e
+sleep .6
+key shift+F5
 shot local-maps
 key Down
 shot local-maps-2
 key Tab
 shot map-backups
 key Escape
-key F6
-shot skins
-key Tab
-shot skins-favorites
-key Tab
-key F4
-shot skins-07
-key Tab
-shot skins-07-parts
-key ctrl+s
-xdotool type --delay 80 Runner
-shot skins-07-save
-key Return
-key Delete
-shot skins-07-delete
-key Escape
 key Escape
 key F1
 shot console
 key F1
-key F9
-shot volume
-key Escape
-key ctrl+F9
-shot hud
-key F3
-shot nameplates
-key Escape
-key ctrl+F1
-shot controls
-key Return
-shot controls-key
-key d
-shot controls-conflict
-key Escape
-key Delete
-shot controls-clear
-key Escape
-click 280 700
-shot controls-reset
-key Escape
-key Escape
 click 120 707
 shot tutorial-offline
 sleep 5

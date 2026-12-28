@@ -31,6 +31,9 @@ xdotool windowfocus "$win"
 sleep .7
 press() { xdotool key "$1"; sleep .22; }
 console() { xdotool type --delay 22 -- "$1"; press Return; }
+press s
+xdotool mousemove --window "$win" 1180 284 click 1
+sleep .4
 }
 click() { xdotool mousemove --window "$win" "$((71+$1*10/9))" "$(($2*10/9))" click 1; sleep .28; }
 start "$1"
