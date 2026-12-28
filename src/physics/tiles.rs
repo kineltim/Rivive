@@ -27,6 +27,11 @@ fn layers(map: &Map, i: usize) -> [(u8, u8); 2] {
         (tile, flags),
     ]
 }
+pub(super) fn wall_jump_tile(map: &Map, x: i32, y: i32) -> bool {
+    layers(map, index(map, x as f32, y as f32))
+        .iter()
+        .any(|&(tile, _)| tile == 16)
+}
 fn stopper(tile: u8, flags: u8, side: u8) -> u8 {
     if side == 0 && tile != 60 {
         return 0;
@@ -193,7 +198,8 @@ impl Body {
             13 if self.freeze_end < 0 => self.freeze_end = 0,
             144 if can_freeze => self.flags |= LIVE_FREEZE,
             145 => self.flags &= !LIVE_FREEZE,
-            16 if self.wall && self.vy > 0. => {
+            16 if self.wall_jump == WallJump::Colliding && self.vy > 0. => {
+                self.wall_jump = WallJump::Spent;
                 self.jumped = 1;
                 self.total = (self.jumps - 2).max(0);
             }

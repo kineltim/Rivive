@@ -408,6 +408,13 @@ pub struct Pose {
     pub hook: Option<[f32; 2]>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WallJump {
+    Ready,
+    Colliding,
+    Spent,
+}
+
 pub(crate) struct Body {
     id: i32,
     team: i32,
@@ -427,7 +434,7 @@ pub(crate) struct Body {
     zone_override: Option<u8>,
     checkpoint: u8,
     refill: bool,
-    wall: bool,
+    wall_jump: WallJump,
     pub x: f32,
     pub y: f32,
     vx: f32,
@@ -457,7 +464,7 @@ impl Body {
             zone_override: None,
             checkpoint: 0,
             refill: false,
-            wall: false,
+            wall_jump: WallJump::Ready,
             x: c[1] as f32,
             y: c[2] as f32,
             vx: c[3] as f32 / 256.,
@@ -591,12 +598,23 @@ impl Body {
         }
         let start = self.peer();
         self.restrict(map, switches);
-        self.wall = false;
         let speed = self.vx.hypot(self.vy) * 50.;
         let ramp = tune.ramp(speed);
         self.vx = (self.vx * ramp).clamp(-100., 100.);
         self.vy = self.vy.clamp(-100., 100.);
+        let old_vx = self.vx;
         self.move_box(map, tune);
+        // CCharacterCore::Move: only horizontal motion rearms a wall jump.
+        // Pushing into the same wall every tick is still one contact.
+        if self.vx.abs() >= 0.001 {
+            self.wall_jump = WallJump::Ready;
+        } else if self.wall_jump != WallJump::Spent {
+            self.wall_jump = if old_vx != 0. {
+                WallJump::Colliding
+            } else {
+                WallJump::Ready
+            };
+        }
         self.collide_path(start, peers, tune);
         self.hook.quantize();
         self.x = self.x.round();
@@ -614,7 +632,6 @@ impl Body {
                 let hit_y = hits(map, self.x, ny);
                 let hit_x = hits(map, nx, self.y);
                 if hit_x || !hit_y {
-                    self.wall = true;
                     self.vx *= -t[45].clamp(-1., 1.);
                 } else {
                     self.x = nx;
@@ -1095,6 +1112,46 @@ mod race_tests {
         b.weapon = 5;
         b.load_race(&[flags | (1 << 19), 0, 2], 101);
         assert_eq!(b.weapon, 5);
+    }
+    #[test]
+    fn front_wall_jump_needs_a_new_contact_to_rearm() {
+        let (mut map, tune, mut tee) = setup();
+        map.front = vec![[0; 4]; map.tiles.len()];
+        for row in 0..8 {
+            map.tiles[row * 24] = 1;
+            map.front[row * 24 + 1][0] = 16;
+        }
+        tee.x = 46.;
+        tee.vy = 2.;
+        tee.jumped = 2;
+        tee.total = 1;
+        let toward = Input {
+            direction: -1,
+            ..Input::default()
+        };
+        tee.step(&map, &tune, Some(toward), &[]);
+        tee.step(&map, &tune, Some(toward), &[]);
+        assert_eq!((tee.jumped, tee.total), (1, 0));
+        tee.step(&map, &tune, Some(toward), &[]);
+        assert_eq!(tee.jumped, 0);
+        // Spending the jump and falling along the same wall cannot refill it.
+        tee.jumped = 2;
+        tee.total = 1;
+        tee.step(&map, &tune, Some(toward), &[]);
+        assert_eq!((tee.jumped, tee.total), (2, 1));
+        tee.step(
+            &map,
+            &tune,
+            Some(Input {
+                direction: 1,
+                ..toward
+            }),
+            &[],
+        );
+        for _ in 0..5 {
+            tee.step(&map, &tune, Some(toward), &[]);
+        }
+        assert_eq!((tee.jumped, tee.total), (0, 0));
     }
     #[test]
     fn multi_jump_refill_and_jetpack() {

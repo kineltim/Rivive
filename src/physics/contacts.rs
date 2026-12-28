@@ -84,6 +84,7 @@ impl PreInputs {
         });
         let Some(prev) = previous else {
             self.contacts = 0;
+            self.wall_jumps.clear();
             return;
         };
         let ninja = options.antiping()
@@ -91,7 +92,21 @@ impl PreInputs {
             && s.objects(CHARACTER).any(|(_, c)| {
                 c[19] == 5 && c[21] > 0 && (0..10).contains(&s.tick.saturating_sub(c[21]))
             });
-        if options.players() < 2 && !ninja {
+        // Only replay local tees near a wall jump tile. Carry the latch
+        // through the confirmed tick, never through the future render lead.
+        let owners = [s.local_id(), self.partner_id()];
+        let wall = options.enabled()
+            && owners.into_iter().flatten().any(|id| {
+                s.get(CHARACTER, id).is_some_and(|c| {
+                    c[3] == 0
+                        && (wall_jump_tile(map, c[1], c[2])
+                            || self.wall_jumps.iter().any(|&(owner, _)| owner == id))
+                })
+            });
+        if !wall {
+            self.wall_jumps.clear();
+        }
+        if options.players() < 2 && !ninja && !wall {
             self.contacts = 0;
             return;
         }
@@ -103,6 +118,19 @@ impl PreInputs {
         let end = inputs.partition_point(|(tick, _)| *tick <= s.tick);
         let replay = inputs.range(first..end).copied().collect();
         let world = Prediction::new(map, tune, prev, teams, &replay, self, options);
+        if wall {
+            self.wall_jumps.clear();
+            for id in owners.into_iter().flatten() {
+                if let Some((state, x)) = world.wall_jump(id)
+                    && state != WallJump::Ready
+                    && let Some(c) = s.get(CHARACTER, id)
+                    && c[3] == 0
+                    && c[1] == x
+                {
+                    self.wall_jumps.push((id, state));
+                }
+            }
+        }
         if ninja {
             self.ninja.confirm(s, &world);
         }

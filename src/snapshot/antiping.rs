@@ -297,6 +297,67 @@ fn hammer_contact_survives_snapshot_without_repeating_impulse() {
 }
 
 #[test]
+fn predict_jump_after_sliding_on_wall() {
+    let mut m = map();
+    for row in 0..20 {
+        m.tiles[row * 20 + 4] = 16;
+        m.tiles[row * 20 + 5] = 1;
+    }
+    let mut s = frame(100);
+    let c = tee(&mut s, 0);
+    c[1] = 145;
+    c[4] = 4 * 256;
+    c[7] = 2;
+    s.items.get_mut(&(0x4000 << 16)).unwrap().push(1);
+    let inputs = (101..=107)
+        .map(|tick| {
+            (
+                tick,
+                Input {
+                    direction: 1,
+                    jump: tick == 105,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let world = Prediction::new(
+        &m,
+        &Tuning::default(),
+        &s,
+        &[0; 128],
+        &inputs,
+        &PreInputs::default(),
+        opts(1),
+    );
+    let pos = world.pose(0).unwrap().position;
+    assert!(
+        pos[1] < 100,
+        "expected upward jump before snapshot: {pos:?}"
+    );
+
+    // The next snapshot acknowledges the refill, before jump is pressed.
+    // Replaying the same input from that tick must not take the jump away.
+    let mut h = History::default();
+    h.frames.push_back(s);
+    let mut next = frame(102);
+    tee(&mut next, 0)[1..8].copy_from_slice(&[145, 110, 0, 5 * 256, 0, 1, 1]);
+    next.items.get_mut(&(0x4000 << 16)).unwrap().push(0);
+    h.frames.push_back(next);
+    let mut pre = PreInputs::default();
+    pre.confirm_contacts(&h, &m, &Tuning::default(), &[0; 128], &inputs, opts(1));
+    let updated = Prediction::new(
+        &m,
+        &Tuning::default(),
+        h.latest().unwrap(),
+        &[0; 128],
+        &inputs,
+        &pre,
+        opts(1),
+    );
+    assert_eq!(updated.pose(0).unwrap().position, pos);
+}
+#[test]
 fn local_partner_can_pull_main_without_remote_prediction() {
     let s = frame(100);
     let inputs = (101..=105).map(|t| (t, Input::default())).collect();

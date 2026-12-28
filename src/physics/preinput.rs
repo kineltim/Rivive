@@ -10,6 +10,8 @@ pub(crate) const PREINPUT: uuid::Uuid = uuid::uuid!("b5d3a686-ad59-382c-b3de-d9f
 
 #[derive(Default)]
 pub(crate) struct PreInputs {
+    // Neither the last horizontal collision nor the wall jump latch is sent.
+    pub(super) wall_jumps: Vec<(i32, super::WallJump)>,
     pub(super) lights: super::entities::Lights,
     pub(super) flight: super::projectile::FlightHistory,
     pub(super) contacts: u128,
@@ -122,6 +124,7 @@ impl PreInputs {
         };
         self.pending.retain(|&(_, owner), _| owner != id);
         self.previous.remove(&id);
+        self.wall_jumps.retain(|&(owner, _)| owner != id);
         true
     }
     pub fn reset_contacts(&mut self) {

@@ -303,6 +303,12 @@ impl Prediction {
             };
             b.reckon(s.tick, c[0], map, tuning);
             b.load_race(ext, s.tick);
+            if b.vx == 0.
+                && let Some(&(_, state)) =
+                    preinputs.wall_jumps.iter().find(|&&(owner, _)| owner == id)
+            {
+                b.wall_jump = state;
+            }
             if result.weapons_enabled && (Some(id) == result.local || firing[id as usize]) {
                 let mut weapon = projectile::LocalWeapon::from_snapshot(b.weapon, c[21], tuning);
                 if b.weapon == 0 && preinputs.hammer_hits.get(&id) == Some(&c[21]) {
@@ -411,6 +417,10 @@ impl Prediction {
             }
         }
         result
+    }
+    pub(super) fn wall_jump(&self, id: i32) -> Option<(WallJump, i32)> {
+        let b = self.bodies.iter().find(|b| b.id == id)?;
+        Some((b.wall_jump, b.x as i32))
     }
     fn poses(&self) -> Vec<(i32, Pose)> {
         self.bodies
