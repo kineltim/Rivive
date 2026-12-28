@@ -946,12 +946,8 @@ impl Renderer {
         let scale = canvas.hud_scale(app.keys.camera.cl_hud_scale);
         let size = canvas.hud_layout(app.keys.camera.cl_hud_scale);
         let w = size.x;
-        // Reserve the pause action strip, including space for team warnings below it.
-        let equipment_bottom = if app.keys.game_menu {
-            size.y * 94. / 720.
-        } else {
-            target.map_or(0., |id| self.equipment(app, c, s, id))
-        };
+        // The translucent pause tabs cover the same HUD as the game.
+        let equipment_bottom = target.map_or(0., |id| self.equipment(app, c, s, id));
         let status_bottom = self.round_status(app, c, s, size, equipment_bottom);
         let top = app.touch_margin(true, false) / scale;
         let right = |msg: &str, y: f32, font: u16, tint: Color| {

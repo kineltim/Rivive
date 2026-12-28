@@ -58,7 +58,7 @@ test -n "$win" || { cat game.log; exit 1; }
 xdotool windowfocus "$win" windowmove "$win" 0 0 windowsize "$win" 1280 800
 source "$gui_ready"
 wait_for_frame "$win" "$game" || { cat game.log; exit 1; }
-snap() { sleep .4; timeout 4s import -window "$win" "$artifacts/$1.png"; }
+snap() { sleep .4; timeout 10s import -window "$win" "$artifacts/$1.png"; }
 click() { menu_click "$@"; }
 press() { xdotool key "$1"; sleep .25; }
 number() {
@@ -282,7 +282,7 @@ click 1187 29; snap ingame
 tab 9; click 128 85; click 165 227; snap comfort
 click 430 227; snap entityset
 tab 2; snap gameplayer
-tab 5; click 340 686; snap livebind
+tab 5; click 886 384; snap livebind
 xdotool key Escape; snap liveback
 tab 8; snap layers
 number 179 384 50; snap half
@@ -318,11 +318,12 @@ sleep .4
 click 53 614; click 53 640; click 53 667; click 53 694
 number 650 667 2
 click 585 694; snap quickvideo
-xdotool key Escape; snap back
 xdotool key Escape; snap resume
 xdotool key F5; snap artwork
 xdotool key F5; snap entities
 xdotool key Escape; sleep .4
+snap reopened
+click 77 29; snap back
 xdotool key ctrl+d; sleep .8
 snap post
 press r

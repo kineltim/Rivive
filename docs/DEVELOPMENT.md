@@ -156,6 +156,8 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | --- | --- |
 | `bash tests/friends_gui.sh ./rivive` | Выбор языка, поиск и боковая вкладка друзей |
 | `COUNTRY_TOUR=1 bash tests/settings_screenshots.sh rivive ./rivive target/flags` | Флаг игрока, отмена, чувствительность, прокрутка и ручной адрес |
+| `CUSTOM_BINDS_TOUR=1 SETTINGS_RU=1 bash tests/settings_screenshots.sh rivive ./rivive target/binds` | Перенос цепочки команд, удержание модификатора и проверка сохранённых привязок |
+| `PAUSE_TOUR=1 PAUSE_NAV=1 SETTINGS_RU=1 bash tests/settings_screenshots.sh rivive ./rivive target/pause` | Переходы между игрой, настройками и игроками на Tutorial. Задайте абсолютный путь `DDNET_SERVER`. Для DM вместо него задайте `PAUSE_DM=1`, `TEEWORLDS_SERVER` и `TEEWORLDS_MAPS` с картой `ctf1.map` |
 | `bash tests/editor_tabs_gui.sh ./rivive` | Вкладки карт, раздельные истории и автоперезагрузка на сервере |
 | `DDNET_REFERENCE=/path/to/DDNet bash tests/editor_art_gui.sh ./rivive` | Группы, слои, огибающая, звук и чтение сохранённой карты в DDNet |
 | `bash tests/gl_versions_gui.sh ./rivive` | Запросы контекстов GL и GLES, откат и восстановление |

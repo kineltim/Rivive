@@ -116,7 +116,8 @@ impl Renderer {
         let Some((i, at)) = app.menu_hover else {
             return;
         };
-        if at.elapsed() < Duration::from_millis(500) {
+        let alpha = ((at.elapsed().as_secs_f32() - 0.75) / 0.25).clamp(0., 1.);
+        if alpha == 0. {
             return;
         }
         let tr = language(app.locale);
@@ -138,12 +139,16 @@ impl Renderer {
         };
         let c = &self.canvas;
         let mouse = c.menu_layout(app.keys.cursor);
-        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
-        let name = fit(c, name, 420., 16);
-        let w = c.width(&name, 16) + 20.;
-        let x = (mouse.x - w * 0.5).clamp(512. - edge, 512. + edge - w);
-        c.rounded(Rect::new(x, 46., w, 30.), 6., BLACK.with_alpha(0.85));
-        c.outlined(&name, x + 10., 67., 16, WHITE);
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 6.;
+        let name = fit(c, name, edge * 2. - 12., 17);
+        let w = (c.width(&name, 17) + 12.).min(edge * 2.);
+        let x = 512. + (mouse.x - 512. - w * 0.5).clamp(-edge, edge - w);
+        c.rounded(
+            Rect::new(x, 46.8, w, 28.8),
+            6.,
+            Color([0.2, 0.2, 0.2, 0.8 * alpha]),
+        );
+        c.outlined(&name, x + 6., 69.6, 17, WHITE.with_alpha(alpha));
     }
     pub(super) fn menu_bar(&self, app: &mut App, mouse: Vec2) -> bool {
         let online = app.client.is_some();

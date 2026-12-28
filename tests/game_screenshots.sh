@@ -114,6 +114,9 @@ visit graphics 1180 1 430
 visit sound 1180 1 478
 visit ddnet 1180 1 526
 press Escape
+shot from-settings
+press Escape
+shot reopened-settings
 visit return 75
 menu_click 330 75
 sleep 1

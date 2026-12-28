@@ -72,8 +72,17 @@ shot() {
     import -window "$win" "$out/$kind-$1.png"
 }
 visit() {
-    menu_click "$2" "$3" "${4:-1}"
-    sleep .35
+    if [[ ${PAUSE_NAV:-0} == 1 ]]; then
+        # Software rendering can take several frames to register hover,
+        # press and release. Keep the pointer on the tab until it changes.
+        menu_move "$2" "$3"
+        sleep .25
+        xdotool mousedown 1 sleep .25 mouseup 1
+        sleep .85
+    else
+        menu_click "$2" "$3" "${4:-1}"
+        sleep .35
+    fi
     import -window "$win" "$out/$kind-$1.png"
 }
 shot start
@@ -99,16 +108,27 @@ if [[ $kind == ddnet && ${EDITOR_TOUR:-0} == 1 ]]; then
     exit
 fi
 if [[ ${PAUSE_TOUR:-0} == 1 ]]; then
-    server=${DDNET_SERVER:?absolute path to DDNet-Server}
     port=$(python3 -c 'import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-    "$server" 'sv_register 0' 'bindaddr 127.0.0.1' "sv_port $port" 'sv_map Tutorial' 'sv_motd ""' >"$out/$kind-server.log" 2>&1 &
+    address="127.0.0.1:$port"
+    if [[ ${PAUSE_DM:-0} == 1 ]]; then
+        server=${TEEWORLDS_SERVER:?absolute path to teeworlds_srv}
+        mkdir -p maps
+        cp "${TEEWORLDS_MAPS:?map directory}/ctf1.map" maps/
+        printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
+        address="tw-0.7+udp://$address"
+        map_args=('sv_map ctf1' 'sv_gametype dm')
+    else
+        server=${DDNET_SERVER:?absolute path to DDNet-Server}
+        map_args=('sv_map Tutorial')
+    fi
+    "$server" 'sv_register 0' 'bindaddr 127.0.0.1' "sv_port $port" "${map_args[@]}" 'sv_motd ""' >"$out/$kind-server.log" 2>&1 &
     srv=$!
     trap 'kill "$game" "$srv" 2>/dev/null || true; wait "$game" "$srv" || true; rm -rf "$work"' EXIT
     sleep 1
     kill -0 "$srv"
     xdotool key F1
     sleep .6
-    xdotool type --delay 35 "connect 127.0.0.1:$port"
+    xdotool type --delay 45 "connect $address"
     xdotool key Return
     if [[ $kind == ddnet ]]; then
         sleep .5
@@ -116,12 +136,73 @@ if [[ ${PAUSE_TOUR:-0} == 1 ]]; then
     fi
     sleep 12
     grep -q 'entered the game' "$out/$kind-server.log"
-    # Dismiss the console or the server message before opening the menu.
-    xdotool key Escape
-    sleep .6
+    # DDNet has no server message on vanilla DM. Rivive still has F1 open.
+    if [[ $kind == rivive || ${PAUSE_DM:-0} != 1 ]]; then
+        xdotool key Escape
+        sleep .6
+    fi
     xdotool key Escape
     sleep .5
     visit game 75 29
+    if [[ ${PAUSE_NAV:-0} == 1 ]]; then
+        # Compare panels within each client, allowing small changes in the
+        # background. The default crop leaves out the cursor, clock and HUD.
+        compare_panel() {
+            magick "$out/$kind-$1.png" "$out/$kind-$2.png" -crop "${4:-998x625+42+75}" \
+                +repage -compose difference -composite -format '%[fx:mean]\n' info: |
+                awk -v mode="$3" -v pair="$1/$2" \
+                    '{print pair, $1; ok = (mode == "same" ? $1 < 0.02 : $1 > 0.06)} END {exit !ok}'
+        }
+        if [[ ${PAUSE_DM:-0} == 1 ]]; then
+            visit vote 608 29
+        else
+            visit ghosts 608 29
+            visit vote 738 29
+        fi
+        visit settings 1187 29
+        visit controls 1180 380
+        visit capture 886 384
+        xdotool key Escape
+        shot cancelled
+        xdotool key Escape
+        shot playing
+        xdotool key Escape
+        shot reopened
+        visit players 194 29
+        # A software renderer may still be presenting the click frame.
+        # Wait for the new panel without sending another input event.
+        for _ in {1..12}; do
+            if compare_panel controls players different >/dev/null; then break; fi
+            sleep .2
+            import -window "$win" "$out/$kind-players.png"
+        done
+        xdotool key Escape
+        shot from-players
+        xdotool key Escape
+        shot players-again
+        visit settings-again 1187 29
+        visit game-again 75 29
+        for pair in demos:1070 editor:1130 settings:1187 quit:1244; do
+            menu_move "${pair#*:}" 29
+            sleep 1.25
+            import -window "$win" "$out/$kind-hint-${pair%:*}.png"
+        done
+        compare_panel game vote different
+        compare_panel game game-again same
+        compare_panel game controls same 345x28+150+16
+        compare_panel playing controls different 345x28+150+16
+        compare_panel controls cancelled same
+        compare_panel controls playing different
+        compare_panel controls reopened same
+        compare_panel controls players different
+        compare_panel players from-players different
+        compare_panel players players-again same
+        compare_panel controls settings-again same
+        magick "$out/$kind-capture.png" -crop 250x26+761+371 +repage \
+            -fx 'g>r+0.21 && g>b+0.21 ? 1 : 0' -format '%[fx:mean]\n' info: |
+            awk '{ok = $1 > 0.5} END {exit !ok}'
+        exit
+    fi
     visit players 194 29
     visit server 330 29
     visit servers 470 29

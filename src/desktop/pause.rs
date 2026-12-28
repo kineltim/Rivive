@@ -4,9 +4,31 @@ use super::{ui::fit, *};
 #[derive(Default)]
 pub(super) struct Panel {
     tab: Tab,
-    pub(super) direct_settings: bool,
     page: usize,
     message: String,
+    icons: [TabAnimation; 4],
+}
+
+#[derive(Default)]
+struct TabAnimation {
+    last: Option<Instant>,
+    active: bool,
+    amount: f32,
+}
+
+impl TabAnimation {
+    // DDNet animates the drawn tab over 100 ms, keeping the hit area fixed.
+    fn lift(&mut self, now: Instant, active: bool) -> f32 {
+        let elapsed = self.last.replace(now).map(|t| now.duration_since(t));
+        if let Some(dt) = elapsed.filter(|d| *d <= Duration::from_millis(100)) {
+            let step = dt.as_secs_f32() * 10.;
+            self.amount = (self.amount + if active { step } else { -step }).clamp(0., 1.);
+        } else {
+            self.amount = f32::from(self.active);
+        }
+        self.active = active;
+        3. * self.amount
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +40,11 @@ enum Tab {
     Ghosts,
     Vote,
     Players,
+    Settings,
 }
 #[derive(Clone, Copy)]
 enum MenuAction {
     AutoCamera,
-    Settings,
     Resume,
     Kill,
     Disconnect,
@@ -160,25 +182,89 @@ fn team_status_uses_versioned_server_limits_and_map_defaults() {
         Some("allowed (minimum 3, maximum 4)")
     );
 }
+// CGameClient::GetGameInfo: since GameInfoEx v3 the server can set
+// GAMEINFOFLAG_RACE independently of the game type and race sounds.
+fn show_ghost_tab(info: &[i32], game_type: &str) -> bool {
+    match info {
+        [flags, version, ..] if *version >= 3 => flags & (1 << 10) != 0,
+        [flags, 1..=2, ..] => flags & ((1 << 1) | (1 << 2) | (1 << 4) | (1 << 5)) != 0,
+        _ => {
+            let mode = game_type.to_ascii_lowercase();
+            mode.contains("race") || mode.contains("fastcap")
+        }
+    }
+}
+
+impl Panel {
+    pub(super) fn reset_session(&mut self) {
+        self.page = 0;
+        self.message.clear();
+    }
+}
+
 impl App {
-    pub(super) fn pause_shortcuts(&mut self) {
-        if self.keys.overlay_open() || self.controls.chat.is_some() || self.client.is_none() {
-            return;
+    fn race_tab_available(&self) -> bool {
+        let client = self.active_client();
+        let info = client
+            .snapshot()
+            .and_then(|s| s.extended(rivive::snapshot::GAME_INFO_EX).next())
+            .map_or(&[][..], |(_, data)| data);
+        show_ghost_tab(
+            info,
+            client
+                .server_info
+                .as_ref()
+                .map_or("", |s| s.game_type.as_str()),
+        )
+    }
+
+    pub(super) fn open_game_settings(&mut self) {
+        self.select_pause_tab(Tab::Settings);
+    }
+
+    fn select_pause_tab(&mut self, tab: Tab) -> bool {
+        if tab == Tab::Ghosts && (!self.race_tab_available() || !self.prepare_ghost_panel()) {
+            return false;
         }
-        if self.keys.hit(Action::GhostMenu) && self.prepare_ghost_panel() {
-            self.pause.tab = Tab::Ghosts;
-        } else if self.keys.hit(Action::Voting)
-            && self.active_client().playback().is_none()
-            && self.active_client().state() == State::Online
-        {
-            self.prepare_vote_panel();
-            self.pause.tab = Tab::Vote;
-        } else {
-            return;
+        if self.pause.tab == Tab::Browser && tab != Tab::Browser {
+            self.browser.cancel_probes();
+            self.browser.clear_focus();
         }
-        self.pause.page = 0;
-        self.pause.message.clear();
+        self.pause.reset_session();
+        self.pause.tab = tab;
         self.keys.game_menu = true;
+        self.start_settings = false;
+        self.controls.release();
+        self.keys.reset();
+        self.keys.released = false;
+        match tab {
+            Tab::Settings => self.open_settings(),
+            Tab::Vote => self.prepare_vote_panel(),
+            Tab::Browser => {
+                self.browser.clear_focus();
+                if self.browser.entries.is_empty() {
+                    self.browser.refresh();
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    pub(super) fn pause_shortcuts(&mut self) {
+        if self.keys.overlay_open()
+            || self.controls.chat.is_some()
+            || self.client.is_none()
+            || self.active_client().playback().is_some()
+            || self.active_client().state() != State::Online
+        {
+            return;
+        }
+        if self.keys.hit(Action::GhostMenu) {
+            self.select_pause_tab(Tab::Ghosts);
+        } else if self.keys.hit(Action::Voting) {
+            self.select_pause_tab(Tab::Vote);
+        }
     }
     pub(super) fn pause_input(&mut self) {
         if self.client.is_none() {
@@ -211,23 +297,21 @@ impl App {
         if self.keys.game_menu && self.pause.tab == Tab::Vote && self.voting.reviewing() {
             return;
         }
-        if self.keys.game_menu || !self.keys.overlay_open() {
-            if self.keys.game_menu && self.pause.tab == Tab::Browser {
-                self.browser.cancel_probes();
-                self.browser.clear_focus();
-            }
-            self.keys.game_menu = !self.keys.game_menu;
-            self.pause.tab = Tab::Game;
-            self.pause.page = 0;
-            self.pause.message.clear();
-            self.controls.release();
-            self.keys.reset();
-            self.keys.released = false;
+        if self.keys.game_menu {
+            self.leave_menu();
+        } else if !self.keys.overlay_open() && !self.select_pause_tab(self.pause.tab) {
+            self.select_pause_tab(Tab::Game);
         }
     }
-    fn leave_menu(&mut self) {
+    pub(super) fn leave_menu(&mut self) {
+        if self.pause.tab == Tab::Browser {
+            self.browser.cancel_probes();
+            self.browser.clear_focus();
+        }
+        self.start_settings = false;
         self.keys.game_menu = false;
         self.keys.reset();
+        self.keys.released = false;
         self.controls.release();
     }
     pub(super) fn player_button(
@@ -324,10 +408,8 @@ impl App {
                 self.disconnect();
             }
             ShowPlayers => {
-                self.pause.tab = Tab::Players;
-                self.pause.page = 0;
+                self.select_pause_tab(Tab::Players);
             }
-            Settings => self.open_settings(),
             Resume => self.leave_menu(),
             Kill => {
                 self.command("kill")?;
@@ -969,122 +1051,129 @@ impl App {
         self.pause.page = offset;
     }
 
+    // Apply navigation after drawing the current page. Otherwise a click can
+    // present a frame with only the tab strip and an empty panel.
+    pub(super) fn pause_bar(&mut self, c: &Canvas, m: Vec2) {
+        let tr = language(self.locale);
+        let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
+        let right = 512. + edge;
+        let mut x = 512. - edge;
+        for (width, label, tab) in [
+            (108., tr("Game", "Игра"), Tab::Game),
+            (108., tr("Players", "Игроки"), Tab::Players),
+            (156., tr("Server info", "Информация"), Tab::Server),
+            (108., tr("Browser", "Браузер"), Tab::Browser),
+            (108., tr("Ghost", "Тень"), Tab::Ghosts),
+            (120., tr("Call vote", "Голосование"), Tab::Vote),
+        ] {
+            if tab == Tab::Ghosts && !self.race_tab_available() {
+                continue;
+            }
+            let r = Rect::new(x, 12., width, 28.8);
+            let hot = r.contains(m);
+            let active = tab == self.pause.tab;
+            let color = if hot && !active {
+                WHITE.with_alpha(0.75)
+            } else {
+                self.hud.menu_color(active)
+            };
+            c.rounded_corners(
+                r,
+                12.,
+                color,
+                [tab == Tab::Game, tab == Tab::Vote, false, false],
+            );
+            let font = if c.width(label, 19) > width - 5. {
+                16
+            } else {
+                19
+            };
+            c.outlined(
+                label,
+                x + (width - c.width(label, font)) * 0.5,
+                33.,
+                font,
+                WHITE,
+            );
+            if hot
+                && self.keys.clicked()
+                && !active
+                && (!self.start_settings || self.commit_profile())
+            {
+                self.select_pause_tab(tab);
+            }
+            x += width;
+        }
+        use ui::Icon;
+        let now = Instant::now();
+        for (i, glyph) in [Icon::Power, Icon::Settings, Icon::Editor, Icon::Demos]
+            .into_iter()
+            .enumerate()
+        {
+            let mut r = Rect::new(right - 39.6 - i as f32 * 51.6, 12., 39.6, 28.8);
+            let hot = r.contains(m);
+            if hot {
+                // The same four icons appear left to right at indices 4..=7 in menu_bar.
+                self.menu_hover = Some((7 - i, now));
+            }
+            let active = i == 1 && self.pause.tab == Tab::Settings;
+            let lift = self.pause.icons[i].lift(now, hot || active);
+            r.y -= lift;
+            r.h += lift;
+            let color = if active || !hot {
+                self.hud.menu_color(active)
+            } else if i == 0 {
+                Color::from_hex(0xff0000).with_alpha(0.5)
+            } else {
+                WHITE.with_alpha(0.75)
+            };
+            c.rounded_corners(r, 12., color, [true, true, false, false]);
+            ui::icon(c, glyph, vec2(r.x + 19.8, 26.4 - lift));
+            if hot && self.keys.clicked() && !active {
+                if self.start_settings && !self.commit_profile() {
+                    return;
+                }
+                match i {
+                    0 => {
+                        if !self.ask_to_leave(confirmation::Request::Quit) {
+                            self.console.quit = true;
+                        }
+                    }
+                    1 => self.open_game_settings(),
+                    2 => {
+                        if let Err(err) = self.editor_command("editor", "") {
+                            self.notice = Some((err.to_string(), Instant::now()));
+                        } else {
+                            self.leave_menu();
+                        }
+                    }
+                    _ => self.confirm_switch(confirmation::Request::Demos),
+                }
+            }
+        }
+    }
+
     pub(super) fn draw_pause(&mut self, renderer: &Renderer) {
         let c = &renderer.canvas;
-        let tr = language(self.locale);
         c.screen_layout();
         let mouse = c.menu_layout(self.keys.cursor);
         let modal = self.pause.tab == Tab::Browser
-            && (self.flag_picker.is_some() || self.browser.pages.contacts.confirm.is_some());
+            && (self.flag_picker.is_some() || self.browser.pages.contacts.confirm.is_some())
+            || self.pause.tab == Tab::Vote && self.voting.reviewing();
         let m = if modal { Vec2::splat(-10000.) } else { mouse };
-        if self.start_settings {
-            self.settings_menu(renderer, m);
-            c.screen_layout();
-            return;
-        }
         let snap = self.active_client().snapshot();
         let observer = snap.is_some_and(|s| s.spectating());
         let watching = observer || snap.is_some_and(|s| s.spectator_view().is_some());
         let mut action = None;
-        {
-            let edge = (360. * c.size.x / c.size.y).max(512.) - 12.;
-            let right = 512. + edge;
-            let mut x = 512. - edge;
-            for (width, label, tab) in [
-                (108., tr("Game", "Игра"), Tab::Game),
-                (108., tr("Players", "Игроки"), Tab::Players),
-                (156., tr("Server info", "Информация"), Tab::Server),
-                (108., tr("Browser", "Браузер"), Tab::Browser),
-                (108., tr("Ghost", "Тень"), Tab::Ghosts),
-                (146., tr("Call vote", "Голосование"), Tab::Vote),
-            ] {
-                let r = Rect::new(x, 12., width, 29.);
-                let hot = r.contains(m);
-                let active = tab == self.pause.tab;
-                let color = if hot && !active {
-                    WHITE.with_alpha(0.75)
-                } else {
-                    self.hud.menu_color(active)
-                };
-                c.rounded_corners(
-                    r,
-                    12.,
-                    color,
-                    [tab == Tab::Game, tab == Tab::Vote, false, false],
-                );
-                let font = if c.width(label, 19) > width - 5. {
-                    16
-                } else {
-                    19
-                };
-                c.outlined(
-                    label,
-                    x + (width - c.width(label, font)) * 0.5,
-                    33.,
-                    font,
-                    WHITE,
-                );
-                if hot
-                    && self.keys.clicked()
-                    && self.pause.tab != tab
-                    && (tab != Tab::Ghosts || self.prepare_ghost_panel())
-                {
-                    if tab == Tab::Vote {
-                        self.prepare_vote_panel();
-                    }
-                    self.pause.page = 0;
-                    self.pause.message.clear();
-                    self.pause.tab = tab;
-                    if tab == Tab::Browser {
-                        self.browser.clear_focus();
-                        if self.browser.entries.is_empty() {
-                            self.browser.refresh();
-                        }
-                    }
-                    self.keys.reset();
-                }
-                x += width;
-            }
-            use ui::Icon;
-            for (i, glyph) in [Icon::Power, Icon::Settings, Icon::Editor, Icon::Demos]
-                .into_iter()
-                .enumerate()
-            {
-                let r = Rect::new(right - 40. - i as f32 * 51.5, 12., 40., 29.);
-                let hot = r.contains(m);
-                let color = if !hot {
-                    self.hud.menu_color(false)
-                } else if i == 0 {
-                    Color::from_hex(0xff0000).with_alpha(0.5)
-                } else {
-                    WHITE.with_alpha(0.75)
-                };
-                c.rounded_corners(r, 12., color, [true, true, false, false]);
-                ui::icon(c, glyph, vec2(r.x + 20., 26.));
-                if hot && self.keys.clicked() {
-                    match i {
-                        0 => {
-                            if !self.ask_to_leave(confirmation::Request::Quit) {
-                                self.console.quit = true;
-                            }
-                        }
-                        1 => action = Some(MenuAction::Settings),
-                        2 => {
-                            if let Err(err) = self.editor_command("editor", "") {
-                                self.notice = Some((err.to_string(), Instant::now()));
-                            }
-                        }
-                        _ => self.confirm_switch(confirmation::Request::Demos),
-                    }
-                }
-            }
-            if self.keys.enter()
-                && !matches!(self.pause.tab, Tab::Browser | Tab::Ghosts | Tab::Vote)
-            {
-                action = Some(MenuAction::Resume);
-            }
+        if self.keys.enter() && matches!(self.pause.tab, Tab::Game | Tab::Players | Tab::Server) {
+            action = Some(MenuAction::Resume);
         }
         let page_action = match self.pause.tab {
+            Tab::Settings => {
+                self.settings_menu(renderer, m);
+                c.screen_layout();
+                return;
+            }
             Tab::Game => self.game_page(c, m, observer, watching),
             Tab::Browser => {
                 ui::browser(renderer, self, mouse);
@@ -1121,7 +1210,7 @@ impl App {
                 Color::from_hex(0xff9a86),
             );
         }
-        if self.pause.tab != Tab::Browser && self.keys.ctrl_pressed(KeyCode::KeyD) {
+        if !modal && self.pause.tab != Tab::Browser && self.keys.ctrl_pressed(KeyCode::KeyD) {
             action = Some(MenuAction::Disconnect);
         }
         if let Some(cmd) = action.or(page_action) {
@@ -1131,6 +1220,9 @@ impl App {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
         }
+        if self.keys.game_menu {
+            self.pause_bar(c, m);
+        }
         c.screen_layout();
     }
 }
@@ -1138,6 +1230,37 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tab_lift_reverses_during_hover_and_settles_after_a_pause() {
+        let mut animation = TabAnimation::default();
+        let start = Instant::now();
+        let mut lift = |ms, active| animation.lift(start + Duration::from_millis(ms), active);
+        assert_eq!(lift(0, true), 0.);
+        assert_eq!(lift(50, true), 1.5);
+        assert_eq!(lift(75, false), 0.75);
+        assert_eq!(lift(175, true), 3.);
+        assert_eq!(lift(600, false), 3.);
+        assert_eq!(lift(700, false), 0.);
+    }
+    #[test]
+    fn ghost_tab_follows_server_race_flag() {
+        for game in ["Race", "FastCap", "DDRaceNetwork"] {
+            assert!(show_ghost_tab(&[], game));
+            assert!(show_ghost_tab(&[0, 0], game));
+            assert!(!show_ghost_tab(&[0, 1], game));
+        }
+        for game in ["CTF", "DM", "FNG", ""] {
+            assert!(!show_ghost_tab(&[], game));
+        }
+        for bit in 0..32 {
+            let flags = 1 << bit;
+            assert_eq!(
+                show_ghost_tab(&[flags, 2], "DM"),
+                matches!(bit, 1 | 2 | 4 | 5)
+            );
+            assert_eq!(show_ghost_tab(&[flags, 3], "Race"), bit == 10);
+        }
+    }
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn roster_filters_follow_both_connections_on_original_server() -> Result<()> {
@@ -1448,7 +1571,8 @@ mod tests {
         a.keys.press(KeyCode::Escape, false, None);
         a.pause_input();
         assert!(a.keys.game_menu);
-        a.pause_action(MenuAction::Settings, false)?;
+        a.options.ui_settings_page = 5;
+        a.open_game_settings();
         assert!(a.start_settings && a.keys.game_menu);
         a.edit_binding("+left".into(), None);
         assert!(a.keys.binding.is_some());
@@ -1457,10 +1581,22 @@ mod tests {
         a.pause_input();
         assert!(a.keys.binding.is_none() && a.start_settings && a.keys.game_menu);
         a.close_settings();
-        assert!(a.keys.game_menu);
+        assert!(!a.keys.overlay_open() && !a.start_settings);
         a.keys.press(KeyCode::Escape, false, None);
         a.pause_input();
-        assert!(!a.keys.overlay_open());
+        assert!(a.keys.game_menu && a.start_settings && a.pause.tab == Tab::Settings);
+        assert_eq!(a.options.ui_settings_page, 5);
+        for tab in [Tab::Players, Tab::Server, Tab::Browser, Tab::Game] {
+            a.select_pause_tab(tab);
+            assert!(a.keys.game_menu && !a.start_settings);
+            a.keys.press(KeyCode::Escape, false, None);
+            a.pause_input();
+            assert!(!a.keys.overlay_open());
+            a.keys.press(KeyCode::Escape, false, None);
+            a.pause_input();
+            assert!(a.keys.game_menu && a.pause.tab == tab);
+        }
+        a.leave_menu();
         a.command("bind r sound_settings")?;
         for (key, ctrl, page) in [
             (KeyCode::F1, true, 5),
@@ -1485,9 +1621,15 @@ mod tests {
             a.keys.press(KeyCode::Escape, false, None);
             a.pause_input();
             assert!(!a.keys.overlay_open());
+            a.keys.press(KeyCode::Escape, false, None);
+            a.pause_input();
+            assert!(a.keys.game_menu && a.pause.tab == tab);
+            a.leave_menu();
         }
         assert_eq!(a.active_client().state(), State::Online);
+        a.open_game_settings();
         a.disconnect();
+        assert!(!a.keys.overlay_open() && !a.start_settings && a.pause.tab == Tab::Settings);
         Ok(())
     }
 }

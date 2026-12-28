@@ -399,9 +399,12 @@ impl Session {
         }
         // Winit delivers the physical pixel size to Keys::event before
         // drawing. Avoid two synchronous X11 geometry queries per frame.
-        if draw {
+        let previous_hover = if draw {
             self.renderer.canvas.begin(app.keys.size);
-        }
+            app.menu_hover.take()
+        } else {
+            None
+        };
         if app.editor.is_some() {
             if app.client.as_ref().is_some_and(|c| c.playback().is_none()) {
                 if let Err(err) = app.update_network(None) {
@@ -424,20 +427,11 @@ impl Session {
             }
         } else if !draw {
             return Ok(true);
-        } else {
-            let previous = app.menu_hover.take();
-            if !self.renderer.menu(app)
-                && !app.ask_to_leave(confirmation::Request::Quit)
-                && app.confirm_exit()
-            {
-                return Ok(false);
-            }
-            if let Some(old) = previous
-                && app.menu_hover.is_some_and(|v| v.0 == old.0)
-            {
-                app.menu_hover = Some(old);
-            }
-            self.renderer.menu_hint(app);
+        } else if !self.renderer.menu(app)
+            && !app.ask_to_leave(confirmation::Request::Quit)
+            && app.confirm_exit()
+        {
+            return Ok(false);
         }
         let online = app.editor.is_none()
             && app
@@ -504,6 +498,14 @@ impl Session {
                     &mut app.console
                 };
                 console.draw(&self.renderer.canvas, app.locale, &app.keys, &app.options);
+            }
+            if let Some(old) = previous_hover
+                && app.menu_hover.is_some_and(|v| v.0 == old.0)
+            {
+                app.menu_hover = Some(old);
+            }
+            if app.keys.confirmation.is_none() && !app.keys.console_open && app.editor.is_none() {
+                self.renderer.menu_hint(app);
             }
             app.draw_back(&self.renderer.canvas);
         }

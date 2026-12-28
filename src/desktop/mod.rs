@@ -661,7 +661,7 @@ impl App {
         self.demo_panel = Default::default();
         self.keys.game_menu = false;
         self.keys.board = Default::default();
-        self.pause = Default::default();
+        self.pause.reset_session();
         self.start_settings = false;
         self.flag_picker = None;
         self.ghost_panel = Default::default();

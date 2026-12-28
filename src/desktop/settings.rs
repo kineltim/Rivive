@@ -71,7 +71,12 @@ const TABS: [(&str, &str); 11] = [
 
 impl App {
     pub(super) fn settings_shortcuts(&mut self) {
-        if self.client.is_none() || self.keys.overlay_open() || self.controls.chat.is_some() {
+        if self.client.is_none()
+            || self.keys.overlay_open()
+            || self.controls.chat.is_some()
+            || self.active_client().playback().is_some()
+            || self.active_client().state() != State::Online
+        {
             return;
         }
         let page = if self.keys.ctrl_pressed(KeyCode::F1) {
@@ -83,19 +88,16 @@ impl App {
         } else {
             return;
         };
-        self.pause = pause::Panel::default();
-        self.keys.game_menu = true;
-        self.controls.release();
         self.options.ui_settings_page = page;
-        self.open_settings();
-        self.pause.direct_settings = true;
+        self.open_game_settings();
     }
     pub(super) fn close_settings(&mut self) {
-        self.start_settings = false;
-        if std::mem::take(&mut self.pause.direct_settings) {
-            self.keys.game_menu = false;
+        if self.keys.game_menu {
+            self.leave_menu();
+        } else {
+            self.start_settings = false;
+            self.keys.reset();
         }
-        self.keys.reset();
     }
     pub(super) fn open_settings(&mut self) {
         self.start_settings = true;
@@ -265,19 +267,11 @@ impl App {
                 self.keys.reset();
             }
         }
+        let block_bar = self.settings.video_menu.is_some() || self.keys.binding.is_some();
         if !online && r.menu_bar(self, m) {
             return;
         }
-        if online
-            && button(
-                &self.keys,
-                c,
-                Rect::new(sidebar, 622., 144., 42.),
-                tr("Back   Esc", "Назад   Esc"),
-                m,
-                false,
-            )
-            || self.keys.pressed(KeyCode::Escape)
+        if self.keys.pressed(KeyCode::Escape)
             || online
                 && !editing_number
                 && match tab {
@@ -375,6 +369,9 @@ impl App {
                 15,
                 Color::from_hex(0xffb3a5),
             );
+        }
+        if online {
+            self.pause_bar(c, if block_bar { Vec2::splat(-10000.) } else { m });
         }
     }
 

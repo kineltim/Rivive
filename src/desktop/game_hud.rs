@@ -221,18 +221,15 @@ impl Renderer {
         let Some(info) = s.round_info() else {
             return left;
         };
+        let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
         if info.sudden_death {
             middle(
                 tr("Sudden Death", "До решающего очка"),
-                if app.keys.game_menu { y } else { 29. },
-                23,
+                14. * unit,
+                (12. * unit).round() as u16,
                 WHITE,
             );
-            if app.keys.game_menu {
-                y += 30.;
-            }
-        } else if !app.keys.game_menu
-            && app.hud.cl_showhud_timer != 0
+        } else if app.hud.cl_showhud_timer != 0
             && let Some(ms) = info.clock_ms
         {
             // DDNet subtracts whole elapsed seconds from the limit.
@@ -262,16 +259,17 @@ impl Renderer {
             } else {
                 WHITE
             };
-            let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
-            middle(&clock, 10. * unit, (10. * unit).round() as u16, color);
+            middle(&clock, 12. * unit, (10. * unit).round() as u16, color);
         }
         let phase = s.match7().map(|m| m.phase);
+        // Native 0.7 also has untimed readiness. Keep its extra status in
+        // gameplay; DDNet only draws warmup behind the menu for positive ticks.
         let label = match phase {
             Some(Phase7::Starting) => Some(tr("Starting in", "До начала")),
             Some(Phase7::RoundOver) => Some(tr("Round over", "Раунд завершён")),
-            Some(Phase7::Warmup) => Some(tr("Warmup", "Разминка")),
+            Some(Phase7::Warmup) if !app.keys.game_menu => Some(tr("Warmup", "Разминка")),
             _ if info.paused => Some(tr("Game paused", "Игра приостановлена")),
-            None if info.warmup_ticks > 0 && !info.over => Some(tr("Warmup", "Разминка")),
+            _ if info.warmup_ticks > 0 && !info.over => Some(tr("Warmup", "Разминка")),
             _ => None,
         };
         if let Some(label) = label
@@ -292,6 +290,7 @@ impl Renderer {
                 };
                 middle(&value, y + 34., 28, WHITE);
             } else if let Some(game) = s.match7()
+                && !app.keys.game_menu
                 && matches!(game.phase, Phase7::Warmup | Phase7::Paused)
                 && game.players != [0, 0]
             {
@@ -305,7 +304,6 @@ impl Renderer {
             }
         }
         if info.teams && app.hud.cl_warning_teambalance != 0 && unbalanced(s.team_sizes()) {
-            let unit = canvas.hud_unit(app.keys.camera.cl_hud_scale);
             let font = (6. * unit).round() as u16;
             left = left.max(50. * unit + f32::from(font));
             canvas.outlined(
