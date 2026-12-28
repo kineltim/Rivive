@@ -112,6 +112,7 @@ impl Output {
 impl App {
     pub(in crate::desktop) fn sync_log_levels(&mut self) {
         let o = &self.options;
+        crate::desktop::diagnostics::set_log_levels(o.dbg_gfx, o.dbg_http != 0);
         self.console.log.stdout_level = o.stdout_output_level;
         self.console.log.file_level = o.loglevel;
         self.console.log.console_level = o.console_output_level;

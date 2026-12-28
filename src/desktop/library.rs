@@ -386,7 +386,7 @@ impl Library {
             tr("Search", "Поиск")
         };
         c.outlined(&fit(c, query, 437., 16), left + 25., 660., 16, WHITE);
-        let fetch_area = Rect::new(left + 82., 672., 164., 24.);
+        let fetch_area = Rect::new(left + 82., 672., 184., 24.);
         if fetch_area.contains(mouse) && k.clicked() {
             app.demo_options.fetch ^= true;
         }
@@ -419,7 +419,13 @@ impl Library {
                     }),
                 );
             }
-            c.outlined(label, x + if key == 1 { 13. } else { 7. }, 69., 16, WHITE);
+            let label_x = match key {
+                1 => x + (w - c.width(label, 16)) * 0.5,
+                2 => x + w - 7. - c.width(label, 16),
+                3 => list_end - 30. - c.width(label, 16),
+                _ => x + 7.,
+            };
+            c.outlined(label, label_x, 69., 16, WHITE);
         }
         if self.options != app.demo_options {
             self.options = app.demo_options;
@@ -509,7 +515,7 @@ impl Library {
                 let duration = format!("{:02}:{:02}", h.seconds / 60, h.seconds % 60);
                 c.outlined(
                     &markers,
-                    column + 32. - c.width(&markers, 15),
+                    column + (39. - c.width(&markers, 15)) * 0.5,
                     y + 16.,
                     15,
                     WHITE,
@@ -613,7 +619,7 @@ impl Library {
         if let Some(&index) = self.indices.get(self.row)
             && self.job.is_none()
         {
-            let rename = action(Rect::new(right - 164., 672., 70., 24.), "\u{f303}")
+            let rename = action(Rect::new(right - 158., 672., 70., 24.), "\u{f303}")
                 || k.pressed(KeyCode::F2);
             let delete = action(Rect::new(right - 246., 672., 70., 24.), "\u{f2ed}")
                 || (old.is_empty() && self.query.is_empty() && k.pressed(KeyCode::Delete));
@@ -622,7 +628,7 @@ impl Library {
             }
         }
         if action(
-            Rect::new(left + 258., 672., 234., 24.),
+            Rect::new(left + 278., 672., 214., 24.),
             tr("Demos directory", "Папка демо"),
         ) {
             let folder = self

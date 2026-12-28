@@ -66,6 +66,14 @@ impl Preferences {
         let v = &self.0;
         app.hud.load(v);
         app.options.load(v);
+        // Rivive profiles predating these markers already have their own
+        // prediction and key defaults. Do not migrate user choices twice.
+        if !v["binds"].is_null() && v["cl_race_binds_set"].is_null() {
+            app.options.cl_race_binds_set = 3;
+        }
+        if v["cl_show_welcome"].is_null() && !v["ru"].is_null() {
+            app.options.cl_show_welcome = 0;
+        }
         app.sync_log_levels();
         if let Some(name) = v["logfile"].as_str()
             && let Err(e) = app.console.set_logfile(name)
@@ -81,6 +89,9 @@ impl Preferences {
         {
             app.config.timeout_seed = seed.to_owned();
         }
+        app.config
+            .map_download
+            .allow_http(app.options.http_allow_insecure != 0);
         if let Some(url) = v["cl_map_download_url"].as_str() {
             let _ = app.config.map_download.set_base(url);
         }
@@ -173,6 +184,10 @@ impl Preferences {
         app.dummy_settings.restore =
             v["cl_dummy_restore_weapon"].as_u64().unwrap_or(1).min(1) as u8;
         app.keys.bindings.load(&v["binds"]);
+        app.keys
+            .bindings
+            .upgrade_race_binds(app.options.cl_race_binds_set);
+        app.options.cl_race_binds_set = 3;
         app.browser.favorites.load(v);
         let ignore = v["cl_friends_ignore_clan"].as_bool().unwrap_or(true);
         app.browser.friends = super::contacts::decoded(&v["friends"], ignore);
@@ -247,6 +262,15 @@ impl Preferences {
             }
         }
         app.config.predict_weapons = v["cl_antiping_weapons"].as_bool().unwrap_or(true);
+        if v["cl_config_version"] == 0
+            && app.config.prediction_options.get("cl_antiping") == Some(0)
+        {
+            for name in ["cl_antiping_players", "cl_antiping_grenade"] {
+                let _ = app.config.prediction_options.set(name, 1);
+            }
+            app.config.predict_weapons = true;
+        }
+        app.options.cl_config_version = app.options.cl_config_version.max(1);
         app.config.preinput = v["cl_antiping_preinput"].as_bool().unwrap_or(true);
         app.keys.sensitivity = v["sensitivity"]
             .as_f64()
@@ -462,6 +486,21 @@ impl Preferences {
         v["cl_timeout_seed"] = json!(app.config.timeout_seed);
         if let Some(obj) = v.as_object_mut() {
             obj.remove("cl_save_settings");
+            obj.remove("dbg_gfx");
+            obj.remove("dbg_http");
+            obj.remove("http_allow_insecure");
+            if app.config.map_download.base().starts_with("http://") {
+                obj.remove("cl_map_download_url");
+            }
+            for key in [
+                "debug",
+                "dbg_render_group_clips",
+                "dbg_render_tile_clips",
+                "dbg_render_quad_clips",
+                "dbg_render_cluster_clips",
+            ] {
+                obj.remove(key);
+            }
             obj.remove("password");
             obj.remove("ui_server_address");
         }
@@ -491,6 +530,34 @@ impl Preferences {
 mod tests {
     use super::*;
     use crate::desktop::*;
+    #[test]
+    fn legacy_prediction_upgrade_is_applied_once() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        let mut profile = json!({"cl_config_version":0,"cl_antiping":0,"cl_antiping_players":0,
+            "cl_antiping_grenade":0,"cl_antiping_weapons":false,"ru":true});
+        Preferences(profile.clone()).apply(&mut a);
+        assert_eq!(a.options.cl_config_version, 1);
+        assert_eq!(a.options.cl_show_welcome, 0);
+        assert_eq!(
+            a.config.prediction_options.get("cl_antiping_players"),
+            Some(1)
+        );
+        assert_eq!(
+            a.config.prediction_options.get("cl_antiping_grenade"),
+            Some(1)
+        );
+        assert!(a.config.predict_weapons);
+        a.command("cl_antiping_players 0")?;
+        a.command("cl_antiping_weapons 0")?;
+        Preferences::collect(&a, &mut profile);
+        Preferences(profile).apply(&mut a);
+        assert_eq!(
+            a.config.prediction_options.get("cl_antiping_players"),
+            Some(0)
+        );
+        assert!(!a.config.predict_weapons);
+        Ok(())
+    }
     #[test]
     fn rivive_news_tracks_the_bundled_edition_instead_of_community_updates() {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);

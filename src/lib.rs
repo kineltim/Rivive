@@ -7,7 +7,7 @@ mod contacts;
 pub use contacts::Contacts;
 pub mod demo;
 mod download;
-pub use download::{MapDownloadSettings, store as store_cache_file};
+pub use download::{MapDownloadSettings, http_request, store as store_cache_file};
 pub mod ghost;
 mod huffman;
 pub mod map;

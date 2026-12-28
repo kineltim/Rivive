@@ -94,6 +94,7 @@ const KEYS: &[(&str, Button)] = &[
     ("insert", Key(Insert)),
     ("backspace", Key(Backspace)),
     ("kp_0", Key(Numpad0)),
+    ("pause", Key(Pause)),
     ("kp_1", Key(Numpad1)),
     ("kp_2", Key(Numpad2)),
     ("kp_3", Key(Numpad3)),
@@ -792,11 +793,98 @@ impl Bindings {
             }
         }
     }
+
+    pub fn upgrade_race_binds(&mut self, level: i32) {
+        let mut free = |key, action| {
+            self.0
+                .entry(Chord(Key(key), 0))
+                .or_insert_with(|| vec![action]);
+        };
+        if level < 1 {
+            for (key, action) in [
+                (NumpadAdd, ZoomIn),
+                (NumpadSubtract, ZoomOut),
+                (NumpadMultiply, ZoomReset),
+                (ArrowUp, Jump),
+                (ArrowLeft, Left),
+                (ArrowRight, Right),
+                (BracketLeft, Previous),
+                (BracketRight, Next),
+                (KeyS, Preview),
+                (KeyX, Swap),
+                (KeyH, Hammer),
+                (Minus, SpecPrevious),
+                (Equal, SpecNext),
+            ] {
+                free(key, action);
+            }
+            for (key, msg) in [
+                (Pause, "/pause"),
+                (KeyC, "/rank"),
+                (KeyV, "/info"),
+                (KeyB, "/top5"),
+            ] {
+                free(key, Say(msg.into(), false));
+            }
+            for (key, eye) in [
+                (Numpad0, "normal"),
+                (Numpad1, "happy"),
+                (Numpad2, "angry"),
+                (Numpad3, "pain"),
+                (Numpad4, "surprise"),
+                (Numpad5, "blink"),
+            ] {
+                free(key, Say(format!("/emote {eye} 999999"), false));
+            }
+        }
+        if level < 2 {
+            free(AltLeft, ScoreCursor);
+        }
+        if level < 3 {
+            free(KeyW, Jump);
+        }
+        if level < 1 {
+            self.0
+                .entry(Chord(Key(Slash), 0))
+                .or_insert_with(|| vec![ShowChat, ChatDraft("/".into(), false)]);
+        }
+        if level < 2 {
+            let middle = self
+                .0
+                .entry(Chord(Mouse(MouseButton::Middle), 0))
+                .or_default();
+            if middle.is_empty() || middle.as_slice() == [SpecMenu] {
+                *middle = vec![ScoreCursor, SpecMenu];
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn race_bind_upgrade_keeps_custom_hammer_and_only_adds_missing_levels() -> Result<()> {
+        let mut b = Bindings::default();
+        b.clear();
+        b.bind("w", "+toggle cl_dummy_hammer 1 0")?;
+        b.bind("mouse3", "+spectate")?;
+        let hammer = b.describe("w")?;
+        b.upgrade_race_binds(1);
+        assert_eq!(b.describe("w")?, hammer);
+        assert_eq!(
+            b.get(Mouse(MouseButton::Middle), 0),
+            &[ScoreCursor, SpecMenu]
+        );
+        assert!(b.get(Key(KeyB), 0).is_empty());
+        b.upgrade_race_binds(0);
+        assert_eq!(b.get(Key(KeyB), 0), &[Say("/top5".into(), false)]);
+        let saved = b.save();
+        let mut restored = Bindings::default();
+        restored.load(&saved);
+        assert_eq!(restored.save(), saved);
+        Ok(())
+    }
     #[test]
     fn ddnet_sync_is_additive_and_repeatable() -> Result<()> {
         let mut b = Bindings::default();

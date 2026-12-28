@@ -85,9 +85,7 @@ impl Spec {
             }
         }
         let mut bytes = Vec::new();
-        agent
-            .get(&self.url)
-            .call()?
+        rivive::http_request(agent.get(&self.url))?
             .into_reader()
             .take(MAX_BYTES + 1)
             .read_to_end(&mut bytes)?;

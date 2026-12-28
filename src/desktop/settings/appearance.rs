@@ -286,7 +286,9 @@ impl App {
                 .settings
                 .number
                 .is_some_and(|(key, _, _)| key == row.key);
-            let suffix = if row.key == "cl_text_entities_size"
+            let percent_label = label.strip_suffix(" (%)");
+            let suffix = if percent_label.is_some()
+                || row.key == "cl_text_entities_size"
                 || row.max == 100
                     && row.min == 0
                     && !matches!(row.key, "cl_motd_time" | "cl_overlay_entities")
@@ -304,28 +306,39 @@ impl App {
             } else {
                 format!("{value}{suffix}")
             };
+            let appearance = self.options.ui_settings_page == 4;
+            let split = if matches!(row.key, "cl_race_ghost_alpha" | "cl_show_others_alpha") {
+                w * 0.6
+            } else {
+                w * 0.5
+            };
+            let width = if rect.h == 24. { split - 6. } else { w };
+            // Keep the value visible even when the translated label needs shortening.
+            let label = percent_label.unwrap_or(label);
             let title = format!("{label}: {number}");
-            if self.options.ui_settings_page == 4 {
-                let width = if rect.h == 24. { w * 0.5 - 6. } else { w };
-                c.outlined(
-                    &fit(c, &title, width, 15),
-                    x + 1.,
-                    y + 18.,
-                    15,
-                    if editing { MINT } else { WHITE },
-                );
+            let size = (13..=if appearance { 15 } else { 16 })
+                .rev()
+                .find(|&size| c.width(&title, size) <= width)
+                .unwrap_or(13);
+            let label = fit(
+                c,
+                label,
+                width - c.width(&format!(": {number}"), size),
+                size,
+            );
+            c.outlined(
+                &format!("{label}: {number}"),
+                if appearance { x + 1. } else { x },
+                y + 18.,
+                size,
+                if editing { MINT } else { WHITE },
+            );
+            if appearance {
                 self.option_slider(c, m, row, rect, value);
                 return;
             }
-            c.outlined(
-                &fit(c, &title, if rect.h == 24. { w * 0.51 } else { w }, 16),
-                x,
-                y + 18.,
-                16,
-                if editing { MINT } else { WHITE },
-            );
             let track = if rect.h == 24. {
-                Rect::new(x + w * 0.5 + 6., y, w * 0.5 - 6., 24.)
+                Rect::new(x + split + 6., y, w - split - 6., 24.)
             } else {
                 Rect::new(x, y + 24., w, 24.)
             };

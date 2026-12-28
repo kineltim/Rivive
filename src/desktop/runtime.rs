@@ -251,6 +251,14 @@ impl Session {
         }
         app.settings_input(online);
         if online && app.controls.chat.is_none() && !app.keys.overlay_open() {
+            let shortcut = |key| app.keys.ctrl_pressed(key) && app.keys.shift_pressed(key);
+            if shortcut(KeyCode::KeyD) {
+                app.options.debug ^= 1;
+            }
+            if shortcut(KeyCode::KeyG) {
+                app.diagnostics.graphs ^= 1;
+                app.diagnostics.reset();
+            }
             if app.keys.hit(Action::SaveReplay) {
                 let message = app
                     .demo_command("save_replay", "")
@@ -556,6 +564,7 @@ pub fn run(
     demo: Option<std::path::PathBuf>,
 ) -> Result<()> {
     config.visuals = true;
+    diagnostics::install_logger();
     let mut runtime = Runtime {
         startup: Some((config, server, muted, demo)),
         session: None,

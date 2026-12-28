@@ -6,6 +6,64 @@ use super::{
 use anyhow::ensure;
 use rivive::NetworkStats;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+struct DriverLog;
+static GFX: AtomicI32 = AtomicI32::new(0);
+static HTTP: AtomicBool = AtomicBool::new(false);
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn install_logger() {
+    if log::set_logger(&DriverLog).is_ok() {
+        INSTALLED.store(true, Ordering::Relaxed);
+    }
+}
+
+pub(super) fn set_log_levels(gfx: i32, http: bool) {
+    GFX.store(gfx, Ordering::Relaxed);
+    HTTP.store(http, Ordering::Relaxed);
+    if INSTALLED.load(Ordering::Relaxed) {
+        log::set_max_level(match gfx.max(if http { 3 } else { 0 }) {
+            0 => log::LevelFilter::Off,
+            1 => log::LevelFilter::Warn,
+            2 => log::LevelFilter::Info,
+            3 => log::LevelFilter::Debug,
+            _ => log::LevelFilter::Trace,
+        });
+    }
+}
+
+impl log::Log for DriverLog {
+    fn enabled(&self, meta: &log::Metadata<'_>) -> bool {
+        if meta.target() == "rivive_http" {
+            return HTTP.load(Ordering::Relaxed);
+        }
+        if !matches!(
+            meta.target().split("::").next(),
+            Some("wgpu" | "wgpu_core" | "wgpu_hal" | "naga")
+        ) {
+            return false;
+        }
+        let level = match meta.level() {
+            log::Level::Error | log::Level::Warn => 1,
+            log::Level::Info => 2,
+            log::Level::Debug => 3,
+            log::Level::Trace => 4,
+        };
+        GFX.load(Ordering::Relaxed) >= level
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            eprintln!(
+                "[{}] {}: {}",
+                record.target(),
+                record.level(),
+                record.args()
+            );
+        }
+    }
+    fn flush(&self) {}
+}
 
 const HISTORY: usize = 100;
 const PERIOD: Duration = Duration::from_millis(100);
@@ -198,6 +256,43 @@ impl App {
         }
     }
     pub fn render_diagnostics(&mut self, c: &Canvas, now: Instant) {
+        if self.options.debug != 0
+            && self.diagnostics.graphs == 0
+            && !self.controls.stats
+            && !self.controls.input.scoreboard
+        {
+            let client = self.active_client();
+            if let Some(s) = client.snapshot()
+                && let Some(id) = s.local_id()
+                && let Some(p) = client.character_pose(id)
+            {
+                let [x, y] = p.position;
+                let mut lines = vec![
+                    format!("ID: {id}    Tick: {}", s.tick),
+                    format!("Pos: {:.2}  {:.2}", x as f32 / 32., y as f32 / 32.),
+                    format!("Vel X: {:.2}", p.velocity_x as f32 / 256.),
+                ];
+                if let Some(n) = client.network_stats() {
+                    lines.push(format!(
+                        "Pred: {} ms    Late: {}/{}",
+                        n.prediction_ms, n.inputs_late, n.input_samples
+                    ));
+                    lines.push(format!(
+                        "TX: {}    RX: {}",
+                        n.sent_packets, n.received_packets
+                    ));
+                }
+                for (i, line) in lines.iter().enumerate() {
+                    c.outlined(
+                        line,
+                        c.size.x - c.width(line, 14) - 12.,
+                        104. + 18. * i as f32,
+                        14,
+                        WHITE,
+                    );
+                }
+            }
+        }
         if self.diagnostics.graphs != 0
             && let Some(n) = self.active_client().network_stats()
         {

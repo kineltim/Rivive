@@ -2,6 +2,23 @@
 
 Смотрите также [реестр переноса](PORT.md), [оставшиеся задачи](REMAINING.md) и [оглавление документации](README.md).
 
+## Русские меню и диагностика
+
+**Снимки.** В Xvfb с временными профилями проверены 11 вкладок настроек, дополнительные страницы, палитры, редакторы скинов, фильтры браузера, друзья, пауза, консоли, библиотека и проигрыватель демо. Редактор снят на 1280x800 и 3440x1440. Исправлены подписи палитр, числовые значения ползунков, переход Page Down у персонажа, прокрутка ввода фильтров, сообщения формы друзей и вывод SHA-256 демо.
+
+```sh
+SETTINGS_RU=1 bash tests/settings_screenshots.sh rivive target/release/rivive target/tour-settings
+bash tests/browser_tour_gui.sh target/release/rivive target/tour-browser/after
+bash tests/game_screenshots.sh target/release/rivive target/tour-game/after
+bash tests/editor_screenshots.sh target/release/rivive target/tour-editor/after
+SIZE=3440x1440 bash tests/editor_screenshots.sh target/release/rivive target/tour-editor/wide
+python3 tests/menu_gallery.py
+```
+
+**Галерея.** `target/menu-gallery.html` открывает PNG из соседних каталогов. В подсчёт входят промежуточные состояния и повторные проходы. Сравнение с DDNet в архиве относится к более ранним сборкам.
+
+**Настройки.** На Tutorial сняты `Ctrl+Shift+D`, `Ctrl+Shift+G` и границы тайлов, квадов и кластеров. Тесты проверяют касательные Безье, поворот и лимит 256 квадов, сохранение пользовательского `W` при миграции биндов и однократное обновление AntiPing. `cl_show_welcome` предлагает выбор из двух языков. `dbg_gfx` и `dbg_http` пишут в stderr. Журнал HTTP исключает путь и параметры запроса. `http_allow_insecure` разрешает HTTP только для вручную заданного зеркала карт на текущий сеанс. Справочник по-прежнему принимает только HTTPS. В сверке чисел `cl_config_version` имеет границы 0 и 0 в макросе DDNet, что отключает ограничение в `config.cpp`. Rivive принимает значения от 0 до 2147483647.
+
 ## Широкий браузер и Direct3D
 
 **Запуск из Linux.** `bash tests/wine_renderer_gui.sh target/release/rivive target/wine-menu` проверяет выбор обоих пунктов мышью в русском меню и передачу выбранного API тестовой программе. Отдельно в Xvfb 1280x800 с временным префиксом Wine через обе кнопки запущен Windows-клиент. Подтверждены строки Direct3D11 с ANGLE и DirectX 12, вывод Immediate и сохранение первого окна. Для DX12 использован локальный компилятор из Odin. Перечисление эксклюзивных видеорежимов отключено для запуска через меню Wine: часть режимов не содержит частоту и вызывает ошибку winit.

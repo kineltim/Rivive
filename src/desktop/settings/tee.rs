@@ -51,10 +51,10 @@ impl App {
 
     pub(super) fn tee_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
         let c = &r.canvas;
-        if self.keys.pressed(KeyCode::PageDown) {
+        if self.keys.pressed(KeyCode::PageDown) && self.settings.sub == 0 {
             self.settings.sub = 1;
-        }
-        if self.keys.pressed(KeyCode::PageUp) {
+            self.keys.reset();
+        } else if self.keys.pressed(KeyCode::PageUp) && self.settings.page == 0 {
             self.settings.sub = 0;
         }
         if self.settings.sub == 1 {

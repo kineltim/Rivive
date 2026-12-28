@@ -59,6 +59,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_map_download_connect_timeout_ms,"Map connection timeout (ms)","Ожидание сервера карт (мс)",0,100000;
                 cl_map_download_low_speed_limit,"Minimum map speed (B/s)","Мин. скорость загрузки (байт/с)",0,100000;
                 cl_map_download_low_speed_time,"Slow map timeout (s)","Ожидание при низкой скорости (с)",0,100000;
+                dbg_http,"Log HTTP requests","Журнал HTTP-запросов";
                 cl_confirm_disconnect_time,"Confirm disconnect after (min)","Подтверждать отключение через (мин)",-1,1440;
                 cl_confirm_quit_time,"Confirm quit after (min)","Подтверждать выход через (мин)",-1,1440;
                 cl_save_settings,"Save settings on exit","Сохранять настройки при выходе";
@@ -256,6 +257,11 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 gfx_text_overlay,"Minimum tile label size (px)","Порог подписей тайлов (пкс)",1,100;
                 gfx_noclip,"Ignore map group clipping","Без обрезки групп карты";
                 dbg_render_group_clips,"Show group clipping bounds","Границы обрезки групп";
+                dbg_render_tile_clips,"Tile layer bounds","Границы тайловых слоёв";
+                dbg_render_quad_clips,"Quad layer bounds","Границы слоёв квадов";
+                dbg_render_cluster_clips,"Quad cluster bounds","Границы кластеров квадов";
+                dbg_gfx,"Graphics log level","Уровень журнала графики",0,4;
+                debug,"Debug HUD and IDs","Отладочная панель и ID";
                 ui_color,"UI color (HSLA)","Цвет меню (HSLA)",i32::MIN,i32::MAX;
             }
         }

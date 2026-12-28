@@ -119,7 +119,8 @@ impl Setting {
             let v = if let Some(hex) = raw.strip_prefix("0x").filter(|_| max == 16777215) {
                 i32::from_str_radix(hex, 16)?
             } else {
-                raw.parse::<i32>()?
+                raw.parse::<i32>()
+                    .with_context(|| format!("{key} {min}..{max}"))?
             };
             ensure!((min..=max).contains(&v), "{key} {min}..{max}");
             Ok(v)
@@ -235,7 +236,7 @@ impl App {
                 *field = select(*field);
                 let value = *field;
                 self.sync_log_levels();
-                if name.starts_with("cl_map_download_") {
+                if name.starts_with("cl_map_download_") || name == "http_allow_insecure" {
                     self.sync_map_download();
                 }
                 value
@@ -380,7 +381,9 @@ mod tests {
             assert_eq!(a.apply_setting(action, false), max);
             assert_eq!(a.apply_setting(action, true), min);
             assert!(Setting::parse(&format!("{name} {}", min - 1)).is_err());
-            assert!(Setting::parse(&format!("toggle {name} {min} {}", max + 1)).is_err());
+            assert!(
+                Setting::parse(&format!("toggle {name} {min} {}", i64::from(max) + 1)).is_err()
+            );
         }
         a.command("toggle cl_message_color 0x123456 0xabcdef")?;
         assert_eq!(a.options.cl_message_color, 0x123456);

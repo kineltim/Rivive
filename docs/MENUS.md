@@ -8,7 +8,7 @@
 
 | Компонент | Вызовы | Имена с совпадением | Прочие имена |
 | --- | ---: | ---: | ---: |
-| [menus](#menus) | 73 | 12 | 8 |
+| [menus](#menus) | 73 | 13 | 7 |
 | [menus_browser](#menus_browser) | 43 | 2 | 24 |
 | [menus_demo](#menus_demo) | 32 | 4 | 5 |
 | [menus_ingame](#menus_ingame) | 48 | 8 | 3 |
@@ -24,7 +24,7 @@
 | [menus_settings_language](#menus_settings_language) | 0 | 0 | 1 |
 | [menus_settings_player](#menus_settings_player) | 6 | 6 | 0 |
 | [menus_settings_sound](#menus_settings_sound) | 15 | 15 | 0 |
-| [menus_settings_tee](#menus_settings_tee) | 19 | 14 | 4 |
+| [menus_settings_tee](#menus_settings_tee) | 19 | 15 | 3 |
 | [menus_settings_tee7](#menus_settings_tee7) | 13 | 0 | 2 |
 | [menus_start](#menus_start) | 17 | 2 | 3 |
 | [scoreboard](#scoreboard) | 8 | 5 | 1 |
@@ -35,11 +35,11 @@
 
 **Имена с совпадением**
 
-`cl_confirm_quit_time`, `cl_skip_start_menu`, `cl_threadsoundloading`, `cl_video_showchat`, `cl_video_showhud`, `cl_video_sound_enable`, `gfx_refresh_rate`, `gfx_vsync`, `player_name`, `snd_enable`, `snd_enable_music`, `ui_color`
+`cl_confirm_quit_time`, `cl_skip_start_menu`, `cl_threadsoundloading`, `cl_video_showchat`, `cl_video_showhud`, `cl_video_sound_enable`, `debug`, `gfx_refresh_rate`, `gfx_vsync`, `player_name`, `snd_enable`, `snd_enable_music`, `ui_color`
 
 **Прочие имена**
 
-`br_indicate_finished`, `cl_background_entities`, `cl_editor`, `cl_show_welcome`, `debug`, `password`, `ui_page`, `ui_unread_news`
+`br_indicate_finished`, `cl_background_entities`, `cl_editor`, `cl_show_welcome`, `password`, `ui_page`, `ui_unread_news`
 
 | Строка | Элемент | Подпись | Имена в строке |
 | ---: | --- | --- | --- |
@@ -716,11 +716,11 @@
 
 **Имена с совпадением**
 
-`cl_download_community_skins`, `cl_download_skins`, `cl_fat_skins`, `cl_vanilla_skins_only`, `dummy_color_body`, `dummy_color_feet`, `dummy_default_eyes`, `dummy_skin`, `dummy_use_custom_color`, `player_color_body`, `player_color_feet`, `player_default_eyes`, `player_skin`, `player_use_custom_color`
+`cl_download_community_skins`, `cl_download_skins`, `cl_fat_skins`, `cl_vanilla_skins_only`, `debug`, `dummy_color_body`, `dummy_color_feet`, `dummy_default_eyes`, `dummy_skin`, `dummy_use_custom_color`, `player_color_body`, `player_color_feet`, `player_default_eyes`, `player_skin`, `player_use_custom_color`
 
 **Прочие имена**
 
-`cl_dummy`, `cl_skin_filter_string`, `cl_skin_prefix`, `debug`
+`cl_dummy`, `cl_skin_filter_string`, `cl_skin_prefix`
 
 | Строка | Элемент | Подпись | Имена в строке |
 | ---: | --- | --- | --- |

@@ -2145,6 +2145,7 @@ dependencies = [
  "gilrs-core",
  "glam",
  "image",
+ "log",
  "md-5",
  "opus-pure",
  "percent-encoding",

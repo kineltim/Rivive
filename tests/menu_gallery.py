@@ -1,0 +1,59 @@
+"""Build a local gallery from the isolated menu screenshot runs."""
+from html import escape
+from pathlib import Path
+from urllib.parse import quote
+
+root = Path(__file__).resolve().parents[1] / "target"
+groups = [
+    ("Настройки", "settings"),
+    ("Браузер", "browser/after"),
+    ("Игра и демо", "game/after"),
+    ("Редактор", "editor/after"),
+    ("Редактор 3440x1440", "editor/wide"),
+    ("Браузер до правок", "browser"),
+    ("Редактор до правок", "editor"),
+    ("Первый обход игры и демо", "game"),
+]
+page = """<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rivive | Обход меню</title>
+<style>
+body{background:#121920;color:#f1f5f8;font:16px system-ui;margin:3vw}
+nav,section{display:flex;flex-wrap:wrap;gap:1em}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+a{color:#91dacc;text-decoration:none}a:hover{text-decoration:underline}
+img{display:block;width:100%;margin-bottom:.4em;border-radius:6px}
+input{padding:.7em;border:0;border-radius:5px;margin:1.5em 0;font:inherit}
+[hidden]{display:none}
+</style><body id="top"><h1>Rivive | Обход меню</h1>
+<input type="search" placeholder="Поиск по названию кадра" aria-label="Поиск"><nav>"""
+sections = []
+total = 0
+for i, (title, folder) in enumerate(groups):
+    shots = sorted((root / f"tour-{folder}").glob("*.png"))
+    if not shots:
+        continue
+    total += len(shots)
+    page += f'<a href="#s{i}">{title} ({len(shots)})</a>'
+    sections.append(f'<h2 id="s{i}">{title} <a href="#top">Наверх</a></h2><section>')
+    for path in shots:
+        label = escape(path.stem.removeprefix("rivive-"))
+        url = quote(path.relative_to(root).as_posix())
+        sections.append(f'<a href="{url}"><img loading="lazy" src="{url}" alt="">{label}</a>')
+    sections.append("</section>")
+if (root / "menu-comparison/index.html").exists():
+    page += '<a href="menu-comparison/index.html">Архив сравнения с DDNet 20.4</a>'
+page += "</nav>" + "".join(sections) + """
+<script>
+document.querySelector("input").oninput = function() {
+  for (const section of document.querySelectorAll("section")) {
+    for (const a of section.children)
+      a.hidden = !a.textContent.toLowerCase().includes(this.value.trim().toLowerCase());
+    section.previousElementSibling.hidden = section.hidden = !section.querySelector("a:not([hidden])");
+  }
+};
+</script></body></html>"""
+if not total:
+    raise SystemExit("No screenshots found in target/tour-*")
+(root / "menu-gallery.html").write_text(page, encoding="utf-8")
+print(f"{total} screenshots: {root / 'menu-gallery.html'}")

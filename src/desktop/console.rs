@@ -1255,7 +1255,9 @@ impl App {
                 let result = self.options.command(n, arg)?;
                 self.sync_log_levels();
                 self.console.print(result);
-                if !arg.is_empty() && n.starts_with("cl_map_download_") {
+                if !arg.is_empty()
+                    && (n.starts_with("cl_map_download_") || n == "http_allow_insecure")
+                {
                     self.sync_map_download();
                 }
             }

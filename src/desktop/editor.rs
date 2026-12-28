@@ -891,7 +891,20 @@ impl Renderer {
                     1.,
                     e.style,
                 );
-                text(c, tr(en, ru), 53., y + r.h * 0.5 + 5., 16, WHITE);
+                let title = tr(en, ru);
+                let width = r.x + r.w - 53. - 5.;
+                let font = (13..=16)
+                    .rev()
+                    .find(|&n| c.width(title, n) <= width)
+                    .unwrap_or(13);
+                text(
+                    c,
+                    &fit(c, title, width, font),
+                    53.,
+                    y + r.h * 0.5 + f32::from(font) * 0.34,
+                    font,
+                    WHITE,
+                );
                 if enabled && k.clicked() && r.contains(mouse) {
                     e.stamp = None;
                     if e.layer == PhysicsLayer::Switch
@@ -976,7 +989,7 @@ impl Renderer {
         };
         center(
             c,
-            &fit(c, line, 992., 16),
+            &fit(c, line, width - 32., 16),
             width * 0.5,
             705.,
             16,

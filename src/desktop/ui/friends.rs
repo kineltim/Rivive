@@ -2,6 +2,15 @@
 use super::*;
 const ROWS: usize = 10;
 
+fn contact_error(message: &str, ru: bool) -> &str {
+    match (ru, message) {
+        (true, "missing player or clan") => "Введите имя или клан",
+        (true, "invalid player or clan") => "Неверное имя или клан",
+        (true, "contact limit reached") => "Список друзей заполнен",
+        _ => message,
+    }
+}
+
 pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) -> bool {
     let c = &renderer.canvas;
     let k = &app.keys;
@@ -116,7 +125,11 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
         let active = b.input == i + 5;
         let value = &mut page.input[i];
         if active {
+            let before = value.clone();
             k.edit(value, 63, &mut app.selected);
+            if *value != before {
+                page.error.clear();
+            }
         }
         c.outlined(label, x, y + 17., 15, WHITE);
         c.rounded(
@@ -128,14 +141,19 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: 
                 WHITE.with_alpha(0.5)
             },
         );
-        let shown = fit(c, value, 126., 14);
+        let shown = if active {
+            edit_tail(c, value, 126., 14).to_owned()
+        } else {
+            fit(c, value, 126., 14)
+        };
         c.outlined(&shown, r.x + 4., y + 16., 14, WHITE);
         if active {
             c.draw_rectangle(r.x + 5. + c.width(&shown, 14), y + 3., 1., 16., WHITE);
         }
     }
     if !page.error.is_empty() {
-        c.outlined(&fit(c, &page.error, 230., 12), x, 609., 12, PINK);
+        let message = contact_error(&page.error, app.ru);
+        c.outlined(&fit(c, message, 230., 12), x, 609., 12, PINK);
     }
     if button(
         k,
@@ -299,7 +317,14 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
     let selected = page.rows.get(page.selected);
     let mut remove = false;
     if let Some((name, clan)) = &page.confirm {
-        let label = format!("{}  {}  [{}]?", tr("Remove", "Удалить"), name, clan);
+        let remove_label = tr("Remove", "Удалить");
+        let label = if clan.is_empty() {
+            format!("{remove_label} {name}?")
+        } else if name.is_empty() {
+            format!("{remove_label} [{clan}]?")
+        } else {
+            format!("{remove_label} {name} [{clan}]?")
+        };
         text(c, &fit(c, &label, 524., 18), 67., 542., 18, WHITE);
         remove = button(
             k,
@@ -390,11 +415,15 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
         let active = page.field == Some(i);
         let value = &mut page.input[i];
         if active {
+            let before = value.clone();
             k.edit(value, 63, &mut app.selected);
+            if *value != before {
+                page.error.clear();
+            }
         }
         c.rounded(r, 6., if active { BLUE.with_alpha(0.6) } else { FIELD });
         let s = if active {
-            format!("{value}│")
+            format!("{}│", edit_tail(c, value, 292. - c.width("│", 17), 17))
         } else if value.is_empty() {
             label.into()
         } else {
@@ -434,7 +463,7 @@ pub(super) fn panel(renderer: &Renderer, app: &mut App, m: Vec2) {
         }
     }
     let hint = if !page.error.is_empty() {
-        &page.error
+        contact_error(&page.error, app.ru)
     } else {
         tr(
             "Leave the name empty to follow an entire clan",

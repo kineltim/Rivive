@@ -56,7 +56,11 @@ impl<'a> Layout<'a> {
         let order = |i| self.snap.extended_get(DDNET_CHARACTER, i)?.get(4).copied();
         let rank = order(id)?;
         let slot = hook_slot(
-            self.app.hud.plates.cl_nameplates_strong,
+            if self.app.options.debug != 0 {
+                2
+            } else {
+                self.app.hud.plates.cl_nameplates_strong
+            },
             id == selected,
             order(selected).or_else(|| self.snap.paused_position(selected).map(|_| 0))?,
             rank,
@@ -180,6 +184,8 @@ impl Renderer {
         let app = layout.app;
         let opt = &app.hud;
         let style = &opt.plates;
+        let debug = app.options.debug != 0;
+        let ids = debug || opt.cl_nameplates_ids != 0;
         let Nameplate {
             position: p,
             id,
@@ -217,7 +223,7 @@ impl Renderer {
             let mut name = s.name(id);
             let marked = opt.cl_nameplates_friendmark != 0
                 && app.browser.friends.contains(&name, &s.clan(id));
-            if opt.cl_nameplates_ids != 0 && style.cl_nameplates_ids_seperate_line == 0 {
+            if ids && style.cl_nameplates_ids_seperate_line == 0 {
                 name = format!("[{id}] {name}");
             }
             let color = layout.color(id);
@@ -245,11 +251,11 @@ impl Renderer {
                     line(&clan, style.cl_nameplates_clan_size, false);
                 }
             }
-            if opt.cl_nameplates_ids != 0 && style.cl_nameplates_ids_seperate_line != 0 {
+            if ids && style.cl_nameplates_ids_seperate_line != 0 {
                 line(&id.to_string(), style.cl_nameplates_ids_size, false);
             }
         }
-        if style.cl_nameplates_strong != 0
+        if (debug || style.cl_nameplates_strong != 0)
             && let Some((slot, rank)) = layout.priority(id)
         {
             let color = match slot {
@@ -260,7 +266,7 @@ impl Renderer {
             let size = font(style.cl_nameplates_strong_size, z);
             let side = f32::from(size);
             let mut x = p.x;
-            if style.cl_nameplates_strong == 2 {
+            if debug || style.cl_nameplates_strong == 2 {
                 let text = rank.to_string();
                 x -= (self.canvas.width(&text, size) + 3.) * 0.5;
                 draw_text(&text, p.x + (side + 3.) * 0.5, y, size, color);

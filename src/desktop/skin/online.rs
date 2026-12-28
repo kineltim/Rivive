@@ -299,7 +299,7 @@ fn fetch(
         }
     }
     ensure!(http, "offline");
-    let resp = request.call()?;
+    let resp = rivive::http_request(request)?;
     if conditional && resp.status() == 304 {
         return Ok(());
     }

@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Run once with each binary, on separate disposable displays and profiles.
+# XVFB_SERVER=234 SETTINGS_RU=1 bash tests/settings_screenshots.sh rivive target/release/rivive target/tour-settings
 set -euo pipefail
 kind=${1:?expected ddnet or rivive}
 bin=$(realpath "${2:?client binary}")
 out=$(realpath -m "${3:?output directory}")
 mkdir -p "$out"
 if [[ ${4:-} != isolated ]]; then
-    exec xvfb-run -a -n "${XVFB_SERVER:-99}" -s '-screen 0 1280x800x24' bash "$0" "$kind" "$bin" "$out" isolated
+    display=(-a)
+    if [[ -n ${XVFB_SERVER:-} ]]; then display=(-n "$XVFB_SERVER"); fi
+    exec xvfb-run "${display[@]}" -s '-screen 0 1280x800x24 -nolisten tcp' bash "$0" "$kind" "$bin" "$out" isolated
 fi
-unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+unset WAYLAND_DISPLAY WAYLAND_SOCKET SESSION_MANAGER
+for var in ${!XDG_@} ${!DBUS_@}; do unset "$var"; done
 work=$(mktemp -d)
 cd "$work"
 export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" \
-    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/share" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
+    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/share" XDG_STATE_HOME="$work/state" \
+    XDG_CONFIG_DIRS="$work/etc" XDG_DATA_DIRS="$work/data" XDG_SESSION_TYPE=x11 \
+    LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 echo 'pcm.!default { type null }' >"$ALSA_CONFIG_PATH"
 case $kind in
     ddnet)
@@ -23,7 +29,9 @@ case $kind in
         ;;
     rivive)
         mkdir -p cfg/rivive
-        echo '{"ru":false,"cl_menu_map":"","ui_settings_page":0,"gfx_display_all_video_modes":1}' >cfg/rivive/settings.json
+        ru=false
+        if [[ ${SETTINGS_RU:-0} == 1 ]]; then ru=true; fi
+        printf '{"ru":%s,"cl_menu_map":"","ui_settings_page":0,"gfx_display_all_video_modes":1}\n' "$ru" >cfg/rivive/settings.json
         "$bin" --name Runner >"$out/$kind.log" 2>&1 &
         ;;
     *) exit 2 ;;
@@ -142,15 +150,129 @@ if [[ ${BROWSER_TOUR:-0} == 1 ]]; then
 fi
 xdotool key s
 sleep 1
+keyshot() {
+    xdotool key "$2"
+    shot "$1"
+}
+dismiss() {
+    xdotool key Escape
+    sleep .5
+}
+pages() {
+    local n
+    for ((n=2; n<=$2; n++)); do keyshot "$1-$n" Page_Down; done
+}
+colors() {
+    local name=$1 x=$2 y
+    shift 2
+    for y in "$@"; do
+        visit "$name-color-$y" "$x" "$y"
+        dismiss
+    done
+}
+settings_ru() {
+    local tab=$1 n
+    case $tab in
+        general)
+            visit general-camera 50 130
+            visit general-record 590 390
+            keyshot general-down Page_Down
+            pages general-down 6 ;;
+        player)
+            keyshot player-down Page_Down
+            pages player-down 3
+            keyshot player-profile ctrl+j
+            visit country-picker 470 580
+            pages country-picker 5
+            dismiss
+            keyshot player-back ctrl+j
+            keyshot player-dummy-tab F7
+            keyshot player-dummy-profile ctrl+j
+            visit country-dummy 470 580
+            dismiss
+            keyshot player-dummy-back ctrl+j ;;
+        tee)
+            keyshot tee-down Page_Down
+            pages tee-down 2
+            keyshot tee-up Page_Up
+            keyshot tee-back Page_Up
+            visit tee-colors 56 220
+            keyshot skins F6
+            keyshot skins-favorites Tab
+            keyshot skins-all Tab
+            pages skins 6
+            dismiss
+            keyshot tee7 F4
+            visit tee7-dummy 390 86
+            visit tee7-main 160 86
+            keyshot skins7 F6
+            pages skins7 4
+            keyshot skins7-edit Tab
+            for n in {1..5}; do visit "skins7-part-$n" 540 "$((218+43*n))"; done
+            keyshot skins7-save ctrl+s
+            xdotool type --delay 40 TourSkin
+            keyshot skins7-saved Return
+            keyshot skins7-delete Delete
+            dismiss
+            dismiss
+            keyshot tee-back6 F4 ;;
+        appearance)
+            colors hud 440 410 450
+            keyshot appearance-down Page_Down
+            keyshot appearance-back Page_Up ;;
+        controls)
+            visit bindings-reset 900 745
+            dismiss
+            xdotool mousemove 240 515 click --repeat 12 --delay 55 5
+            shot controls-scroll
+            keyshot controls-down Page_Down
+            visit bindings 400 150
+            keyshot bindings-key Return
+            keyshot bindings-replace d
+            dismiss
+            keyshot bindings-clear Delete
+            dismiss
+            pages bindings 6
+            dismiss
+            pages controls-down 3 ;;
+        graphics)
+            colors graphics 390 254
+            keyshot graphics-down Page_Down
+            pages graphics-down 2
+            visit graphics-back 1180 428 ;;
+        sound) keyshot sound-down Page_Down ;;
+        ddnet)
+            colors ddnet 440 532 572
+            keyshot ddnet-down Page_Down
+            pages ddnet-down 5 ;;
+    esac
+}
 tabs=(language general player tee appearance controls graphics sound ddnet assets credits)
 for i in "${!tabs[@]}"; do
+    if [[ $kind == rivive && $ru == true && -n ${SETTINGS_TABS:-} &&
+          " $SETTINGS_TABS " != *" ${tabs[i]} "* ]]; then
+        continue
+    fi
     visit "${tabs[i]}" 1180 "$((140 + i * 48))"
+    if [[ $kind == rivive && $ru == true ]]; then
+        settings_ru "${tabs[i]}"
+    fi
     if [[ $i == 4 ]]; then
         for x in 270 445 610 795 970; do
             if [[ $kind == ddnet && $x == 610 ]]; then
                 visit hook-first 640 86
             fi
             visit "appearance-$x" "$x" 86
+            if [[ $kind == rivive && $ru == true ]]; then
+                case $x in
+                    270)
+                        colors chat 972 177 217 257 297 337 377
+                        colors chat 440 389 ;;
+                    610) colors hook 440 482 522 562 602 ;;
+                    795) colors events 440 228 268 ;;
+                    970) colors laser 440 177 217 257 297 397 437 477 517 557 597 ;;
+                esac
+            fi
         done
     elif [[ $i == 9 ]]; then
         for x in 300 465 640 810 975; do
@@ -168,6 +290,7 @@ for i in "${!tabs[@]}"; do
         sleep .5
     fi
 done
+if [[ $kind == rivive && $ru == true ]]; then exit; fi
 for page in demos browser editor; do
     xdotool key Escape
     sleep .6

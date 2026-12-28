@@ -1,5 +1,6 @@
 //! Teeworlds map layers. Coordinates in quads and envelopes use 22.10
 //! fixed point. Tile and group offsets are already in world units.
+mod clips;
 mod sounds;
 use super::{
     assets::MAPRES,
@@ -127,6 +128,7 @@ enum Layer {
     },
     Quads {
         quads: Vec<Quad>,
+        clips: Vec<clips::Cluster>,
         image: i32,
     },
     Other,
@@ -166,7 +168,7 @@ pub struct Scene {
     pub detail: bool,
     pub quads: bool,
     clip_groups: bool,
-    debug_groups: bool,
+    debug: clips::Debug,
     images: Vec<Option<Texture>>,
     envelopes: Vec<Envelope>,
     split: usize,
@@ -257,7 +259,7 @@ impl Scene {
         self.detail = options.gfx_high_detail != 0;
         self.quads = options.cl_showquads != 0;
         self.clip_groups = options.gfx_noclip == 0;
-        self.debug_groups = options.dbg_render_group_clips != 0;
+        self.debug = options.into();
     }
     pub fn has_art(&self) -> bool {
         self.layers.iter().any(|l| !matches!(l, Layer::Other))
@@ -272,7 +274,7 @@ impl Scene {
             detail: true,
             quads: true,
             clip_groups: true,
-            debug_groups: false,
+            debug: Default::default(),
             images: vec![],
             envelopes: vec![],
             split: usize::MAX,
@@ -349,7 +351,7 @@ impl Scene {
                         w.len() >= 4 && env_specs.len() < 4096 && w[2] >= 0 && w[3] >= 0,
                         "invalid envelope"
                     );
-                    env_specs.push((w[0], w[2] as usize, w[3] as usize));
+                    env_specs.push((w[0], w[2] as usize, w[3] as usize, w[1]));
                 }
                 4 => {
                     ensure!(
@@ -420,7 +422,11 @@ impl Scene {
                                     quads.push(Quad::decode(&raw_quad));
                                 }
                             }
-                            Layer::Quads { quads, image: w[6] }
+                            Layer::Quads {
+                                quads,
+                                clips: Vec::new(),
+                                image: w[6],
+                            }
                         }
                         _ => {
                             if w[1] == 2 && w.get(6) == Some(&1) {
@@ -440,7 +446,8 @@ impl Scene {
         } else {
             24
         };
-        for (_, first, n) in env_specs {
+        let mut extrema = Vec::new();
+        for (_, first, n, channels) in env_specs {
             ensure!(first + n <= env_points.len() / stride, "truncated envelope");
             charge(n * std::mem::size_of::<Point>())?;
             let mut env = Vec::new();
@@ -465,6 +472,11 @@ impl Scene {
                 });
             }
             ensure!(env.is_sorted_by_key(|p| p.time), "unsorted envelope");
+            extrema.push(if channels == 3 {
+                clips::extrema(&env)
+            } else {
+                None
+            });
             scene.envelopes.push(env);
         }
         let mut total = 0;
@@ -477,6 +489,9 @@ impl Scene {
             ensure!(total <= 4096, "too many layers");
         }
         for l in &mut scene.layers {
+            if let Layer::Quads { quads, clips, .. } = l {
+                *clips = clips::clusters(quads, &extrema);
+            }
             if let Layer::Tiles {
                 size,
                 tiles,
@@ -538,7 +553,7 @@ impl Scene {
         let tiles_enabled = background.is_none_or(|o| o.cl_background_show_tiles_layers != 0);
         let mut emitted = 0;
         let clipping = background.map_or(self.clip_groups, |o| o.gfx_noclip == 0);
-        let debug = background.map_or(self.debug_groups, |o| o.dbg_render_group_clips != 0);
+        let debug = background.map_or(self.debug, clips::Debug::from);
         for (number, group) in self.groups.iter().enumerate() {
             let clip = if let Some((p, size)) = group.clip.filter(|_| clipping) {
                 let lo = view.screen(p).max(Vec2::ZERO);
@@ -546,7 +561,7 @@ impl Scene {
                 if hi.x <= lo.x || hi.y <= lo.y {
                     continue;
                 }
-                if debug && (foreground || background.is_some()) {
+                if debug.groups && (foreground || background.is_some()) {
                     let color = Color::from_hex(0x56eaba);
                     for y in [lo.y, hi.y] {
                         canvas.draw_line(lo.x, y, hi.x, y, 2., color);
@@ -607,29 +622,44 @@ impl Scene {
                         let Some(rect) = camera.tile_rect(*size, *occupied) else {
                             continue;
                         };
-                        if let Some(grid) = grid
-                            && canvas.tile_layer(grid, camera, clip, tint, rect)
+                        if grid
+                            .as_ref()
+                            .is_some_and(|grid| canvas.tile_layer(grid, camera, clip, tint, rect))
                         {
                             emitted += 1;
-                            continue;
+                        } else {
+                            let cell = 32. * camera.scale;
+                            tile_cells(*size, rect, |x, y, i| {
+                                let [id, flags] = tiles[i];
+                                if id == 0 {
+                                    return;
+                                }
+                                let p = camera.screen(vec2(x as f32, y as f32) * 32.);
+                                let dx = vec2(cell, 0.);
+                                let dy = vec2(0., cell);
+                                add(
+                                    [p, p + dx, p + dy, p + dx + dy],
+                                    tile_uv(id, flags),
+                                    [tint; 4],
+                                );
+                            });
                         }
-                        let cell = 32. * camera.scale;
-                        tile_cells(*size, rect, |x, y, i| {
-                            let [id, flags] = tiles[i];
-                            if id == 0 {
-                                return;
-                            }
-                            let p = camera.screen(vec2(x as f32, y as f32) * 32.);
-                            let dx = vec2(cell, 0.);
-                            let dy = vec2(0., cell);
-                            add(
-                                [p, p + dx, p + dy, p + dx + dy],
-                                tile_uv(id, flags),
-                                [tint; 4],
+                        if debug.tiles {
+                            let [x, y, r, b] = *occupied;
+                            clips::draw(
+                                canvas,
+                                camera,
+                                clip,
+                                [
+                                    vec2(x as f32, y as f32) * 32.,
+                                    vec2((r + 1) as f32, (b + 1) as f32) * 32.,
+                                ],
+                                0xff8000,
+                                &format!("Group {number} LayerId {index}"),
                             );
-                        });
+                        }
                     }
-                    Layer::Quads { quads, .. } => {
+                    Layer::Quads { quads, clips, .. } => {
                         let world_min =
                             (vec2(clip.x, clip.y) - camera.half) / camera.scale + camera.center;
                         let world_max =
@@ -684,6 +714,9 @@ impl Scene {
                                 continue;
                             }
                             add(points, q.uv, q.colors.map(|c| rgba(c * tint)));
+                        }
+                        if debug.quads || debug.clusters {
+                            debug.draw_quads(canvas, camera, clip, (number, index), clips);
                         }
                     }
                     Layer::Other => {}

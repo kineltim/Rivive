@@ -68,10 +68,7 @@ impl Results {
             .timeout(Duration::from_secs(10))
             .build();
         let mut bytes = Vec::new();
-        agent
-            .get("https://info.ddnet.org/info")
-            .query("name", name)
-            .call()?
+        rivive::http_request(agent.get("https://info.ddnet.org/info").query("name", name))?
             .into_reader()
             .take(MAX_RESPONSE + 1)
             .read_to_end(&mut bytes)?;

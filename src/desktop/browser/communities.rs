@@ -141,9 +141,9 @@ impl Directory {
         }
         let request = || -> Result<Self> {
             // Intentionally omit the optional player-name query.
-            let response = ureq::get("https://info.ddnet.org/info")
-                .timeout(Duration::from_secs(8))
-                .call()?;
+            let response = rivive::http_request(
+                ureq::get("https://info.ddnet.org/info").timeout(Duration::from_secs(8)),
+            )?;
             let mut bytes = Vec::new();
             response
                 .into_reader()

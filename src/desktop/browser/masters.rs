@@ -26,7 +26,7 @@ struct List {
 
 fn request(agent: &ureq::Agent, url: &str) -> Result<List> {
     let start = Instant::now();
-    let response = agent.get(url).call()?;
+    let response = rivive::http_request(agent.get(url))?;
     ensure!(response.status() == 200, "unexpected server list status");
     let age = age(response.header("Date"), response.header("Last-Modified"));
     let mut data = Vec::new();

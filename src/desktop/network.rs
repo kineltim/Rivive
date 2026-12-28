@@ -7,6 +7,7 @@ use rivive::UdpBinding;
 impl App {
     pub(super) fn sync_map_download(&mut self) {
         let m = &mut self.config.map_download;
+        m.allow_http(self.options.http_allow_insecure != 0);
         m.set_directory_base(self.browser.groups.map_mirror());
         m.connect_ms = self.options.cl_map_download_connect_timeout_ms as u32;
         m.low_speed_limit = self.options.cl_map_download_low_speed_limit as u32;

@@ -471,7 +471,9 @@ impl Editor {
         let tr = language(ru);
         let layer = self.quads.layer;
         let layers = self.doc.quad_layers();
-        let title = layers.get(layer).map_or("Quads", |l| l.name.as_str());
+        let title = layers
+            .get(layer)
+            .map_or(tr("Quads", "Квады"), |l| l.name.as_str());
         let next = button(
             k,
             c,

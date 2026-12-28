@@ -120,8 +120,13 @@ pub(super) fn compact(renderer: &Renderer, app: &mut App, m: Vec2, col: usize, a
             let star = hot && m.x >= r.x + cw - 21.;
             g.icons
                 .draw(c, &row.key, vec2(r.x + 18., mid.y), enabled, 32.);
+            let label = if row.key == "none" {
+                tr("Unlisted", "Без сообщества")
+            } else {
+                &row.label
+            };
             c.outlined(
-                &fit(c, &row.label, cw - 99., 13),
+                &fit(c, label, cw - 99., 13),
                 r.x + 37.,
                 mid.y + 5.,
                 13,

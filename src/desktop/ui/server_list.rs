@@ -285,7 +285,12 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             WHITE,
         );
         c.rounded(rect, 3., WHITE.with_alpha(if hot { 0.65 } else { 0.5 }));
-        let shown = fit(c, field, rect.w - if i < 3 { 28. } else { 8. }, font);
+        let width = rect.w - if i < 3 { 28. } else { 8. };
+        let shown = if active {
+            edit_tail(c, field, width, font).to_owned()
+        } else {
+            fit(c, field, width, font)
+        };
         if active && app.selected {
             c.draw_rectangle(
                 rect.x + 3.,
@@ -296,6 +301,15 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             );
         }
         c.outlined(&shown, rect.x + 4., rect.y + 15., font, WHITE);
+        if active {
+            c.draw_rectangle(
+                rect.x + 5. + c.width(&shown, font),
+                rect.y + 2.,
+                1.,
+                rect.h - 4.,
+                WHITE,
+            );
+        }
         if i < 3 {
             center(c, "×", rect.x + rect.w - 10., rect.y + 14., 14, WHITE);
         }

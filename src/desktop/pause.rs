@@ -1505,7 +1505,7 @@ impl App {
                 (108., tr("Players", "Игроки"), Some(Tab::Players)),
                 (132., tr("Call vote", "Голосование"), None),
                 (
-                    142.,
+                    162.,
                     tr("Shortcuts", "Быстрый доступ"),
                     Some(Tab::Shortcuts),
                 ),
@@ -1548,7 +1548,7 @@ impl App {
                 (156., tr("Server info", "О сервере"), Tab::Server),
                 (108., tr("Browser", "Серверы"), Tab::Browser),
                 (108., tr("Ghost", "Призрак"), Tab::Ghosts),
-                (120., tr("Call vote", "Голосование"), Tab::Vote),
+                (146., tr("Call vote", "Голосование"), Tab::Vote),
             ] {
                 let r = Rect::new(x, 12., width, 29.);
                 let hot = r.contains(m);

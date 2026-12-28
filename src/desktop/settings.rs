@@ -384,6 +384,7 @@ impl App {
             9 => r.assets_page(self, m, left + 24., sidebar - 24.),
             10 => credits(
                 c,
+                self.ru,
                 &self.keys,
                 m,
                 &mut self.settings,
@@ -975,7 +976,8 @@ fn default_color(key: &str) -> i32 {
     }
 }
 
-fn credits(c: &Canvas, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) {
+fn credits(c: &Canvas, ru: bool, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) {
+    let tr = language(ru);
     let mut link = |y: f32, prefix: &str, label: &str, suffix: &str, url: &str| {
         let x = left + c.width(prefix, 19);
         let width = c.width(label, 19);
@@ -998,16 +1000,19 @@ fn credits(c: &Canvas, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) 
     };
     link(
         80.,
-        "DDNet is run by the ",
-        "DDNet staff",
+        tr("DDNet is run by the ", "Проект поддерживает "),
+        tr("DDNet staff", "команда DDNet"),
         ".",
         "https://ddnet.org/staff",
     );
     link(
         99.,
         "",
-        "Great maps",
-        " and many ideas from the community.",
+        tr("Great maps", "Отличные карты"),
+        tr(
+            " and many ideas from the community.",
+            " и множество идей предложило сообщество.",
+        ),
         "https://ddnet.org/releases/",
     );
     let names = include_str!("../../assets/credits.txt")
@@ -1015,12 +1020,22 @@ fn credits(c: &Canvas, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) 
         .next()
         .unwrap();
     let mut y = 137.;
-    for line in chat::wrap(names, right - left, |s| c.width(s, 19)) {
+    let names = if ru {
+        names
+            .replacen("Help and code by ", "Код и помощь: ", 1)
+            .replace(" & others", " и другие")
+    } else {
+        names.to_owned()
+    };
+    for line in chat::wrap(&names, right - left, |s| c.width(s, 19)) {
         c.outlined(line, left, y, 19, WHITE);
         y += 19.;
     }
     c.outlined(
-        "Based on DDRace by the DDRace developers,",
+        tr(
+            "Based on DDRace by the DDRace developers,",
+            "В основе игры лежит DDRace, созданный командой DDRace.",
+        ),
         left,
         y + 19.,
         19,
@@ -1028,9 +1043,12 @@ fn credits(c: &Canvas, k: &Keys, m: Vec2, p: &mut Panel, left: f32, right: f32) 
     );
     link(
         y + 38.,
-        "which is a mod of ",
+        tr(
+            "which is a mod of ",
+            "DDRace представляет собой модификацию ",
+        ),
         "Teeworlds",
-        " by the Teeworlds developers.",
+        tr(" by the Teeworlds developers.", " от команды Teeworlds."),
         "https://teeworlds.com/",
     );
 }

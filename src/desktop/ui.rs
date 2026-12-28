@@ -21,6 +21,13 @@ pub fn center(canvas: &Canvas, s: &str, x: f32, y: f32, size: u16, c: Color) {
 pub fn fit(canvas: &Canvas, s: &str, width: f32, size: u16) -> String {
     canvas.fit(s, width, size)
 }
+// Keys::edit appends at the end. Keep the insertion point visible while typing.
+fn edit_tail<'a>(c: &Canvas, mut s: &'a str, width: f32, size: u16) -> &'a str {
+    while !s.is_empty() && c.width(s, size) > width {
+        s = &s[s.ceil_char_boundary(1)..];
+    }
+    s
+}
 pub(super) fn checkbox(c: &Canvas, center: Vec2, half: f32, checked: bool) {
     let Vec2 { x, y } = center;
     c.rounded(
@@ -275,6 +282,31 @@ impl Renderer {
                 || app.keys.pressed(KeyCode::Tab)
                 || app.keys.pressed(KeyCode::F7));
         art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
+        if !quick && !app.keys.console_open && app.options.cl_show_welcome != 0 {
+            let welcome = tr("Welcome to Rivive!", "Добро пожаловать в Rivive!");
+            let x = 512. - (c.width(welcome, 16) + 230.) * 0.5;
+            c.outlined(welcome, x, 223., 16, WHITE);
+            for (i, label) in ["English", "Русский"].into_iter().enumerate() {
+                let rect = Rect::new(
+                    x + c.width(welcome, 16) + 16. + i as f32 * 110.,
+                    201.,
+                    104.,
+                    32.,
+                );
+                if button(&app.keys, c, rect, label, m, app.ru == (i == 1)) {
+                    app.ru = i == 1;
+                    app.options.cl_show_welcome = 0;
+                    return true;
+                }
+            }
+            if app.keys.clicked()
+                || [KeyCode::KeyP, KeyCode::KeyS, KeyCode::KeyE, KeyCode::KeyD]
+                    .into_iter()
+                    .any(|key| app.keys.pressed(key))
+            {
+                app.options.cl_show_welcome = 0;
+            }
+        }
         let edge = (360. * c.size.x / c.size.y).max(512.);
         let version = tr(
             concat!("Rivive ", env!("CARGO_PKG_VERSION"), " (Alpha)"),
@@ -1139,24 +1171,32 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     }
 
     if b.filtered.is_empty() {
+        let no_favorites = b.favorites_only && !b.entries.iter().any(|s| s.starred(&b.favorites));
         center(
             canvas,
-            if !b.entries.is_empty() {
+            if b.entries.is_empty() && b.loading_servers() {
+                if b.lan {
+                    tr("Searching the local network…", "Поиск в локальной сети…")
+                } else {
+                    tr(
+                        "Getting server list from master server",
+                        "Загрузка списка серверов",
+                    )
+                }
+            } else if no_favorites {
+                tr("No favorite servers found", "Избранные серверы не найдены")
+            } else if !b.entries.is_empty() {
                 tr("No matching servers", "Нет подходящих серверов")
-            } else if b.lan {
-                tr("No servers found", "Серверы не найдены")
             } else {
-                tr(
-                    "Getting server list from master server",
-                    "Загрузка списка серверов",
-                )
+                tr("No servers found", "Серверы не найдены")
             },
             left + width * 0.5,
             353.,
             19,
             WHITE,
         );
-        if !b.entries.is_empty()
+        if !no_favorites
+            && !b.entries.is_empty()
             && button(
                 &app.keys,
                 canvas,
@@ -1389,7 +1429,11 @@ pub(super) fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             .map(|&id| b.filters.count(&b.entries[id]))
             .sum();
         let counts = [
-            format!("{players} {}", tr("players", "игроков")),
+            if app.ru {
+                format!("Игроки: {players}")
+            } else {
+                format!("{players} players")
+            },
             format!(
                 "{} {} {} {}",
                 b.filtered.len(),
@@ -1699,10 +1743,7 @@ fn server_filters(renderer: &Renderer, app: &mut App, mouse: Vec2, mut field: us
             changed |= *value != old;
             c.draw_rectangle(r.x + 5., r.y + r.h - 2., r.w - 10., 2., MINT);
         }
-        let mut line = value.as_str();
-        while c.width(line, 18) > 392. && !line.is_empty() {
-            line = &line[line.ceil_char_boundary(1)..];
-        }
+        let line = edit_tail(c, value, 392., 18);
         let width = c.width(line, 18);
         if active && app.selected {
             c.draw_rectangle(76., y + 10., width, 24., BLUE);

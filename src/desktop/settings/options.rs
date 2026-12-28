@@ -76,6 +76,9 @@ options! {
     ui_close_window_after_changing_setting,1,1;
     ui_unread_news,0,1;
     cl_skip_start_menu,0,1;
+    cl_show_welcome,1,1;
+    cl_race_binds_set,0,3;
+    cl_config_version,0,2_147_483_647;
     cl_streamer_mode,0,1;
     cl_discord_presence,0,1;
     cl_authed_player_color,5898211,16777215;
@@ -142,6 +145,13 @@ options! {
     gfx_text_overlay,10,100;
     gfx_noclip,0,1;
     dbg_render_group_clips,0,1;
+    debug,0,1;
+    dbg_gfx,0,4;
+    dbg_http,0,1;
+    http_allow_insecure,0,1;
+    dbg_render_tile_clips,0,1;
+    dbg_render_quad_clips,0,1;
+    dbg_render_cluster_clips,0,1;
     ui_smooth_scroll_time,500,5000;
     gfx_borderless,0,1;
     gfx_high_detail,1,1;

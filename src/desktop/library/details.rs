@@ -63,7 +63,11 @@ pub(super) fn sidebar(c: &Canvas, app: &App, x: f32, e: &Entry) {
     );
     if let Some(sha) = info.sha {
         let digest = sha.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        line(x, 398., 232., "SHA256", &digest);
+        c.outlined("SHA-256", x, 398., 15, WHITE);
+        for i in 0..4 {
+            let row = &digest[i * 16..(i + 1) * 16];
+            c.outlined(row, x, 419. + i as f32 * 18., 13, WHITE);
+        }
     } else {
         line(x, 398., 232., "CRC32", &format!("{:08x}", h.crc));
     }

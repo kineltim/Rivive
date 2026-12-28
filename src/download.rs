@@ -54,10 +54,31 @@ pub fn store(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     Ok(result?)
 }
-/// HTTPS source is set locally. The UDP server only identifies the map.
+/// Keep names, paths, query strings and credentials out of diagnostics.
+pub fn http_request(request: ureq::Request) -> Result<ureq::Response> {
+    if !log::log_enabled!(target:"rivive_http",log::Level::Debug) {
+        return Ok(request.call()?);
+    }
+    let origin = url::Url::parse(request.url())
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_default();
+    let start = Instant::now();
+    log::debug!(target:"rivive_http","GET {origin}");
+    let result = request.call();
+    let status = match &result {
+        Ok(r) => r.status().to_string(),
+        Err(ureq::Error::Status(n, _)) => n.to_string(),
+        Err(ureq::Error::Transport(e)) => format!("{:?}", e.kind()),
+    };
+    log::debug!(target:"rivive_http","{origin} {status} ({} ms)",start.elapsed().as_millis());
+    Ok(result?)
+}
+
+/// The source is set locally. The UDP server only identifies the map.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapDownloadSettings {
     base: String,
+    allow_http: bool,
     directory_base: Option<String>,
     pub connect_ms: u32,
     pub low_speed_limit: u32,
@@ -67,6 +88,7 @@ impl Default for MapDownloadSettings {
     fn default() -> Self {
         Self {
             base: Self::DEFAULT_BASE.into(),
+            allow_http: false,
             directory_base: None,
             connect_ms: 2000,
             low_speed_limit: 4000,
@@ -97,6 +119,12 @@ impl MapDownloadSettings {
     pub fn base(&self) -> &str {
         &self.base
     }
+    pub fn allow_http(&mut self, allow: bool) {
+        self.allow_http = allow;
+        if !allow && self.base.starts_with("http://") {
+            self.base = Self::DEFAULT_BASE.into();
+        }
+    }
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn loopback_mirror(&mut self, port: u16) {
         self.base = format!("http://127.0.0.1:{port}");
@@ -104,21 +132,22 @@ impl MapDownloadSettings {
     pub fn set_base(&mut self, raw: &str) -> Result<()> {
         ensure!(
             raw.len() < 100
-                && raw.starts_with("https://")
+                && (raw.starts_with("https://") || self.allow_http && raw.starts_with("http://"))
                 && !raw.contains('\\')
                 && !raw.chars().any(|c| c.is_whitespace() || c.is_control()),
             "expected HTTPS map URL under 100 bytes"
         );
         let parsed = url::Url::parse(raw)?;
+        let authority = raw.split_once("://").unwrap().1.split('/').next().unwrap();
         ensure!(
             parsed.has_host()
                 && parsed.username().is_empty()
                 && parsed.password().is_none()
                 && parsed.query().is_none()
                 && parsed.fragment().is_none()
-                && !raw[8..].starts_with('/')
-                && !raw[8..].split('/').next().unwrap_or("").contains('@'),
-            "expected HTTPS map URL without credentials, query or fragment"
+                && !authority.is_empty()
+                && !authority.contains('@'),
+            "expected map URL without credentials, query or fragment"
         );
         self.base = raw.trim_end_matches('/').to_owned();
         Ok(())
@@ -233,7 +262,7 @@ impl Fetch {
                         .timeout_read(idle.max(connect))
                         .timeout_write(idle.max(connect))
                         .build();
-                    let response = agent.get(&address).call()?;
+                    let response = http_request(agent.get(&address))?;
                     ensure!(response.status() == 200, "unexpected HTTP status");
                     if let Some(header) = response.header("Content-Length") {
                         ensure!(header.parse::<usize>()? == size, "incorrect map length");
@@ -304,6 +333,27 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn manual_http_opt_in_never_applies_to_directory_hints() -> Result<()> {
+        let mut cfg = MapDownloadSettings::default();
+        cfg.allow_http(true);
+        cfg.set_directory_base(Some("http://maps.ddnet.org"));
+        assert_eq!(cfg.effective_base(), MapDownloadSettings::DEFAULT_BASE);
+        for bad in [
+            "http://@example.org",
+            "http:///example.org",
+            "http://example.org?q=test",
+        ] {
+            assert!(cfg.set_base(bad).is_err());
+        }
+        cfg.set_base("http://127.0.0.1:8080/maps")?;
+        assert_eq!(cfg.effective_base(), "http://127.0.0.1:8080/maps");
+        cfg.allow_http(false);
+        assert_eq!(cfg.base(), MapDownloadSettings::DEFAULT_BASE);
+        assert!(cfg.set_base("http://example.org").is_err());
+        Ok(())
+    }
+
     #[test]
     fn custom_mirror_only_accepts_local_https_configuration() -> Result<()> {
         let mut cfg = MapDownloadSettings::default();
