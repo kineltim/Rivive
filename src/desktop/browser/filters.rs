@@ -2,6 +2,7 @@
 use super::{Entry, Player};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
+use std::ops::Range;
 
 macro_rules! options {
     ($($toggle:ident = $default:literal,)* ; $($field:ident),*) => {
@@ -98,6 +99,39 @@ enum Term {
     Exact(String),
     Part(String),
 }
+#[derive(Default)]
+pub struct Hits {
+    pub name: Option<Range<usize>>,
+    pub map: Option<Range<usize>>,
+    pub player: bool,
+}
+
+fn highlight(terms: &[Term], text: &str) -> Option<Range<usize>> {
+    terms.iter().find_map(|term| match term {
+        Term::Exact(word) => (word == text).then_some(0..text.len()),
+        Term::Part(word) => {
+            let folded = text.to_lowercase();
+            let first = folded.find(word)?;
+            let end = first + word.len();
+            if text.is_ascii() {
+                return Some(first..end);
+            }
+            // Lowercasing can change the number of bytes, e.g. İ and ẞ.
+            let mut offset = 0;
+            let mut start = 0;
+            for (i, ch) in text.char_indices() {
+                if offset <= first {
+                    start = i;
+                }
+                offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+                if offset >= end {
+                    return Some(start..i + ch.len_utf8());
+                }
+            }
+            None
+        }
+    })
+}
 impl Term {
     fn parse(s: &str) -> Vec<Self> {
         s.split(';')
@@ -121,6 +155,11 @@ impl Term {
 }
 
 impl Filters {
+    pub fn highlighter(&self) -> impl Fn(&str) -> Option<Range<usize>> + use<> {
+        let terms = Term::parse(&self.br_filter_string);
+        move |text| highlight(&terms, text)
+    }
+
     // A client still connecting occupies a slot, even when hidden from totals.
     pub fn slots(&self, s: &Entry) -> (usize, usize) {
         if self.br_filter_spectators {
@@ -140,7 +179,7 @@ impl Filters {
     pub(super) fn predicate<'a>(
         &'a self,
         friends: &'a rivive::Contacts,
-    ) -> impl Fn(&Entry) -> bool + 'a {
+    ) -> impl Fn(&mut Entry) -> bool + 'a {
         let include = Term::parse(&self.br_filter_string);
         let exclude = Term::parse(&self.br_exclude_string);
         let mode = self.br_filter_gametype.to_lowercase();
@@ -168,15 +207,20 @@ impl Filters {
                     return false;
                 }
             }
+            s.hits = Hits {
+                name: highlight(&include, &s.name),
+                map: highlight(&include, &s.map),
+                player: include.iter().any(|term| {
+                    s.clients.iter().any(|p| {
+                        (!self.br_filter_connecting_players || !connecting(p))
+                            && (term.matches(&p.name) || term.matches(&p.clan))
+                    })
+                }),
+            };
             if !self.br_filter_string.is_empty()
-                && !include.iter().any(|term| {
-                    term.matches(&s.name)
-                        || term.matches(&s.map)
-                        || s.clients.iter().any(|p| {
-                            (!self.br_filter_connecting_players || !connecting(p))
-                                && (term.matches(&p.name) || term.matches(&p.clan))
-                        })
-                })
+                && s.hits.name.is_none()
+                && s.hits.map.is_none()
+                && !s.hits.player
             {
                 return false;
             }
@@ -216,6 +260,25 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn quick_search_marks_each_column_and_keeps_original_utf8_offsets() {
+        let mut b = sample();
+        b.filters.br_filter_string = "race;test; ЁД ;\"Blue\"".into();
+        b.search();
+        let s = &b.entries[0];
+        assert_eq!(s.hits.name, Some(5..9));
+        assert_eq!(s.hits.map, Some(2..6));
+        assert!(s.hits.player);
+        let mark = b.filters.highlighter();
+        assert_eq!(mark("Blue"), Some(0..4));
+        assert_eq!(mark("blue"), None);
+        assert_eq!(mark("İẞRace"), Some(5..9));
+        b.filters.br_filter_string = "Test;connecting".into();
+        b.search();
+        assert!(!b.entries[0].hits.player);
+        b.reset_filters();
+        assert!(b.entries[0].hits.name.is_none());
+    }
     #[test]
     fn filter_counts_slots_and_login() {
         let mut b = sample();
@@ -267,8 +330,17 @@ mod tests {
         b.reset_filters();
         assert_eq!(b.page(), 8);
         assert!(b.filtered.is_empty());
+        assert_eq!(b.unfiltered_count, 0);
+        b.favorite(0);
+        b.filters.br_filter_string = "missing".into();
+        b.search();
+        assert!(b.filtered.is_empty());
+        assert_eq!(b.unfiltered_count, 1);
+        b.reset_filters();
+        assert_eq!(b.filtered, [0]);
         b.set_page(6, false);
         assert_eq!(b.filtered.len(), 2);
+        assert_eq!(b.unfiltered_count, 3);
         assert!(b.friends.contains("Runner", "Blue"));
     }
     #[test]

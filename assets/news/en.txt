@@ -1,6 +1,10 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Server browser in 0.10.54|
+If the LAN list is empty, click the button in the center to start Tutorial on your computer. This requires DDNet-Server and Tutorial.map. Click again after disconnecting to rejoin the same server.
+Quick search highlights matches in server names, maps, player names and clans.
+
 |Menus and map editor in 0.10.53|
 From the start menu, press P for servers, D for demos, E for the editor or S for settings. The first settings tab offers 39 languages.
 In the server browser, use Tab and Shift+Tab to switch side tabs. Ctrl+F selects Search and Ctrl+Shift+X selects Exclude. Click the flag to choose a country.

@@ -208,6 +208,12 @@ impl Renderer {
                 12.,
                 if i == 0 && app.options.ui_unread_news != 0 {
                     Color::from_hex(0x00ff00).with_alpha(if hot { 0.5 } else { 0.25 })
+                } else if online {
+                    if hot && !active {
+                        WHITE.with_alpha(0.75)
+                    } else {
+                        app.hud.menu_color(active)
+                    }
                 } else {
                     BLACK.with_alpha(if active {
                         0.5
@@ -763,7 +769,7 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     b.poll();
     b.update_ranks(app.config.player_name());
     b.groups.icons.upload(canvas);
-    use super::browser::{SERVER_LINE, SERVER_ROWS as ROWS};
+    use super::browser::SERVER_LINE;
     if active {
         server_list::keyboard(b, &app.keys, &mut app.selected);
         if app.keys.ctrl_pressed(KeyCode::KeyC) && !app.selected {
@@ -800,10 +806,15 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         }
     }
     let edge = (360. * canvas.size.x / canvas.size.y).max(512.) - 12.;
-    canvas.rounded(
+    canvas.rounded_corners(
         Rect::new(512. - edge, 40. + tabs, edge * 2., 668. - tabs),
         12.,
-        BLACK.with_alpha(0.5),
+        if app.client.is_some() {
+            app.hud.menu_color(true)
+        } else {
+            BLACK.with_alpha(0.5)
+        },
+        [false, false, true, true],
     );
     let left = 512. - edge + 12.;
     let right = 512. + edge - 264.;
@@ -826,12 +837,12 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         WHITE.with_alpha(0.25),
     );
     for (rect, label, sort) in [
-        (cols.star, "★", Sort::Favorites),
+        (cols.star, "\u{f005}", Sort::Favorites),
         (cols.country, "", Sort::Country),
-        (cols.name, tr("Name", "Название"), Sort::Name),
+        (cols.name, tr("Name", "Имя"), Sort::Name),
         (cols.mode, tr("Type", "Тип"), Sort::Mode),
         (cols.map, tr("Map", "Карта"), Sort::Map),
-        (cols.friends, "♥", Sort::Friends),
+        (cols.friends, "\u{f004}", Sort::Friends),
         (cols.players, tr("Players", "Игроки"), Sort::Players),
         (cols.ping, tr("Ping", "Пинг"), Sort::Latency),
     ] {
@@ -871,52 +882,16 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         b.pages.side_scroll = Default::default();
     }
 
-    if b.filtered.is_empty() {
-        let no_favorites = b.favorites_only && !b.entries.iter().any(|s| s.starred(&b.favorites));
-        center(
-            canvas,
-            if b.entries.is_empty() && b.loading_servers() {
-                if b.lan {
-                    tr("Searching the local network…", "Поиск в локальной сети…")
-                } else {
-                    tr(
-                        "Getting server list from master server",
-                        "Загрузка списка серверов",
-                    )
-                }
-            } else if no_favorites {
-                tr("No favorite servers found", "Избранные серверы не найдены")
-            } else if !b.entries.is_empty() {
-                tr("No matching servers", "Нет подходящих серверов")
-            } else {
-                tr("No servers found", "Серверы не найдены")
-            },
-            left + width * 0.5,
-            353.,
-            19,
-            WHITE,
-        );
-        if !no_favorites
-            && !b.entries.is_empty()
-            && button(
-                &app.keys,
-                canvas,
-                Rect::new(left + width * 0.5 - 113., 380., 226., 32.),
-                tr("Reset all filters", "Сбросить все фильтры"),
-                mouse,
-                true,
-            )
-        {
-            b.reset_filters();
-            return;
-        }
+    let mut list = Rect::new(left, 73.2 + tabs, width, b.list_height());
+    if b.filtered.is_empty() && server_list::empty_list(app, canvas, list, mouse) {
+        return;
     }
+    let b = &mut app.browser;
     let mut choose = false;
     let mut favorite = None;
     if active && app.keys.ctrl_pressed(KeyCode::KeyD) {
         favorite = b.selected_id();
     }
-    let mut list = Rect::new(left, 74. + tabs, width, b.list_height());
     let offset = b.servers.list(
         canvas,
         &app.keys,
@@ -927,11 +902,12 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
     );
     let first = (offset / SERVER_LINE).floor() as usize;
     canvas.menu_clip(Some(list));
-    for (i, &id) in b.filtered.iter().skip(first).take(ROWS + 1).enumerate() {
+    let rows = (list.h / SERVER_LINE).ceil() as usize;
+    for (i, &id) in b.filtered.iter().skip(first).take(rows + 1).enumerate() {
         let s = &b.entries[id];
         let index = first + i;
         let y = list.y + index as f32 * SERVER_LINE - offset;
-        let row = Rect::new(left, y, list.w, 21.);
+        let row = Rect::new(left, y, list.w, SERVER_LINE);
         let hover = list.contains(mouse) && row.contains(mouse);
         let star_hover = hover && (cols.star.x..cols.country.x).contains(&mouse.x);
         if star_hover && app.keys.clicked() {
@@ -955,29 +931,21 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             canvas.rounded(row, 4., WHITE.with_alpha(if active { 0.5 } else { 0.25 }));
         }
         let starred = s.starred(&b.favorites);
-        if starred || hover {
-            center(
+        if starred || star_hover {
+            Icon::Star.draw(
                 canvas,
-                if starred { "★" } else { "☆" },
-                midpoint(cols.star),
-                y + 16.,
+                vec2(midpoint(cols.star), y + 10.),
                 16,
-                if starred || star_hover {
-                    Color::from_hex(0xffcd46)
+                if starred {
+                    Color::from_hex(0xffd94d)
                 } else {
                     MUTED
                 },
             );
         }
         if s.locked || s.login {
-            center(
-                canvas,
-                if s.locked { "●" } else { "@" },
-                left + 12.,
-                y + 16.,
-                15,
-                WHITE,
-            );
+            let icon = if s.locked { Icon::Lock } else { Icon::Key };
+            icon.draw(canvas, vec2(left + 13.2, y + 10.), 16, MUTED);
         }
         if !b.groups.icons.draw(
             canvas,
@@ -996,44 +964,44 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             .iter()
             .filter(|p| b.friends.contains(&p.name, &p.clan))
             .count();
-        canvas.outlined(
-            &fit(canvas, &s.name, cols.name.w - 5., 15),
-            cols.name.x + 3.,
-            y + 16.,
+        server_list::marked_text(
+            canvas,
+            &s.name,
+            s.hits.name.clone(),
+            vec2(cols.name.x, y + 15.),
+            cols.name.w - 3.,
             15,
             WHITE,
         );
         if friends > 0 {
-            center(
+            Icon::Friends.draw(
                 canvas,
-                "♥",
-                midpoint(cols.friends),
-                y + 16.,
+                vec2(midpoint(cols.friends), y + 10.),
                 16,
-                Color::from_hex(0xff7777),
+                Color::from_hex(0xef6666),
             );
+            if friends > 1 {
+                center(
+                    canvas,
+                    &friends.to_string(),
+                    midpoint(cols.friends),
+                    y + 14.,
+                    11,
+                    Color::from_hex(0xefcccc),
+                );
+            }
         }
         let finished = !b.lan && b.ranks.finished(&s.group.id, &s.map);
         if finished {
-            canvas.draw_rectangle(cols.map.x + 3., y + 3., 1.5, 15., WHITE);
-            for row in 0..3 {
-                for col in 0..4 {
-                    canvas.draw_rectangle(
-                        cols.map.x + 4. + col as f32 * 3.,
-                        y + 3. + row as f32 * 3.,
-                        3.,
-                        3.,
-                        if (row + col) % 2 == 0 { WHITE } else { BLACK },
-                    );
-                }
-            }
+            Icon::Finish.draw(canvas, vec2(cols.map.x + 15., y + 10.), 15, WHITE);
         }
-        let map_left = cols.map.x + if finished { 21. } else { 3. };
-        text(
+        let map_left = cols.map.x + SERVER_LINE + 4.8;
+        server_list::marked_text(
             canvas,
-            &fit(canvas, &s.map, cols.friends.x - 2. - map_left, 15),
-            map_left,
-            y + 16.,
+            &s.map,
+            s.hits.map.clone(),
+            vec2(map_left, y + 15.),
+            cols.friends.x - 2. - map_left,
             15,
             WHITE,
         );
@@ -1041,7 +1009,7 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             canvas,
             &fit(canvas, &s.mode, cols.mode.w - 5., 15),
             cols.mode.x + 3.,
-            y + 16.,
+            y + 15.,
             15,
             if app.options.ui_colorize_gametype != 0 {
                 s.mode_color
@@ -1051,14 +1019,25 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         );
         let latency = s.ping_label();
         let tint = app.hud.browser_ping(s.ping);
-        center(canvas, &latency, midpoint(cols.ping), y + 16., 15, tint);
-        center(
-            canvas,
-            &format!("{}/{}", b.filters.count(s), b.filters.slots(s).1),
-            midpoint(cols.players),
-            y + 16.,
+        let players = format!("{}/{}", b.filters.count(s), b.filters.slots(s).1);
+        let color = if s.hits.player {
+            server_list::HIGHLIGHT
+        } else {
+            WHITE
+        };
+        canvas.outlined(
+            &latency,
+            cols.ping.x + cols.ping.w - 5. - canvas.width(&latency, 15),
+            y + 15.,
             15,
-            WHITE,
+            tint,
+        );
+        canvas.outlined(
+            &players,
+            cols.players.x + cols.players.w - canvas.width(&players, 15),
+            y + 15.,
+            15,
+            color,
         );
     }
     canvas.menu_clip(None);
@@ -1100,7 +1079,7 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             17,
             MINT,
         );
-    } else if !b.status.is_empty() {
+    } else if !b.status.is_empty() && !(b.lan && b.status == "Loading servers…") {
         let status = if b.status == "Loading servers…" {
             tr("Loading servers…", "Загрузка списка…")
         } else {
@@ -1120,19 +1099,21 @@ fn browser_page(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             .iter()
             .map(|&id| b.filters.count(&b.entries[id]))
             .sum();
+        let count = if players == 1 {
+            tr("%d player", "%d игрок")
+        } else {
+            tr("%d players", "%d игроков")
+        };
+        let total = if b.unfiltered_count == 1 {
+            tr("%d of %d server", "%d из %d сервера")
+        } else {
+            tr("%d of %d servers", "%d из %d серверов")
+        };
         let counts = [
-            if app.locale.is_russian() {
-                format!("Игроки: {players}")
-            } else {
-                format!("{players} players")
-            },
-            format!(
-                "{} {} {} {}",
-                b.filtered.len(),
-                tr("of", "из"),
-                b.entries.len(),
-                tr("servers", "серверов")
-            ),
+            count.replace("%d", &players.to_string()),
+            total
+                .replacen("%d", &b.filtered.len().to_string(), 1)
+                .replace("%d", &b.unfiltered_count.to_string()),
         ];
         for (i, s) in counts.iter().enumerate() {
             canvas.outlined(

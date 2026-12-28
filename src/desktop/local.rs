@@ -139,6 +139,19 @@ pub(super) struct MenuServer {
     pub joining: bool,
 }
 impl App {
+    pub(super) fn join_menu_server(&mut self) {
+        if self.menu_server.is_some() {
+            self.browser.refresh();
+        } else if let Err(e) = self.toggle_menu_server() {
+            self.browser.status = e.to_string();
+            return;
+        }
+        if self.client.is_some() {
+            self.disconnect();
+        }
+        self.menu_server.as_mut().unwrap().joining = true;
+    }
+
     pub(super) fn toggle_menu_server(&mut self) -> Result<()> {
         self.error.clear();
         if self.menu_server.take().is_none() {
@@ -241,10 +254,12 @@ mod tests {
         );
         app.toggle_menu_server()?;
         let dir = app.menu_server.as_ref().unwrap().server.dir.clone();
+        app.browser.set_page(7, false);
         for _ in 0..2 {
             app.poll_menu_server()?;
             assert!(app.client.is_none());
-            app.menu_server.as_mut().unwrap().joining = true;
+            app.join_menu_server();
+            assert_eq!(app.menu_server.as_ref().unwrap().server.dir, dir);
             let start = Instant::now();
             loop {
                 app.poll_menu_server()?;

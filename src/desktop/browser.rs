@@ -44,6 +44,7 @@ fn local(server: LanServer) -> Entry {
         protocol,
     } = server;
     Entry {
+        hits: Default::default(),
         sixup: protocol == LanProtocol::Seven,
         alternate: if protocol == LanProtocol::Both {
             vec![address]
@@ -118,6 +119,7 @@ impl Score {
     }
 }
 pub struct Entry {
+    pub hits: filters::Hits,
     score: Score,
     pub version: String,
     pub meta: Option<rivive::server_info::ServerInfo7>,
@@ -314,6 +316,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
             .collect();
         entries.push(
             Entry {
+                hits: Default::default(),
                 version: clean(&info["version"]),
                 meta: None,
                 score: Score::parse(
@@ -353,8 +356,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
     // Stable browser sorts use the original master order to break ties.
     Ok(entries)
 }
-pub(super) const SERVER_ROWS: usize = 25;
-pub(super) const SERVER_LINE: f32 = 540. / SERVER_ROWS as f32;
+pub(super) const SERVER_LINE: f32 = 17. * 1.2;
 pub(super) const PAUSE_TABS: f32 = 28.8;
 
 #[cfg(test)]
@@ -394,6 +396,7 @@ pub struct Browser {
     location: Location,
     pub entries: Vec<Entry>,
     pub filtered: Vec<usize>,
+    pub unfiltered_count: usize,
     pub filters: Filters,
     pub selected: Option<usize>,
     pub servers: Region,
@@ -408,7 +411,7 @@ pub struct Browser {
 }
 impl Browser {
     pub fn list_height(&self) -> f32 {
-        SERVER_LINE * SERVER_ROWS as f32 - self.tab_height
+        544.8 - self.tab_height
     }
 
     pub fn reset_filters(&mut self) {
@@ -679,9 +682,10 @@ impl Browser {
         {
             let group_filter = self.groups.predicate();
             let accept = self.filters.predicate(&self.friends);
+            self.unfiltered_count = 0;
             self.filtered = self
                 .entries
-                .iter()
+                .iter_mut()
                 .enumerate()
                 .filter(|(_, s)| {
                     if self.favorites_only {
@@ -690,14 +694,14 @@ impl Browser {
                         !s.direct
                     }
                 })
+                .inspect(|_| self.unfiltered_count += 1)
                 .filter(|(_, s)| !groups_enabled || group_filter(&s.group))
-                .filter(|(_, s)| accept(s))
                 .filter(|(_, s)| {
                     self.lan
                         || !self.filters.br_filter_unfinished_map
                         || !self.ranks.finished(&s.group.id, &s.map)
                 })
-                .map(|(i, _)| i)
+                .filter_map(|(i, s)| accept(s).then_some(i))
                 .collect();
         }
         self.sort_filtered();
@@ -729,10 +733,11 @@ impl Browser {
             self.servers.jump(0.);
             return;
         };
-        let index = self.selected.map_or_else(
-            || if delta == isize::MAX { last } else { 0 },
-            |i| i.saturating_add_signed(delta).min(last),
-        );
+        let index = self
+            .selected
+            .map_or(if delta == isize::MAX { last } else { 0 }, |i| {
+                i.saturating_add_signed(delta).min(last)
+            });
         self.selected = Some(index);
         self.host = self.entries[self.filtered[index]].endpoint();
         self.servers
@@ -886,7 +891,7 @@ mod tests {
         assert_eq!(b.servers.offset, 9. * SERVER_LINE);
         b.select(isize::MAX);
         assert_eq!(b.selected, Some(99));
-        assert!((b.servers.offset - 75. * SERVER_LINE).abs() < 0.001);
+        assert!((b.servers.offset + b.list_height() - 100. * SERVER_LINE).abs() < 0.001);
         b.tab_height = PAUSE_TABS;
         b.select(isize::MAX);
         assert!((b.servers.offset + b.list_height() - 100. * SERVER_LINE).abs() < 0.001);

@@ -173,6 +173,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 | `bash tests/config_gui.sh ./rivive` | Профили `.cfg`, перезапуск, масштаб и сброс управления Dummy на 0.7 |
 | `bash tests/config_reference.sh ./rivive` | Сверка границ и начальных значений 255 числовых настроек с DDNet в [BINDINGS.md](BINDINGS.md) |
 | `MANUAL_ADDRESS=1 bash tests/lan7_gui.sh ./rivive` | Ввести адрес вручную, скрыть все строки фильтром, обновить список, проверить `ui_server_address` и подключиться по `Enter` |
+| `bash tests/lan_local_gui.sh ./rivive` | Запустить Tutorial из пустой вкладки LAN, повторно подключиться к тому же процессу, отменить и подтвердить смену сервера из паузы |
 | `bash tests/prediction_gui.sh ./rivive /tmp/rivive-prediction` | RTT, задержка UDP 88 мс в каждую сторону и кадры прыжка. Для аппаратного прогона задайте `RIVIVE_TEST_GAMESCOPE=1` |
 | `DDNET_VIDEO_CHECK=1 bash tests/alert_gui.sh ./rivive` | Закрытие важных предупреждений и сравнение двух экспортов MP4 |
 | `bash tests/notifications_gui.sh` | Уведомления D-Bus по интерфейсу `org.freedesktop.Notifications` с локальным сервером |

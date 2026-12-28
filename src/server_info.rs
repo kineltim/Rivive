@@ -297,8 +297,10 @@ impl Probe7 {
     }
 }
 
+pub const LAN_PORTS: std::ops::RangeInclusive<u16> = 8303..=8310;
+
 fn lan_on(socket: &UdpSocket) -> Result<Vec<LanServer>> {
-    discover_on(socket, 8303..=8310, true)
+    discover_on(socket, LAN_PORTS, true)
 }
 
 fn discover_on(

@@ -993,9 +993,9 @@ impl App {
             for (width, label, tab) in [
                 (108., tr("Game", "Игра"), Tab::Game),
                 (108., tr("Players", "Игроки"), Tab::Players),
-                (156., tr("Server info", "О сервере"), Tab::Server),
-                (108., tr("Browser", "Серверы"), Tab::Browser),
-                (108., tr("Ghost", "Призрак"), Tab::Ghosts),
+                (156., tr("Server info", "Информация"), Tab::Server),
+                (108., tr("Browser", "Браузер"), Tab::Browser),
+                (108., tr("Ghost", "Тень"), Tab::Ghosts),
                 (146., tr("Call vote", "Голосование"), Tab::Vote),
             ] {
                 let r = Rect::new(x, 12., width, 29.);

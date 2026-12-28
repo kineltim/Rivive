@@ -9,6 +9,7 @@ pub(super) enum Request {
     Quit,
     Restart,
     SwitchServer { locked: bool },
+    LocalServer,
     Demos,
 }
 
@@ -90,6 +91,7 @@ impl App {
                     return true;
                 }
                 Request::Disconnect => self.disconnect(),
+                Request::LocalServer => self.join_menu_server(),
                 Request::SwitchServer { locked } => {
                     let address = self.browser.host.clone();
                     self.disconnect();
@@ -120,7 +122,9 @@ impl App {
             Request::Quit => tr("Quit", "Выход"),
             Request::Restart => tr("Restart", "Перезапуск"),
             Request::Disconnect | Request::Dummy => tr("Disconnect", "Отключение"),
-            Request::SwitchServer { .. } => tr("Change server", "Смена сервера"),
+            Request::SwitchServer { .. } | Request::LocalServer => {
+                tr("Change server", "Смена сервера")
+            }
             Request::Demos => tr("Demos", "Демо"),
         };
         let question = match action {
@@ -134,7 +138,9 @@ impl App {
             ),
             Request::Disconnect => tr("Disconnect from the server?", "Отключиться от сервера?"),
             Request::Dummy => tr("Disconnect Dummy?", "Отключить Dummy?"),
-            Request::SwitchServer { .. } => tr("Change server?", "Сменить сервер?"),
+            Request::SwitchServer { .. } | Request::LocalServer => {
+                tr("Change server?", "Сменить сервер?")
+            }
             Request::Demos => tr("Disconnect and open demos?", "Отключиться и открыть демо?"),
         };
         let m = c.menu_layout(self.keys.cursor);

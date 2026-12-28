@@ -1,6 +1,117 @@
 use super::*;
 use crate::desktop::browser::{Browser, Field, Filters, PlayerSkin};
 
+pub(super) const HIGHLIGHT: Color = Color([0.4, 0.4, 1., 1.]);
+
+pub(super) fn marked_text(
+    c: &Canvas,
+    text: &str,
+    hit: Option<std::ops::Range<usize>>,
+    pos: Vec2,
+    width: f32,
+    size: u16,
+    color: Color,
+) {
+    let visible = fit(c, text, width, size);
+    let end = if visible == text {
+        visible.len()
+    } else {
+        visible.trim_end_matches('…').len()
+    };
+    let Some(hit) = hit.filter(|r| r.start < end) else {
+        c.outlined(&visible, pos.x, pos.y, size, color);
+        return;
+    };
+    let (before, tail) = visible.split_at(hit.start);
+    let (matched, after) = tail.split_at(hit.end.min(end) - hit.start);
+    let x = pos.x + c.width(before, size);
+    c.outlined(before, pos.x, pos.y, size, color);
+    c.outlined(matched, x, pos.y, size, HIGHLIGHT);
+    c.outlined(after, x + c.width(matched, size), pos.y, size, color);
+}
+
+pub(super) fn empty_list(app: &mut App, c: &Canvas, list: Rect, mouse: Vec2) -> bool {
+    let tr = language(app.locale);
+    let b = &app.browser;
+    let local = b.lan && b.entries.is_empty();
+    let filtered = b.unfiltered_count != 0;
+    let ports;
+    let (message, action) = if local {
+        let range = rivive::server_info::LAN_PORTS;
+        ports = tr(
+            "No local servers found (ports %d-%d)",
+            "Локальные серверы не найдены (порты %d-%d)",
+        )
+        .replacen("%d", &range.start().to_string(), 1)
+        .replacen("%d", &range.end().to_string(), 1);
+        (
+            ports.as_str(),
+            Some((
+                384.,
+                tr(
+                    "Start and connect to local server",
+                    "Запустить и подключиться к локальному серверу",
+                ),
+            )),
+        )
+    } else if filtered {
+        (
+            tr(
+                "No servers match your filter criteria",
+                "Нет серверов, подходящих под ваш фильтр",
+            ),
+            Some((240., tr("Reset filter", "Сбросить фильтры"))),
+        )
+    } else if b.entries.is_empty() && b.loading_servers() {
+        (
+            tr(
+                "Getting server list from master server",
+                "Получение списка серверов от мастер-сервера",
+            ),
+            None,
+        )
+    } else if b.entries.is_empty() && !b.status.is_empty() {
+        (
+            tr(
+                "Could not get server list from master server",
+                "Не удалось получить список серверов от мастер-сервера",
+            ),
+            None,
+        )
+    } else {
+        (tr("No servers found", "Сервера не найдены"), None)
+    };
+    let x = midpoint(list);
+    let y = list.y + list.h * 0.5;
+    let size = (12..=19)
+        .rev()
+        .find(|&n| c.width(message, n) < list.w)
+        .unwrap_or(12);
+    let label = fit(c, message, list.w, size);
+    c.outlined(
+        &label,
+        x - c.width(&label, size) * 0.5,
+        y + 6. - if action.is_some() { 15.6 } else { 0. },
+        size,
+        WHITE,
+    );
+    let Some((width, label)) = action else {
+        return false;
+    };
+    let rect = Rect::new(x - width * 0.5, y + 3.6, width, 21.6);
+    if !button(&app.keys, c, rect, label, mouse, false) {
+        return false;
+    }
+    if filtered {
+        app.browser.reset_filters();
+    } else if app.client.is_some() {
+        app.confirm_switch(confirmation::Request::LocalServer);
+    } else {
+        app.join_menu_server();
+    }
+    true
+}
+
 pub(super) fn keyboard(b: &mut Browser, k: &Keys, selected: &mut bool) {
     if k.clicked() {
         b.input = None;
@@ -110,19 +221,21 @@ impl Columns {
         // Keep the original text widths at the minimum 1024-unit menu width.
         let extra = (right - left - 724.).max(0.);
         let mode_width = 74. + (extra * 0.5).min(76.);
-        let map_width = 176. + (extra * 0.3).min(200.);
-        let map = right - 178. - map_width;
+        // DDNet reserves 20 units for the scrollbar and scales the map column
+        // by one eighth of the additional header width.
+        let map_width = 144. + (right - left - 600.) / 8.;
+        let map = right - 184.8 - map_width;
         let mode = map - mode_width;
         let header = |x, w| Rect::new(x, 53. + tabs, w, 20.);
         Self {
             star: header(left + 24., 24.),
-            country: header(left + 48., 43.),
-            name: header(left + 91., mode - (left + 91.)),
+            country: header(left + 48., 38.4),
+            name: header(left + 86.4, mode - (left + 86.4)),
             mode: header(mode, mode_width),
             map: header(map, map_width),
-            friends: header(right - 178., 24.),
-            players: header(right - 154., 78.),
-            ping: header(right - 76., 53.),
+            friends: header(right - 184.8, 24.),
+            players: header(right - 153.6, 72.),
+            ping: header(right - 72., 48.),
         }
     }
 }
@@ -643,6 +756,7 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
     );
     let first = (offset / 30.).floor() as usize;
     let width = list.w;
+    let highlight = b.filters.highlighter();
     c.menu_clip(Some(list));
     for (i, p) in s.clients.iter().enumerate().skip(first).take(n + 1) {
         let y = start + i as f32 * 30. - offset;
@@ -678,17 +792,21 @@ fn info(renderer: &Renderer, app: &mut App, m: Vec2, x: f32, top: f32) {
         {
             hint = Some(name);
         }
-        c.outlined(
-            &fit(c, &p.name, width - 32. - text_x, 12),
-            x + text_x,
-            y + 12.,
+        marked_text(
+            c,
+            &p.name,
+            highlight(&p.name),
+            vec2(x + text_x, y + 12.),
+            width - 32. - text_x,
             12,
             WHITE,
         );
-        c.outlined(
-            &fit(c, &p.clan, width - 32. - text_x, 10),
-            x + text_x,
-            y + 25.,
+        marked_text(
+            c,
+            &p.clan,
+            highlight(&p.clan),
+            vec2(x + text_x, y + 25.),
+            width - 32. - text_x,
             10,
             MUTED,
         );
@@ -721,7 +839,7 @@ fn wide_browser_columns_fit_ddrace_and_keep_sort_targets_aligned() {
         .map(|ch| font.metrics(ch, 15.).advance_width)
         .sum();
     let narrow = Columns::new(24., 748., 0.);
-    assert_eq!(narrow.name.w, 205.);
+    assert!(narrow.name.w >= 205.);
     for (w, h) in [(1280., 800.), (1920., 1080.), (2000., 827.), (3440., 1440.)] {
         let edge = 360. * w / h - 12.;
         let right = 512. + edge - 264.;
@@ -733,8 +851,9 @@ fn wide_browser_columns_fit_ddrace_and_keep_sort_targets_aligned() {
             c.star, c.country, c.name, c.mode, c.map, c.friends, c.players, c.ping,
         ];
         for pair in headers.windows(2) {
-            assert!((pair[0].x + pair[0].w - pair[1].x).abs() < 0.001);
+            let gap = pair[1].x - (pair[0].x + pair[0].w);
+            assert!((-0.001..=9.601).contains(&gap));
         }
-        assert!((c.ping.x + c.ping.w - (right - 23.)).abs() < 0.001);
+        assert!((c.ping.x + c.ping.w - (right - 24.)).abs() < 0.001);
     }
 }

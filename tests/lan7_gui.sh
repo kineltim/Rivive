@@ -87,6 +87,15 @@ if test "$MANUAL_ADDRESS" = 1; then
 else
     press ctrl+f
     press ctrl+a
+    xdotool type --delay 35 -- NoMatchesRivive
+    sleep .4
+    menu_click 500 400
+    press F1
+    console br_filter_string
+    console dump_local_console
+    grep -Eh '^br_filter_string +$' data/rivive/dumps/local_*.txt
+    press F1
+    press ctrl+f
     xdotool type --delay 60 -- "RiviveLAN$port"
     press Down
     press ctrl+p
