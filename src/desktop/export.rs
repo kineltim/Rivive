@@ -404,7 +404,8 @@ pub fn render_demo(
             None,
             app.display.backend,
             &app.display.gpu_name,
-            app.options.gfx_fsaa_samples as u32,
+            &mut app.options,
+            &mut app.display.analysis,
         )?,
         size,
     )?)?;

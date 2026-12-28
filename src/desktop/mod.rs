@@ -54,6 +54,7 @@ mod ui;
 mod volume;
 mod voting;
 mod vulkan;
+mod websockets;
 use anyhow::{Context, Result};
 use binds::Action;
 use canvas::*;
@@ -634,6 +635,14 @@ impl App {
         self.notice = None;
         self.browsing = false;
         self.map = None;
+        if let Some(error) =
+            websockets::reject(&self.address, self.options.dbg_websockets != 0, |line| {
+                self.console.print(line)
+            })
+        {
+            self.error = error.into();
+            return;
+        }
         self.config.sixup = self.address.trim().starts_with("tw-0.7+udp://");
         self.sync_map_download();
         match super::resolve(&self.address, &self.config.bind)

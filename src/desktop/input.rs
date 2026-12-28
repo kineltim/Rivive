@@ -1,3 +1,4 @@
+mod ime;
 mod keyboard;
 use super::binds::{Action, Bindings, Button, modifier};
 use glam::{Vec2, vec2};
@@ -13,6 +14,7 @@ pub(super) const MOUSE_SENS_MAX: i32 = 100_000;
 pub(super) const MOUSE_SENS_DEFAULT: i32 = 200;
 
 pub struct Keys {
+    ime: ime::InputMethod,
     pub(super) keyboard: keyboard::Keyboard,
     pub bindings: Bindings,
     pub(super) board: super::scoreboard::Cursor,
@@ -72,6 +74,7 @@ impl Keys {
     pub fn new(size: Vec2) -> Self {
         Self {
             bindings: Bindings::default(),
+            ime: Default::default(),
             keyboard: Default::default(),
             board: Default::default(),
             console_open: false,
@@ -352,6 +355,7 @@ impl Keys {
         self.action_target = None;
     }
     pub fn reset(&mut self) {
+        self.ime.reset();
         self.keyboard.clear();
         self.board.close();
         self.touch.clear();
@@ -594,6 +598,7 @@ impl Keys {
                 self.cursor = cursor;
             }
             _ if !self.focused => {}
+            WindowEvent::Ime(event) => self.ime.event(event, &mut self.text),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
@@ -689,6 +694,7 @@ impl Keys {
         self.edit_at(text, &mut end, max, selected);
     }
     pub fn edit_at(&self, text: &mut String, cursor: &mut usize, max: usize, selected: &mut bool) {
+        self.ime.field.set(true);
         if self.pressed(KeyCode::Home) || self.pressed(KeyCode::ArrowLeft) {
             *cursor = if *selected || self.pressed(KeyCode::Home) {
                 0

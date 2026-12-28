@@ -2,26 +2,84 @@ struct VertexOutput {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
     @location(1) tint: vec4f,
+    @location(2) corner: vec2f,
 }
+
+override lod_bias: f32 = -0.5;
+override triangles: bool = false;
 
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var filtering: sampler;
+// GLES lacks textureNumLevels. Glyph atlases are updated only at level zero.
+@group(0) @binding(3) var<uniform> mipmapped: u32;
 
 @vertex
-fn vertex(@location(0) position: vec2f, @location(1) uv: vec2f,
+fn vertex(@builtin(vertex_index) id: u32, @location(0) position: vec2f, @location(1) uv: vec2f,
           @location(2) tint: vec4f) -> VertexOutput {
-    return VertexOutput(vec4f(position, 0.0, 1.0), uv, tint);
+    let order = array<u32, 6>(0u, 1u, 3u, 0u, 3u, 2u);
+    let index = select(id, order[id % 6u], triangles);
+    let corner = vec2f(f32(index & 1u), f32((index >> 1u) & 1u));
+    return VertexOutput(vec4f(position, 0.0, 1.0), uv, tint, corner);
+}
+
+// Keep both trilinear taps inside the sprite. A coarse mip texel must
+// contain only pixels of this sprite, including for unaligned rectangles.
+fn atlas_sample(uv: vec2f, lo: vec2f, hi: vec2f, footprint: f32) -> vec4f {
+    let size = vec2f(textureDimensions(image));
+    let bounds_min = floor(lo * size + 0.001);
+    let bounds_max = ceil(hi * size - 0.001);
+    let extent = bounds_max - bounds_min;
+    let limit = floor(log2(max(1., min(extent.x, extent.y))));
+    var lod = clamp(log2(max(footprint, 0.000001)) + lod_bias, 0., limit);
+    while lod > 0. {
+        let step = exp2(ceil(lod));
+        let first = (ceil(bounds_min / step) + 0.5) * step;
+        let last = (floor(bounds_max / step) - 0.5) * step;
+        if all(first <= last) && all(size % step == vec2f(0.)) {
+            return textureSampleLevel(image, filtering, clamp(uv, first / size, last / size), lod);
+        }
+        lod = ceil(lod) - 1.;
+    }
+    let safe = clamp(uv, (bounds_min + 0.5) / size, (bounds_max - 0.5) / size);
+    return textureSampleLevel(image, filtering, safe, 0.);
+}
+
+fn quad_color(v: VertexOutput) -> vec4f {
+    let sampled = textureSampleBias(image, filtering, v.uv, lod_bias);
+    // Both indexed triangles contain corners (0,0) and (1,1). Recover
+    // their UVs even for rotated and flipped sprites, without extra vertex data.
+    let dx = dpdx(v.corner);
+    let dy = dpdy(v.corner);
+    let du = dpdx(v.uv);
+    let dv = dpdy(v.uv);
+    let det = dx.x * dy.y - dx.y * dy.x;
+    if mipmapped == 0u || det == 0. { return sampled * v.tint; }
+    let u = (dy.y * du - dx.y * dv) / det;
+    let w = (dx.x * dv - dy.x * du) / det;
+    let a = v.uv - v.corner.x * u - v.corner.y * w;
+    let b = a + u + w;
+    let lo = min(a, b);
+    let hi = max(a, b);
+    // Full images, wrapping UVs and freeform map quads use hardware LOD.
+    if any(lo < vec2f(-0.0001)) || any(hi > vec2f(1.0001)) ||
+       all(hi - lo >= vec2f(0.9999)) || any(hi - lo < vec2f(0.00001)) ||
+       min(abs(u.x) + abs(w.y), abs(u.y) + abs(w.x)) > 0.0001 {
+        return sampled * v.tint;
+    }
+    let size = vec2f(textureDimensions(image));
+    return atlas_sample(v.uv, max(lo, vec2f(0.)), min(hi, vec2f(1.)),
+                        max(length(du * size), length(dv * size))) * v.tint;
 }
 
 @fragment
 fn fragment(v: VertexOutput) -> @location(0) vec4f {
-    return textureSample(image, filtering, v.uv) * v.tint;
+    return quad_color(v);
 }
 
 // DDNet colors and PNG samples are already display encoded.
 @fragment
 fn fragment_srgb(v: VertexOutput) -> @location(0) vec4f {
-    return to_linear(textureSample(image, filtering, v.uv) * v.tint);
+    return to_linear(quad_color(v));
 }
 
 fn to_linear(c: vec4f) -> vec4f {
@@ -78,13 +136,18 @@ fn tile_vertex(@builtin(vertex_index) vertex_id: u32,
 }
 
 fn tile_color(v: TileOutput) -> vec4f {
+    // Measure the continuous coordinates before the overview cell lookup.
+    let size = vec2f(textureDimensions(image));
+    let scale = select(1., 0.98 / 16., v.overview != 0u);
+    let footprint = max(length(dpdx(v.uv) * size), length(dpdy(v.uv) * size)) * scale;
     var uv = v.uv;
     if v.overview != 0u {
         let cell = map_cell(vec2i(floor(uv)));
         if cell.x == 0u { return vec4f(0.); }
         uv = atlas_uv(cell, fract(uv));
     }
-    return textureSampleLevel(image, filtering, uv, 0.) * v.tint;
+    let lo = floor(uv * 16.) / 16.;
+    return atlas_sample(uv, lo, lo + vec2f(1. / 16.), footprint) * v.tint;
 }
 
 @fragment

@@ -9,6 +9,8 @@ fn minimum(key: &str) -> i32 {
         -3
     } else if matches!(key, "cl_confirm_disconnect_time" | "cl_confirm_quit_time") {
         -1
+    } else if key == "gfx_gl_texture_lod_bias" {
+        -15000
     } else if key == "snd_rate" {
         5512
     } else if key == "snd_buffer_size" {
@@ -22,6 +24,7 @@ fn minimum(key: &str) -> i32 {
             | "cl_rotation_speed"
             | "cl_camera_speed"
             | "gfx_text_overlay"
+            | "gfx_gl_major"
     ) {
         1
     } else {
@@ -135,6 +138,17 @@ options! {
     cl_refresh_rate,0,10000;
     cl_refresh_rate_inactive,120,10000;
     gfx_screen,0,15;
+    gfx_gl_major,if cfg!(target_os="macos"){3}else{1},10;
+    gfx_gl_minor,if cfg!(target_os="macos"){3}else{1},10;
+    gfx_gl_patch,0,10;
+    gfx_gl_texture_lod_bias,-500,15000;
+    gfx_3d_texture_analysis_ran,0,1;
+    gfx_driver_is_blocked,0,1;
+    gfx_asyncrender_old,1,1;
+    gfx_quad_as_triangle,0,1;
+    gfx_render_thread_count,3,2_147_483_647;
+    inp_ime_native_ui,0,1;
+    dbg_websockets,0,1;
     gfx_fullscreen,0,3;
     gfx_screen_width,0,65535;
     gfx_screen_height,0,65535;

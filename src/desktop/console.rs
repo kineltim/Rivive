@@ -19,6 +19,8 @@ pub(super) const COMMANDS: &[&str] = &[
     "cl_menu_map",
     "cl_map_download_url",
     "gfx_gpu_name",
+    "gfx_3d_texture_analysis_renderer",
+    "gfx_3d_texture_analysis_version",
     "gfx_backend",
     "gfx_list_gpus",
     "gfx_list_modes",
@@ -1155,6 +1157,18 @@ impl App {
                     "gfx_backend  {}  (active: {})",
                     self.display.backend.name, self.display.active_backend.name
                 ));
+            }
+            "gfx_3d_texture_analysis_renderer" | "gfx_3d_texture_analysis_version" => {
+                let slot = &mut self.display.analysis[usize::from(name.ends_with("_version"))];
+                if !arg.is_empty() {
+                    let value = binds::unquote(arg);
+                    ensure!(
+                        value.len() < 128 && !value.chars().any(char::is_control),
+                        "invalid GPU identifier"
+                    );
+                    *slot = value.to_owned();
+                }
+                self.console.print(format!("{name}  {slot}"));
             }
             "gfx_gpu_name" => {
                 if !arg.is_empty() {

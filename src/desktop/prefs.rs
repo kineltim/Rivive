@@ -32,12 +32,6 @@ fn system_language() -> Locale {
 
 pub struct Preferences(Value);
 impl Preferences {
-    pub(super) fn samples(&self) -> u32 {
-        self.0["gfx_fsaa_samples"]
-            .as_u64()
-            .filter(|n| *n <= 64)
-            .unwrap_or_default() as u32
-    }
     pub(super) fn backend(&self) -> super::vulkan::Backend {
         self.0["gfx_backend"]
             .as_str()
@@ -67,6 +61,18 @@ impl Preferences {
         let v = &self.0;
         app.hud.load(v);
         app.options.load(v);
+        app.options.dbg_websockets = 0;
+        app.display.analysis = [
+            "gfx_3d_texture_analysis_renderer",
+            "gfx_3d_texture_analysis_version",
+        ]
+        .map(|key| {
+            v[key]
+                .as_str()
+                .filter(|s| s.len() < 128 && !s.chars().any(char::is_control))
+                .unwrap_or_default()
+                .to_owned()
+        });
         // Rivive profiles predating these markers already have their own
         // prediction and key defaults. Do not migrate user choices twice.
         if !v["binds"].is_null() && v["cl_race_binds_set"].is_null() {
@@ -356,6 +362,8 @@ impl Preferences {
         v["fullscreen"] = json!(app.options.gfx_fullscreen != 0);
         v["cl_background_entities"] = json!(app.entity_background.name);
         v["gfx_gpu_name"] = json!(app.display.gpu_name);
+        v["gfx_3d_texture_analysis_renderer"] = json!(app.display.analysis[0]);
+        v["gfx_3d_texture_analysis_version"] = json!(app.display.analysis[1]);
         v["gfx_backend"] = json!(app.display.backend.name);
         v["window_size"] = json!(app.display.preferred);
         app.browser.filters.save(v);
@@ -513,6 +521,7 @@ impl Preferences {
             obj.remove("cl_save_settings");
             obj.remove("dbg_gfx");
             obj.remove("dbg_http");
+            obj.remove("dbg_websockets");
             obj.remove("http_allow_insecure");
             if app.config.map_download.base().starts_with("http://") {
                 obj.remove("cl_map_download_url");
@@ -667,6 +676,49 @@ mod tests {
         a.command("reset cl_timeout_seed")?;
         assert_ne!(a.config.timeout_seed, "local-test");
         assert!(!a.config.timeout_seed.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn backend_settings_roundtrip() -> Result<()> {
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
+        for line in [
+            "gfx_gl_major 4",
+            "gfx_gl_minor 6",
+            "gfx_gl_patch 1",
+            "gfx_gl_texture_lod_bias -15000",
+            "gfx_3d_texture_analysis_ran 1",
+            "gfx_3d_texture_analysis_renderer \"Test GPU\"",
+            "gfx_3d_texture_analysis_version 4.6.1",
+            "gfx_driver_is_blocked 1",
+            "gfx_asyncrender_old 0",
+            "gfx_quad_as_triangle 1",
+            "gfx_render_thread_count 0",
+            "inp_ime_native_ui 1",
+            "dbg_websockets 1",
+        ] {
+            a.command(line)?;
+        }
+        assert!(a.command("gfx_gl_major 0").is_err());
+        assert!(a.command("gfx_gl_texture_lod_bias -15001").is_err());
+        assert!(a.command("gfx_gl_texture_lod_bias 15001").is_err());
+        assert!(
+            a.command(&format!(
+                "gfx_3d_texture_analysis_version {}",
+                "x".repeat(128)
+            ))
+            .is_err()
+        );
+        let mut profile = json!({});
+        Preferences::collect(&a, &mut profile);
+        let mut b = App::new(vec2(1280., 800.), Config::default(), None, true);
+        Preferences(profile).apply(&mut b);
+        assert_eq!(b.display.analysis, ["Test GPU", "4.6.1"]);
+        assert_eq!(b.options.gfx_gl_texture_lod_bias, -15000);
+        assert_eq!(b.options.gfx_render_thread_count, 0);
+        assert_eq!(b.options.inp_ime_native_ui, 1);
+        assert_eq!(b.options.dbg_websockets, 0);
+        b.command("reset gfx_3d_texture_analysis_renderer")?;
+        assert!(b.display.analysis[0].is_empty());
         Ok(())
     }
     #[test]

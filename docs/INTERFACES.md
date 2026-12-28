@@ -128,7 +128,7 @@
 
 ## Настройки
 
-Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 410. Требуют сопоставления по поведению или переноса — 13.
+Найдено уникальных имён в оригинале — 423. Из них встречаются в подсказках Rivive — 423. Требуют сопоставления по поведению или переноса — 0.
 
 | Имя в DDNet | Подсказка Rivive | Регистрация в DDNet |
 | --- | --- | --- |
@@ -411,7 +411,7 @@
 | `dbg_render_quad_clips` | F1, bind | [config_variables.h#L532](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L532) |
 | `dbg_render_tile_clips` | F1, bind | [config_variables.h#L534](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L534) |
 | `dbg_tuning` | F1, bind | [config_variables.h#L323](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L323) |
-| `dbg_websockets` | — | [config_variables.h#L529](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L529) |
+| `dbg_websockets` | F1, bind | [config_variables.h#L529](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L529) |
 | `debug` | F1, bind | [config_variables.h#L523](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L523) |
 | `dummy7_color_body` | F1 | [config_variables.h#L204](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L204) |
 | `dummy7_color_decoration` | F1 | [config_variables.h#L208](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L208) |
@@ -452,27 +452,27 @@
 | `ed_smooth_zoom_time` | F1, bind | [config_variables.h#L135](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L135) |
 | `ed_zoom_target` | F1, bind | [config_variables.h#L137](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L137) |
 | `events` | F1 | [config_variables.h#L330](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L330) |
-| `gfx_3d_texture_analysis_ran` | — | [config_variables.h#L788](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L788) |
-| `gfx_3d_texture_analysis_renderer` | — | [config_variables.h#L789](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L789) |
-| `gfx_3d_texture_analysis_version` | — | [config_variables.h#L790](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L790) |
-| `gfx_asyncrender_old` | — | [config_variables.h#L439](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L439) |
+| `gfx_3d_texture_analysis_ran` | F1, bind | [config_variables.h#L788](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L788) |
+| `gfx_3d_texture_analysis_renderer` | F1 | [config_variables.h#L789](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L789) |
+| `gfx_3d_texture_analysis_version` | F1 | [config_variables.h#L790](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L790) |
+| `gfx_asyncrender_old` | F1, bind | [config_variables.h#L439](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L439) |
 | `gfx_backend` | F1 | [config_variables.h#L794](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L794), [config_variables.h#L796](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L796), [config_variables.h#L798](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L798), [config_variables.h#L800](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L800) |
 | `gfx_backgroundrender` | F1, bind | [config_variables.h#L437](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L437) |
 | `gfx_borderless` | F1, bind | [config_variables.h#L422](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L422), [config_variables.h#L429](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L429) |
 | `gfx_display_all_video_modes` | F1, bind | [config_variables.h#L433](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L433) |
-| `gfx_driver_is_blocked` | — | [config_variables.h#L804](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L804) |
+| `gfx_driver_is_blocked` | F1, bind | [config_variables.h#L804](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L804) |
 | `gfx_fsaa_samples` | F1, bind | [config_variables.h#L435](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L435) |
 | `gfx_fullscreen` | F1, bind | [config_variables.h#L424](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L424), [config_variables.h#L426](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L426), [config_variables.h#L430](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L430) |
-| `gfx_gl_major` | — | [config_variables.h#L772](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L772), [config_variables.h#L774](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L774), [config_variables.h#L776](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L776) |
-| `gfx_gl_minor` | — | [config_variables.h#L779](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L779), [config_variables.h#L781](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L781) |
-| `gfx_gl_patch` | — | [config_variables.h#L783](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L783) |
-| `gfx_gl_texture_lod_bias` | — | [config_variables.h#L786](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L786) |
+| `gfx_gl_major` | F1, bind | [config_variables.h#L772](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L772), [config_variables.h#L774](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L774), [config_variables.h#L776](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L776) |
+| `gfx_gl_minor` | F1, bind | [config_variables.h#L779](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L779), [config_variables.h#L781](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L781) |
+| `gfx_gl_patch` | F1, bind | [config_variables.h#L783](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L783) |
+| `gfx_gl_texture_lod_bias` | F1, bind | [config_variables.h#L786](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L786) |
 | `gfx_gpu_name` | F1 | [config_variables.h#L792](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L792) |
 | `gfx_high_detail` | F1, bind | [config_variables.h#L434](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L434) |
 | `gfx_noclip` | F1, bind | [config_variables.h#L245](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L245) |
-| `gfx_quad_as_triangle` | — | [config_variables.h#L440](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L440) |
+| `gfx_quad_as_triangle` | F1, bind | [config_variables.h#L440](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L440) |
 | `gfx_refresh_rate` | F1, bind | [config_variables.h#L436](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L436) |
-| `gfx_render_thread_count` | — | [config_variables.h#L802](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L802) |
+| `gfx_render_thread_count` | F1, bind | [config_variables.h#L802](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L802) |
 | `gfx_screen` | F1, bind | [config_variables.h#L416](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L416) |
 | `gfx_screen_height` | F1, bind | [config_variables.h#L418](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L418) |
 | `gfx_screen_refresh_rate` | F1, bind | [config_variables.h#L419](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L419) |
@@ -490,7 +490,7 @@
 | `inp_controller_x` | F1, bind | [config_variables.h#L453](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L453) |
 | `inp_controller_y` | F1, bind | [config_variables.h#L454](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L454) |
 | `inp_ignored_modifiers` | F1, bind | [config_variables.h#L444](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L444) |
-| `inp_ime_native_ui` | — | [config_variables.h#L446](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L446) |
+| `inp_ime_native_ui` | F1, bind | [config_variables.h#L446](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L446) |
 | `inp_mousesens` | F1, bind | [config_variables.h#L442](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L442) |
 | `inp_translated_keys` | F1, bind | [config_variables.h#L443](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L443) |
 | `logappend` | F1, bind | [config_variables.h#L334](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/config_variables.h#L334) |

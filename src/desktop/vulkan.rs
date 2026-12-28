@@ -1,9 +1,29 @@
 //! Shared wgpu device, texture uploads and one ordered render pass per frame.
+use super::settings::Options;
 use anyhow::{Context, Result, bail, ensure};
 use glam::Vec2;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{ops::Range, sync::Arc};
 use wgpu::{self as gpu, util::DeviceExt};
 use winit::window::Window;
+mod analysis;
+mod mipmap;
+
+fn gl_version(driver: &str) -> Option<[i32; 3]> {
+    let mut parts = driver
+        .split_whitespace()
+        .find(|s| s.starts_with(|c: char| c.is_ascii_digit()))?
+        .split('.');
+    Some([
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+    ])
+}
+
+fn identifier(text: &str) -> String {
+    text[..text.floor_char_boundary(127)].to_owned()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Backend {
@@ -135,6 +155,9 @@ struct Swapchain {
     fast: gpu::PresentMode,
 }
 pub struct Gpu {
+    render_threads: usize,
+    quad_as_triangle: bool,
+    outstanding: Arc<AtomicUsize>,
     pub(super) backend: Backend,
     pub adapter_name: String,
     pub adapters: Vec<String>,
@@ -153,15 +176,21 @@ pub struct Gpu {
     indices: gpu::Buffer,
 }
 
-fn buffers(device: &gpu::Device, quads: u32) -> (gpu::Buffer, gpu::Buffer) {
-    let vertices = device.create_buffer(&gpu::BufferDescriptor {
+mod prepare;
+
+fn vertex_buffer(device: &gpu::Device, size: u64) -> gpu::Buffer {
+    device.create_buffer(&gpu::BufferDescriptor {
         label: Some("quad vertices"),
-        size: u64::from(quads) * 4 * size_of::<Vertex>() as u64,
+        size,
         usage: gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
-    });
+    })
+}
+
+fn buffers(device: &gpu::Device, quads: u32) -> (gpu::Buffer, gpu::Buffer) {
+    let vertices = vertex_buffer(device, prepare::bytes(quads as usize, false));
     let data: Vec<_> = (0..quads)
-        .flat_map(|i| [0, 1, 3, 0, 3, 2].map(|n| i * 4 + n))
+        .flat_map(|i| prepare::CORNERS.map(|n| i * 4 + n as u32))
         .collect();
     let indices = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
         label: Some("quad indices"),
@@ -173,14 +202,22 @@ fn buffers(device: &gpu::Device, quads: u32) -> (gpu::Buffer, gpu::Buffer) {
 impl Gpu {
     #[cfg(test)]
     pub fn new(window: Option<Arc<Window>>) -> Result<Self> {
-        Self::with_adapter(window, Backend::default(), "auto", 0)
+        Self::with_adapter(
+            window,
+            Backend::default(),
+            "auto",
+            &mut Options::default(),
+            &mut Default::default(),
+        )
     }
     pub(super) fn with_adapter(
         window: Option<Arc<Window>>,
         selected: Backend,
         preferred: &str,
-        requested: u32,
+        options: &mut Options,
+        cache: &mut [String; 2],
     ) -> Result<Self> {
+        let requested = options.gfx_fsaa_samples as u32;
         let selected = match std::env::var("RIVIVE_BACKEND") {
             Ok(value) => Backend::parse(&value).context("invalid RIVIVE_BACKEND")?,
             Err(_) => selected,
@@ -194,7 +231,7 @@ impl Gpu {
                 .filter(|&b| !strict && b != selected),
         ) {
             let mut attempt = |name, samples| {
-                Self::open(window.clone(), backend, name, samples).map_err(|e| {
+                Self::open(window.clone(), backend, name, samples, options, cache).map_err(|e| {
                     let message = format!("{}: {e:#}", backend.name);
                     eprintln!("{message}");
                     errors.push(message);
@@ -216,6 +253,8 @@ impl Gpu {
         backend: Backend,
         preferred: &str,
         requested: u32,
+        options: &mut Options,
+        cache: &mut [String; 2],
     ) -> Result<Self> {
         let api = backend.api;
         let label = backend.name;
@@ -227,8 +266,17 @@ impl Gpu {
                     gpu::InstanceDescriptor::new_with_display_handle(Box::new(w.clone()))
                 })
         };
+        let version = [
+            options.gfx_gl_major,
+            options.gfx_gl_minor,
+            options.gfx_gl_patch,
+        ];
         if matches!(label, "OpenGL ES" | "DirectX 11") {
-            descriptor.backend_options.gl.gles_minor_version = gpu::Gles3MinorVersion::Version0;
+            descriptor.backend_options.gl.gles_minor_version = match (label, version) {
+                ("OpenGL ES", [3, 1, _]) => gpu::Gles3MinorVersion::Version1,
+                ("OpenGL ES", [3, 2, _]) => gpu::Gles3MinorVersion::Version2,
+                _ => gpu::Gles3MinorVersion::Version0,
+            };
         }
         let instance = gpu::Instance::new(descriptor);
         let surface = window
@@ -264,6 +312,20 @@ impl Gpu {
             .context("No compatible adapter. Check the driver and display server")?
         };
         let info = adapter.get_info();
+        let gl = matches!(label, "OpenGL" | "OpenGL ES");
+        if gl {
+            if analysis::blocked(&info) {
+                options.gfx_driver_is_blocked = 1;
+                bail!("blocked OpenGL driver: {}", info.driver_info);
+            }
+            options.gfx_driver_is_blocked = 0;
+            if let Some(actual) = gl_version(&info.driver_info) {
+                ensure!(
+                    actual >= version,
+                    "requested GL {version:?}, available {actual:?}"
+                );
+            }
+        }
         #[cfg(windows)]
         match label {
             "DirectX 11" => ensure!(
@@ -305,6 +367,16 @@ impl Gpu {
             }),
         )
         .context("device initialization failed")?;
+        if gl {
+            let key = [identifier(&info.name), identifier(&info.driver_info)];
+            if options.gfx_3d_texture_analysis_ran == 0 || *cache != key {
+                options.gfx_3d_texture_analysis_ran = 0;
+                analysis::analyze(&device, &queue).context("GL array sampling failed")?;
+                *cache = key;
+                options.gfx_3d_texture_analysis_ran = 1;
+                eprintln!("Rivive {label}: texture array analysis passed");
+            }
+        }
         let mut format = gpu::TextureFormat::Rgba8Unorm;
         let surface = if let Some((surface, window)) = surface.zip(window) {
             let size = window.inner_size();
@@ -358,6 +430,8 @@ impl Gpu {
         let validation = device.push_error_scope(gpu::ErrorFilter::Validation);
         let compiler = device.push_error_scope(gpu::ErrorFilter::Internal);
         let shader = device.create_shader_module(gpu::include_wgsl!("canvas.wgsl"));
+        let lod_bias = options.gfx_gl_texture_lod_bias.clamp(-15000, 15000);
+        let triangles = options.gfx_quad_as_triangle != 0;
         let tile_attrs =
             gpu::vertex_attr_array![0=>Sint32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
         let quad_attrs = gpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4];
@@ -368,7 +442,10 @@ impl Gpu {
                 vertex: gpu::VertexState {
                     module: &shader,
                     entry_point: Some(if tiles { "tile_vertex" } else { "vertex" }),
-                    compilation_options: Default::default(),
+                    compilation_options: gpu::PipelineCompilationOptions {
+                        constants: &[("triangles", f64::from(triangles))],
+                        ..Default::default()
+                    },
                     buffers: &[Some(if tiles {
                         gpu::VertexBufferLayout {
                             array_stride: size_of::<TileInstance>() as u64,
@@ -391,7 +468,10 @@ impl Gpu {
                         (false, true) => "fragment_srgb",
                         (false, false) => "fragment",
                     }),
-                    compilation_options: Default::default(),
+                    compilation_options: gpu::PipelineCompilationOptions {
+                        constants: &[("lod_bias", f64::from(lod_bias) / 1000.)],
+                        ..Default::default()
+                    },
                     targets: &[Some(gpu::ColorTargetState {
                         format,
                         blend: Some(gpu::BlendState::ALPHA_BLENDING),
@@ -427,6 +507,7 @@ impl Gpu {
                 address_mode_v: mode,
                 mag_filter: gpu::FilterMode::Linear,
                 min_filter: gpu::FilterMode::Linear,
+                mipmap_filter: gpu::MipmapFilterMode::Linear,
                 ..Default::default()
             })
         };
@@ -434,6 +515,12 @@ impl Gpu {
         let sampler = sampler(gpu::AddressMode::ClampToEdge);
         let (vertices, indices) = buffers(&device, 4096);
         Ok(Self {
+            render_threads: (options.gfx_render_thread_count as usize).clamp(
+                1,
+                std::thread::available_parallelism().map_or(1, usize::from),
+            ),
+            quad_as_triangle: options.gfx_quad_as_triangle != 0,
+            outstanding: Arc::default(),
             backend,
             adapter_name: info.name,
             samples,
@@ -454,6 +541,12 @@ impl Gpu {
     }
 
     pub fn texture(&self, width: u32, height: u32, data: Option<&[u8]>, repeat: bool) -> Texture {
+        // Incremental glyph uploads only update level zero.
+        let mip_level_count = if data.is_some() {
+            width.max(height).ilog2() + 1
+        } else {
+            1
+        };
         let texture = self.device.create_texture(&gpu::TextureDescriptor {
             label: Some("Rivive texture"),
             size: gpu::Extent3d {
@@ -463,12 +556,19 @@ impl Gpu {
             },
             dimension: gpu::TextureDimension::D2,
             format: gpu::TextureFormat::Rgba8Unorm,
-            mip_level_count: 1,
+            mip_level_count,
             sample_count: 1,
             usage: gpu::TextureUsages::COPY_DST | gpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
+        let mipmapped = self
+            .device
+            .create_buffer_init(&gpu::util::BufferInitDescriptor {
+                label: Some("Canvas mipmap flag"),
+                contents: bytemuck::bytes_of(&u32::from(mip_level_count > 1)),
+                usage: gpu::BufferUsages::UNIFORM,
+            });
         let binding = self.device.create_bind_group(&gpu::BindGroupDescriptor {
             label: None,
             layout: &self.layout,
@@ -485,6 +585,10 @@ impl Gpu {
                         &self.sampler
                     }),
                 },
+                gpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mipmapped.as_entire_binding(),
+                },
             ],
         });
         let t = Texture {
@@ -494,6 +598,7 @@ impl Gpu {
         };
         if let Some(bytes) = data {
             t.upload(&self.queue, 0, 0, width, height, bytes);
+            mipmap::upload(&self.queue, &t.texture, bytes);
         }
         t
     }
@@ -567,6 +672,15 @@ impl Gpu {
             None => "Offscreen",
         }
     }
+    // Keep input, networking and immediate-mode UI running while the GPU drains.
+    pub(super) fn ready(&self, asynchronous: bool) -> Result<bool> {
+        if !asynchronous || self.outstanding.load(Ordering::Acquire) < 2 {
+            return Ok(true);
+        }
+        self.device.poll(gpu::PollType::Poll)?;
+        Ok(self.outstanding.load(Ordering::Acquire) < 2)
+    }
+
     pub fn present(&mut self, frame: &Frame, size: Vec2) -> Result<()> {
         use gpu::CurrentSurfaceTexture as Status;
         let surface = self.surface.as_mut().context("missing window")?;
@@ -608,6 +722,11 @@ impl Gpu {
             surface.window.pre_present_notify();
         }
         self.queue.present(target);
+        let pending = self.outstanding.clone();
+        pending.fetch_add(1, Ordering::Relaxed);
+        self.queue.on_submitted_work_done(move || {
+            pending.fetch_sub(1, Ordering::Release);
+        });
         Ok(())
     }
     pub fn render(&mut self, view: &gpu::TextureView, frame: &Frame) {
@@ -632,15 +751,25 @@ impl Gpu {
                 self.multisampled = Some(target.create_view(&Default::default()));
             }
         }
-        let bytes = bytemuck::cast_slice(&frame.vertices);
-        if bytes.len() as u64 > self.vertices.size() {
-            (self.vertices, self.indices) = buffers(
-                &self.device,
-                (frame.vertices.len() as u32 / 4).next_power_of_two(),
-            );
+        let quads = frame.vertices.len() / 4;
+        if self.quad_as_triangle {
+            if prepare::bytes(quads, true) > self.vertices.size() {
+                self.vertices = vertex_buffer(
+                    &self.device,
+                    prepare::bytes(quads.next_power_of_two(), true),
+                );
+            }
+        } else if quads as u64 * 6 * size_of::<u32>() as u64 > self.indices.size() {
+            (self.vertices, self.indices) = buffers(&self.device, quads.next_power_of_two() as u32);
         }
-        if !bytes.is_empty() {
-            self.queue.write_buffer(&self.vertices, 0, bytes);
+        if quads != 0 {
+            prepare::upload(
+                &self.queue,
+                &self.vertices,
+                &frame.vertices,
+                self.quad_as_triangle,
+                self.render_threads,
+            );
         }
         if !frame.tiles.is_empty() {
             self.queue
@@ -664,7 +793,9 @@ impl Gpu {
                 })],
                 ..Default::default()
             });
-            pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
+            if !self.quad_as_triangle {
+                pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
+            }
             let mut pipeline = None;
             let mut bound = None;
             let mut clip = None;
@@ -698,6 +829,8 @@ impl Gpu {
                 }
                 if let Some(i) = b.tile {
                     pass.draw(b.indices.clone(), i..i + 1);
+                } else if self.quad_as_triangle {
+                    pass.draw(b.indices.clone(), 0..1);
                 } else {
                     pass.draw_indexed(b.indices.clone(), 0, 0..1);
                 }
@@ -835,7 +968,14 @@ fn windows_direct3d_frame() -> Result<()> {
                 .with_inner_size(winit::dpi::PhysicalSize::new(320, 200)),
         )?;
         // Bypass automatic fallback so another API cannot pass this test.
-        let gpu = Gpu::open(Some(Arc::new(window)), backend, "auto", 1)?;
+        let gpu = Gpu::open(
+            Some(Arc::new(window)),
+            backend,
+            "auto",
+            1,
+            &mut Options::default(),
+            &mut Default::default(),
+        )?;
         let mut canvas = Canvas::new(gpu, size)?;
         canvas.clear_background(Color::from_hex(0xff0000));
         let frame = canvas.frame.borrow();
@@ -849,6 +989,71 @@ fn windows_direct3d_frame() -> Result<()> {
         let center = (100 * 320 + 160) * 4;
         assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255], "{api}");
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn driver_versions_and_cache_keys() {
+    assert_eq!(gl_version("OpenGL ES 3.2 Mesa 26.0"), Some([3, 2, 0]));
+    assert_eq!(gl_version("4.6.1 NVIDIA"), Some([4, 6, 1]));
+    assert_eq!(gl_version("unknown"), None);
+    assert_eq!(identifier(&"я".repeat(70)).len(), 126);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn render_options_pixels() -> Result<()> {
+    let mut cache = Default::default();
+    let mut draw = |bias, triangles, threads| -> Result<Vec<u8>> {
+        let mut options = Options {
+            gfx_gl_texture_lod_bias: bias,
+            gfx_quad_as_triangle: triangles,
+            gfx_render_thread_count: threads,
+            ..Default::default()
+        };
+        let mut gpu =
+            Gpu::with_adapter(None, Backend::default(), "auto", &mut options, &mut cache)?;
+        if gpu.backend.api == gpu::Backends::GL {
+            assert_eq!(options.gfx_3d_texture_analysis_ran, 1);
+        }
+        let pixels: Vec<u8> = (0..256)
+            .flat_map(|i| {
+                if i % 16 < 8 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 255]
+                }
+            })
+            .collect();
+        let texture = gpu.texture(16, 16, Some(&pixels), false);
+        let mut frame = Frame::default();
+        // Include enough quads to exercise worker uploads and buffer growth.
+        for i in 0..9000 {
+            for [x, y] in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
+                frame.vertices.push(Vertex {
+                    position: [x * 2. - 1. + if i == 8999 { 0. } else { 4. }, y * 2. - 1.],
+                    uv: [x, y],
+                    color: [255; 4],
+                });
+            }
+        }
+        frame.batches.push(Batch {
+            tile: None,
+            binding: texture.binding,
+            clip: [0, 0, 16, 16],
+            indices: 0..54000,
+        });
+        let mut out = Vec::new();
+        Capture::new(&gpu, 16, 16)?.render(&mut gpu, &frame, &mut out)?;
+        Ok(out)
+    };
+    let normal = draw(0, 0, 1)?;
+    assert_eq!(normal, draw(0, 1, 3)?);
+    assert_eq!(&normal[..4], &[255, 0, 0, 255]);
+    let blurred = draw(5000, 0, 3)?;
+    assert!(blurred[0].abs_diff(128) <= 1 && blurred[2].abs_diff(128) <= 1);
     Ok(())
 }
 
@@ -895,11 +1100,23 @@ fn benchmark_demo_frames() -> Result<()> {
                 let c = &mut renderer.canvas;
                 c.gpu.render(&target.view, c.frame.get_mut());
             }
-            renderer
-                .canvas
-                .gpu
-                .device
-                .poll(gpu::PollType::wait_indefinitely())?;
+            // Native GL caps each fence wait at u32::MAX nanoseconds, even
+            // for an indefinite wait. A software adapter can queue more work.
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                match renderer
+                    .canvas
+                    .gpu
+                    .device
+                    .poll(gpu::PollType::wait_indefinitely())
+                {
+                    Err(gpu::PollError::Timeout) if Instant::now() < deadline => continue,
+                    result => {
+                        result?;
+                        break;
+                    }
+                }
+            }
             if count > 32 {
                 let elapsed = start.elapsed().as_secs_f64();
                 let f = renderer.canvas.frame.borrow();

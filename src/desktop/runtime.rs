@@ -65,24 +65,25 @@ impl Session {
         let size = window.inner_size();
         let size = vec2(size.width as f32, size.height as f32).max(Vec2::ONE);
         let prefs = prefs::Preferences::load();
+        let mut app = App::new(size, config, server.as_deref(), muted);
+        prefs.apply(&mut app);
         let gpu = vulkan::Gpu::with_adapter(
             Some(window.clone()),
             prefs.backend(),
             prefs.gpu_name(),
-            prefs.samples(),
+            &mut app.options,
+            &mut app.display.analysis,
         )?;
         window.set_title(&format!(
             "Rivive - DDNet Rust ({}) - Alpha",
             gpu.backend.name
         ));
         let mut renderer = Renderer::new(Canvas::new(gpu, size)?)?;
-        let mut app = App::new(size, config, server.as_deref(), muted);
         if let Err(e) = demos::init_directories() {
             eprintln!("Demo directories: {e}");
         }
         app.keys.focused = window.has_focus();
         renderer.load_custom(&mut app);
-        prefs.apply(&mut app);
         app.console.start_logging(app.options.logappend != 0);
         app.display.active_backend = renderer.canvas.gpu.backend;
         app.display.startup_backend = app.display.backend;
@@ -410,10 +411,20 @@ impl Session {
             online && !app.keys.overlay_open() && app.controls.chat.is_none() && !self.hidden,
             online && app.controls.chat.is_some() && !app.keys.overlay_open() && !self.hidden,
         );
+        app.keys.update_ime(
+            &self.window,
+            app.options.inp_ime_native_ui != 0 && !self.hidden && !self.zero_size,
+            (online && !app.keys.overlay_open()).then_some(app.controls.chat.is_some()),
+        );
         app.keys.finish();
         if !self.hidden
             && !self.zero_size
             && (app.keys.focused || app.options.gfx_backgroundrender != 0)
+            && self
+                .renderer
+                .canvas
+                .gpu
+                .ready(app.options.gfx_asyncrender_old != 0)?
         {
             self.renderer
                 .canvas
@@ -479,6 +490,11 @@ impl ApplicationHandler for Runtime {
         if s.window.id() != id {
             return;
         }
+        if s.app.keys.composing()
+            && matches!(&event, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
+        {
+            return;
+        }
         if s.app.alert_input(&event) || s.app.welcome_input(&event) || s.app.back_input(&event) {
             return;
         }
@@ -487,6 +503,18 @@ impl ApplicationHandler for Runtime {
         }
         s.app.keys.keyboard.configure(&s.app.options);
         s.app.keys.event(&event);
+        if matches!(
+            event,
+            WindowEvent::Focused(false) | WindowEvent::Occluded(true)
+        ) {
+            s.app.keys.update_ime(&s.window, false, None);
+        }
+        if let WindowEvent::Ime(winit::event::Ime::Commit(_)) = &event
+            && s.app.keys.focused
+            && s.app.keys.console_open
+        {
+            s.app.console_key_input();
+        }
         if let WindowEvent::KeyboardInput {
             event,
             is_synthetic: false,

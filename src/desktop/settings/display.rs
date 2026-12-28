@@ -93,6 +93,7 @@ pub(in crate::desktop) struct Display {
     last_fullscreen: i32,
     pub(in crate::desktop) wayland: bool,
     pub(in crate::desktop) gpu_name: String,
+    pub(in crate::desktop) analysis: [String; 2],
     pub(in crate::desktop) backend: Backend,
     pub(in crate::desktop) active_backend: Backend,
     pub(in crate::desktop) startup_backend: Backend,

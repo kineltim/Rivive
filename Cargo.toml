@@ -12,12 +12,13 @@ wgpu-hal = { path = "vendor/wgpu-hal" }
 [features]
 default = ["desktop"]
 desktop = [
-    "chrono/clock", "dep:rustix",
+    "chrono/clock", "dep:rustix", "dep:rayon",
     "dep:dbus", "dep:gilrs-core", "dep:wgpu", "dep:winit", "dep:pollster", "dep:glam", "dep:bytemuck",
     "dep:ab_glyph", "dep:fontdue", "dep:image", "dep:arboard", "dep:cpal", "dep:opus-pure",
 ]
 
 [dependencies]
+rayon = { version = "1.11", optional = true }
 gilrs-core = { version = "0.6.8", optional = true }
 opus-pure = { version = "0.2.6", optional = true }
 anyhow = "1"

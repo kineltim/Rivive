@@ -25,6 +25,8 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         v["cl_languagefile"] = json!("");
         v["gfx_backend"] = json!(vulkan::Backend::default().name);
         v["gfx_gpu_name"] = json!("auto");
+        v["gfx_3d_texture_analysis_renderer"] = json!("");
+        v["gfx_3d_texture_analysis_version"] = json!("");
         v["ui_server_address"] = json!("127.0.0.1:8303");
         v["password"] = json!("");
         v["logfile"] = json!("");
