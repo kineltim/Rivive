@@ -8,6 +8,17 @@ use std::{
 };
 
 const REFRESH: Duration = Duration::from_secs(15);
+const RIVIVE_APP_ID: &str = "1587384492136333465";
+
+fn application_id<'a>(runtime: Option<&'a str>, build: Option<&'a str>) -> Option<&'a str> {
+    // GitHub Actions passes an empty string for an unset repository variable.
+    let id = [runtime, build]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.is_empty())
+        .unwrap_or(RIVIVE_APP_ID);
+    (id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|n| n > 0)).then_some(id)
+}
 
 #[derive(Default)]
 pub(super) struct Presence {
@@ -26,15 +37,12 @@ impl Presence {
         }
         self.next = Some(now + REFRESH);
         if self.sender.is_none() {
-            let Some(id) = std::env::var("RIVIVE_DISCORD_APP_ID")
-                .ok()
-                .or_else(|| option_env!("RIVIVE_DISCORD_APP_ID").map(str::to_owned))
-                .filter(|s| {
-                    s.parse::<u64>().is_ok_and(|n| n > 0) && s.bytes().all(|b| b.is_ascii_digit())
-                })
+            let runtime = std::env::var("RIVIVE_DISCORD_APP_ID").ok();
+            let Some(id) = application_id(runtime.as_deref(), option_env!("RIVIVE_DISCORD_APP_ID"))
             else {
                 return;
             };
+            let id = id.to_owned();
             let (tx, rx) = mpsc::sync_channel::<&'static str>(1);
             if std::thread::Builder::new()
                 .name("Discord".into())
@@ -163,10 +171,21 @@ fn publish(stream: &mut (impl Read + Write), details: &str, start: i64) -> io::R
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn bundled_id_and_overrides() {
+        assert_eq!(application_id(None, None), Some("1587384492136333465"));
+        assert_eq!(application_id(None, Some("")), Some(RIVIVE_APP_ID));
+        assert_eq!(application_id(Some(""), Some("123")), Some("123"));
+        assert_eq!(application_id(Some("456"), Some("123")), Some("456"));
+        assert_eq!(application_id(Some("0"), None), None);
+        assert_eq!(application_id(None, Some("bad")), None);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn local_rpc_handshake_and_activity() {
         let (mut client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -178,7 +197,7 @@ mod tests {
             server.read_exact(&mut bytes).unwrap();
             assert_eq!(
                 serde_json::from_slice::<Value>(&bytes).unwrap(),
-                json!({"v":1,"client_id":"123"})
+                json!({"v":1,"client_id":RIVIVE_APP_ID})
             );
             send(&mut server, 1, &json!({"evt":"READY"})).unwrap();
             let msg = reply(&mut server).unwrap();
@@ -189,7 +208,7 @@ mod tests {
             );
             send(&mut server, 1, &json!({"nonce":msg["nonce"]})).unwrap();
         });
-        handshake(&mut client, "123").unwrap();
+        handshake(&mut client, application_id(None, Some("")).unwrap()).unwrap();
         publish(&mut client, "Main menu", 1234).unwrap();
         peer.join().unwrap();
         assert!(reply(&mut &[1, 0, 0, 0, 255, 255, 255, 255][..]).is_err());

@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "rivive"
-version = "0.10.65"
+version = "0.10.66"
 dependencies = [
  "ab_glyph",
  "anyhow",
