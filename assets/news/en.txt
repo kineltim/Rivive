@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Hook and chat in 0.10.64|
+On DDNet, your hook stays attached after closing chat even if you released the button while typing. Press and release it again in play to let go. Pressing the button in chat no longer launches a new hook on return.
+
 |Hook input in spectator mode in 0.10.63|
 If you enter /spec with the hook released, holding the hook button during spectating no longer fires it on return. Release and press again to launch the hook.
 

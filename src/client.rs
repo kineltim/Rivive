@@ -862,6 +862,12 @@ impl Client {
             )
         })
     }
+    /// While typing, DDNet keeps the last hook sent on this connection.
+    /// None means the server uses normal button handling instead.
+    pub fn chat_hook(&self) -> Option<bool> {
+        self.ddrace_input()
+            .then(|| self.inputs.back().is_some_and(|(_, prev)| prev.hook))
+    }
     /// DDNet ignores hook key changes while a player is in /spec or /pause.
     /// A camera belonging to a team spectator has no character to resume.
     pub fn paused_hook_held(&self) -> bool {
@@ -1180,8 +1186,10 @@ impl Client {
                 let mut wire = *input;
                 // DDNet ignores releases while typing. Predict the same held
                 // hook on every tick, including ticks between rendered frames.
-                if wire.chatting && self.ddrace_input() {
-                    wire.hook = self.inputs.back().is_some_and(|(_, prev)| prev.hook);
+                if wire.chatting
+                    && let Some(hook) = self.chat_hook()
+                {
+                    wire.hook = hook;
                 }
                 self.inputs.push_back((tick, wire));
                 if self.inputs.len() > 64 {

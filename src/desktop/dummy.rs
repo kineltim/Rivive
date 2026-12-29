@@ -586,10 +586,12 @@ impl App {
             && self.active_client().state() == State::Online;
         if view.is_some()
             && enabled
-            && self.keys.hit(Action::Hook)
-            && self.active_client().paused_ddrace_input()
+            && ((self.controls.chat.is_some()
+                && self.keys.held(Action::Hook)
+                && self.active_client().chat_hook() == Some(false))
+                || (self.keys.hit(Action::Hook) && self.active_client().paused_ddrace_input()))
         {
-            self.keys.ignore_spectator_hooks();
+            self.keys.ignore_held_hooks();
         }
         if view.is_some() && enabled && self.controls.chat.is_none() {
             self.dummy_keys();
@@ -1033,23 +1035,37 @@ mod tests {
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn spec_hook_held() -> Result<()> {
-        spec_hook(false, false, false)
+        hook_across_overlay(KeyCode::KeyQ, false, false, false)
     }
 
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn spec_hook_released() -> Result<()> {
-        spec_hook(true, false, false)
+        hook_across_overlay(KeyCode::KeyQ, true, false, false)
     }
 
     #[test]
     #[ignore = "requires DDNET_SERVER with maps7 and loopback UDP"]
     fn spec_hook_seven_and_dummy() -> Result<()> {
-        spec_hook(false, true, false)?;
-        spec_hook(true, true, true)
+        hook_across_overlay(KeyCode::KeyQ, false, true, false)?;
+        hook_across_overlay(KeyCode::KeyQ, true, true, true)
     }
 
-    fn spec_hook(release: bool, seven: bool, dummy: bool) -> Result<()> {
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn chat_hook_escape_and_send() -> Result<()> {
+        hook_across_overlay(KeyCode::KeyT, true, false, false)?;
+        hook_across_overlay(KeyCode::KeyY, false, false, true)
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER with maps7 and loopback UDP"]
+    fn chat_hook_seven_and_dummy() -> Result<()> {
+        hook_across_overlay(KeyCode::KeyY, true, true, true)?;
+        hook_across_overlay(KeyCode::KeyT, false, true, false)
+    }
+
+    fn hook_across_overlay(open: KeyCode, release: bool, seven: bool, dummy: bool) -> Result<()> {
         use winit::event::MouseButton::Right;
         let (_server, addr) = crate::test_server::start_with(&[
             "sv_sixup 1",
@@ -1070,7 +1086,10 @@ mod tests {
         a.command(&format!("connect {prefix}{addr}"))?;
         let start = Instant::now();
         let step = |a: &mut App| -> Result<()> {
-            ensure!(start.elapsed() < Duration::from_secs(10), "spec timeout");
+            ensure!(
+                start.elapsed() < Duration::from_secs(10),
+                "hook test timeout: {open:?}"
+            );
             a.settings_input(true);
             a.update_players(View::new(Vec2::ZERO, 1., a.keys.size))?;
             a.keys.finish();
@@ -1080,7 +1099,10 @@ mod tests {
             }
             Ok(())
         };
-        let spec = |a: &App| {
+        let overlay = |a: &App| {
+            if open != KeyCode::KeyQ {
+                return a.controls.chat.is_some();
+            }
             a.active_client()
                 .snapshot()
                 .and_then(|s| s.spectator_view())
@@ -1102,9 +1124,17 @@ mod tests {
             a.command("cl_dummy 1")?;
         }
         let toggle = |a: &mut App| -> Result<()> {
-            a.keys.press(KeyCode::KeyQ, false, None);
+            let key = match (open, a.controls.chat.as_mut()) {
+                (KeyCode::KeyT, Some(_)) => KeyCode::Escape,
+                (KeyCode::KeyY, Some(text)) => {
+                    text.push_str("hook test");
+                    KeyCode::Enter
+                }
+                _ => open,
+            };
+            a.keys.press(key, false, None);
             step(a)?;
-            a.keys.release_key(KeyCode::KeyQ);
+            a.keys.release_key(key);
             Ok(())
         };
         a.keys.aim = vec2(0., 100.);
@@ -1114,7 +1144,7 @@ mod tests {
         }
         let old = hook(&a);
         toggle(&mut a)?;
-        while !spec(&a) {
+        while !overlay(&a) {
             step(&mut a)?;
         }
         if release {
@@ -1122,18 +1152,22 @@ mod tests {
         }
         a.keys.aim = vec2(100., 0.);
         assert_eq!(a.keys.held(Action::Hook), !release);
-        let start_spec = Instant::now();
-        while start_spec.elapsed() < Duration::from_millis(350) {
+        let opened = Instant::now();
+        while opened.elapsed() < Duration::from_millis(350) {
             step(&mut a)?;
-            assert!(a.controls.input.hook);
+            if open == KeyCode::KeyQ {
+                assert!(a.controls.input.hook);
+            } else {
+                assert_eq!(hook(&a), old);
+            }
         }
         toggle(&mut a)?;
-        while spec(&a) || hook(&a).is_none() {
+        while overlay(&a) || hook(&a).is_none() {
             step(&mut a)?;
         }
         let resumed = Instant::now();
         while resumed.elapsed() < Duration::from_millis(300) {
-            assert_eq!(hook(&a), old, "server hook changed on leaving /spec");
+            assert_eq!(hook(&a), old, "server hook changed on closing {open:?}");
             step(&mut a)?;
         }
         if release {
@@ -1146,9 +1180,9 @@ mod tests {
             step(&mut a)?;
         }
         assert_eq!(hook(&a).unwrap().0, 0, "hook stuck after explicit release");
-        // A button first pressed while spectating must not fire on resume.
+        // A button first pressed outside gameplay must not fire on resume.
         toggle(&mut a)?;
-        while !spec(&a) {
+        while !overlay(&a) {
             step(&mut a)?;
         }
         mouse(&mut a.keys, Right, true);
@@ -1157,12 +1191,12 @@ mod tests {
             step(&mut a)?;
         }
         toggle(&mut a)?;
-        while spec(&a) || hook(&a).is_none() {
+        while overlay(&a) || hook(&a).is_none() {
             step(&mut a)?;
         }
         let resumed = Instant::now();
         while resumed.elapsed() < Duration::from_millis(300) {
-            assert_eq!(hook(&a).unwrap().0, 0, "hook fired from a spectator click");
+            assert_eq!(hook(&a).unwrap().0, 0, "hook fired on closing {open:?}");
             step(&mut a)?;
         }
         mouse(&mut a.keys, Right, false);
@@ -1278,22 +1312,13 @@ mod tests {
         app.keys.release_key(KeyCode::Escape);
         assert!(app.controls.chat.is_none());
         let closed = Instant::now();
-        while main(&app).0 > 0 {
-            ensure!(
-                closed.elapsed() < Duration::from_secs(1),
-                "hook stuck after chat"
-            );
+        while closed.elapsed() < Duration::from_millis(250) {
             step(&mut app)?;
+            assert_eq!(main(&app).0, 5, "hook released after chat");
         }
         mouse(&mut app.keys, Right, true);
-        let start = Instant::now();
-        while main(&app).0 != 5 {
-            ensure!(
-                start.elapsed() < Duration::from_secs(2),
-                "reattach after chat"
-            );
-            step(&mut app)?;
-        }
+        step(&mut app)?;
+        assert_eq!(main(&app).0, 5);
         let before = main(&app).3;
         app.keys.press(KeyCode::KeyD, false, None);
         mouse(&mut app.keys, Left, true);

@@ -212,7 +212,14 @@ impl Controls {
                 };
                 self.chat = None;
                 self.input.chatting = false;
-                let held = self.latched.hook || keys.held(Action::Hook);
+                // Resume exactly what the server saw, even when the button
+                // was released while typing or on the same frame as Enter.
+                let held = if let Some(hook) = c.chat_hook() {
+                    self.latched.hook = hook;
+                    hook
+                } else {
+                    self.latched.hook || keys.held(Action::Hook)
+                };
                 self.input.hook = self.hook_button.sample(held, false, false);
             }
             return Ok(());
