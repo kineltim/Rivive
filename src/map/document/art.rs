@@ -7,6 +7,7 @@ use crate::map_art::{
     SoundSource, TileLayer,
 };
 use std::collections::BTreeMap;
+mod append;
 mod groups;
 pub use groups::{Decoration, GroupLayer};
 

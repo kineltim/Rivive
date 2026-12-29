@@ -44,7 +44,7 @@ for entry in file:35 tools:125 settings:250; do
     shot "${entry%:*}"
     press Escape
 done
-for entry in new:32 save-as:145 copy:162 details:188 open:59; do
+for entry in new:32 save-as:145 copy:162 details:188 open:59 append:102; do
     click 35 12
     click 55 "${entry#*:}"
     shot "${entry%:*}"

@@ -6,7 +6,7 @@ pub(super) enum Command {
     Open,
     Ingame,
     Save,
-    Backup,
+    Append,
     Test,
     Close,
     Exit,
@@ -31,7 +31,7 @@ const FILE: &[(Command, &str, &str, f32)] = &[
     (Dialog(files::Mode::New), "New", "Создать", 0.),
     (Open, "Load", "Загрузить", 22.),
     (Ingame, "Load ingame map", "Загрузить карту из игры", 36.),
-    (Backup, "Backup", "Резервная копия", 58.),
+    (Append, "Append", "Добавить карту", 58.),
     (Save, "Save", "Сохранить", 80.),
     (Dialog(files::Mode::SaveAs), "Save as", "Сохранить как", 94.),
     (

@@ -31,6 +31,21 @@ impl Editor {
                 return Err(error);
             }
         };
+        self.record_art_edit(before);
+        Ok(out)
+    }
+
+    pub(in crate::desktop) fn append_map(&mut self, source: Document) -> Result<()> {
+        self.commit();
+        let before = self.doc.append_map(source)?;
+        self.quads.clear();
+        self.visual.cancel();
+        self.record_art_edit(before);
+        self.status.clear();
+        Ok(())
+    }
+
+    fn record_art_edit(&mut self, before: rivive::MapArtSnapshot) {
         self.art_undo.push_back(before);
         self.undo_kind.push_back(true);
         self.redo.clear();
@@ -40,7 +55,6 @@ impl Editor {
         self.confirm = false;
         self.timer.changed();
         self.trim_history();
-        Ok(out)
     }
 
     pub(super) fn art_command(&mut self, cmd: &str, arg: &str) -> Result<String> {

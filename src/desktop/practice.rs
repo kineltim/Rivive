@@ -61,9 +61,17 @@ fn load(path: Option<PathBuf>, name: &str) -> Result<Thumbnail> {
     })
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    #[default]
+    Open,
+    Play,
+    Append,
+}
+
 #[derive(Default)]
 pub(super) struct Practice {
-    play: bool,
+    mode: Mode,
     entries: Vec<Entry>,
     indices: Vec<usize>,
     query: String,
@@ -78,9 +86,9 @@ pub(super) struct Practice {
     backups: bool,
 }
 impl Practice {
-    pub fn new(app: &App, play: bool) -> Self {
+    pub fn new(app: &App, mode: Mode) -> Self {
         let mut p = Self {
-            play,
+            mode,
             ..Self::default()
         };
         for (dir, edited) in [
@@ -222,13 +230,13 @@ impl Practice {
         let tr = language(app.locale);
         let k = &app.keys;
         c.rounded(Rect::new(56., 46., 912., 626.), 14., BLACK.with_alpha(0.73));
-        let picking = !self.play;
+        let picking = self.mode != Mode::Play;
         text(
             c,
-            if picking {
-                tr("Open map", "Открыть карту")
-            } else {
-                tr("Local game", "Своя игра")
+            match self.mode {
+                Mode::Append => tr("Append map", "Добавить карту"),
+                Mode::Open => tr("Open map", "Открыть карту"),
+                Mode::Play => tr("Local game", "Своя игра"),
             },
             83.,
             99.,
@@ -413,7 +421,9 @@ impl Practice {
             );
         }
         if picking && count > 0 {
-            let info = if self.backups {
+            let info = if self.mode == Mode::Append {
+                tr("Append to current map", "Добавить в текущую карту")
+            } else if self.backups {
                 tr("Restore as a new copy", "Восстановить в отдельную карту")
             } else {
                 tr("Open in the map editor", "Открыть в редакторе карт")
@@ -444,7 +454,9 @@ impl Practice {
                 }
             }
         }
-        let edit = if self.backups {
+        let edit = if self.mode == Mode::Append {
+            tr("Append", "Добавить")
+        } else if self.backups {
             tr("Restore", "Восстановить")
         } else {
             tr("Edit", "В редактор")
@@ -467,6 +479,19 @@ impl Practice {
         {
             let id = self.indices[self.row];
             let preview = self.preview.take().unwrap();
+            if self.mode == Mode::Append {
+                let editor = app
+                    .editor
+                    .as_mut()
+                    .expect("map picker belongs to an editor");
+                if let Err(err) = editor.append_map(preview.doc) {
+                    app.error = err.to_string();
+                    self.requested = None;
+                    return true;
+                }
+                app.error.clear();
+                return false;
+            }
             let entry = &self.entries[id];
             let result = if self.backups {
                 editor::backups::recover_document(preview.doc, entry.name.clone())

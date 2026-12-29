@@ -1030,7 +1030,6 @@ impl Renderer {
             Some(toolbar::Command::Save) => Some(2),
             Some(toolbar::Command::Test) => Some(3),
             Some(toolbar::Command::Exit) => Some(4),
-            Some(toolbar::Command::Backup) => Some(5),
             _ => None,
         };
         let line = if starting {
@@ -1140,7 +1139,9 @@ impl Renderer {
             e.status = tr("Already connected", "Уже подключены").into();
             return;
         }
+        let append = command == Some(toolbar::Command::Append) || k.ctrl_pressed(KeyCode::KeyA);
         if practice
+            || append
             || command == Some(toolbar::Command::Open)
             || k.ctrl_pressed(KeyCode::KeyO)
             || k.ctrl_pressed(KeyCode::KeyL)
@@ -1149,7 +1150,14 @@ impl Renderer {
             e.confirm = false;
             e.drag = None;
             e.pan = None;
-            let picker = practice::Practice::new(app, practice);
+            let mode = if practice {
+                practice::Mode::Play
+            } else if append {
+                practice::Mode::Append
+            } else {
+                practice::Mode::Open
+            };
+            let picker = practice::Practice::new(app, mode);
             app.editor.as_mut().unwrap().picker = Some(Box::new(picker));
             app.keys.reset();
             return;

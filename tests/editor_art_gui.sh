@@ -119,6 +119,43 @@ points, = entries(6)
 assert len(points) == 18 and points[7] == 2 and 0 < points[8] < 1024, points
 print("E4: groups, layer order, envelope and sound radius survived reopening")
 PY
+# Append a separate copy. Its game group must not replace or duplicate ours.
+cp "$map" data/rivive/maps/Scenery.map
+click 35 12
+click 58 102
+xdotool type --delay 55 Scenery
+sleep .7
+capture append
+key Return
+key ctrl+s
+cp "$map" merged.map
+cmp final.map data/rivive/maps/Scenery.map
+key ctrl+z
+key ctrl+s
+cmp final.map "$map"
+key ctrl+shift+z
+key ctrl+s
+cmp merged.map "$map"
+key ctrl+z
+key ctrl+a
+xdotool type --delay 55 Scenery
+sleep .7
+key Return
+key ctrl+s
+cmp merged.map "$map"
+python3 - "$map" <<'PY'
+import struct, sys
+raw = open(sys.argv[1], 'rb').read()
+types, items, blocks = struct.unpack_from('<3i', raw, 16)
+pos = 36 + types * 12
+offsets = struct.unpack_from(f'<{items}i', raw, pos)
+pos += items * 4 + blocks * 8
+entries = [struct.unpack_from('<4i', raw, pos + off) for off in offsets]
+assert sum(tag >> 16 == 4 for tag, *_ in entries) == 3
+assert [layer for tag, _, _, layer in entries if tag >> 16 == 5] == [2, 10, 3, 10, 3]
+print("Append: one game layer, two sound layers and two quad layers")
+PY
+capture appended
 if [[ -n ${DDNET_REFERENCE:-} ]]; then
     printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
     "$DDNET_REFERENCE" 'gfx_fullscreen 0' 'gfx_screen_width 1280' 'gfx_screen_height 800' 'snd_enable 0' 'cl_show_welcome 0' 'cl_menu_map ""' "$PWD/$map" >ref.log 2>&1 &
