@@ -18,6 +18,8 @@ pub enum Button {
     Mouse(MouseButton),
     WheelUp,
     WheelDown,
+    WheelLeft,
+    WheelRight,
 }
 use Button::{Key, Mouse, WheelDown, WheelUp};
 use KeyCode::*;
@@ -122,8 +124,15 @@ const KEYS: &[(&str, Button)] = &[
     ("mouse3", Mouse(MouseButton::Middle)),
     ("mouse4", Mouse(MouseButton::Back)),
     ("mouse5", Mouse(MouseButton::Forward)),
+    // X11 reserves button numbers 4 through 7 for the two scroll axes.
+    ("mouse6", Mouse(MouseButton::Other(10))),
+    ("mouse7", Mouse(MouseButton::Other(11))),
+    ("mouse8", Mouse(MouseButton::Other(12))),
+    ("mouse9", Mouse(MouseButton::Other(13))),
     ("mousewheelup", WheelUp),
     ("mousewheeldown", WheelDown),
+    ("mousewheelleft", Button::WheelLeft),
+    ("mousewheelright", Button::WheelRight),
     ("joystick0", Button::Pad(0)),
     ("joystick1", Button::Pad(1)),
     ("joystick2", Button::Pad(2)),
@@ -799,6 +808,8 @@ impl Bindings {
             Some("mouse2") => if locale.is_russian() { "ПКМ" } else { "RMB" }.into(),
             Some("mousewheelup") => "Wheel ↑".into(),
             Some("mousewheeldown") => "Wheel ↓".into(),
+            Some("mousewheelleft") => "Wheel ←".into(),
+            Some("mousewheelright") => "Wheel →".into(),
             Some(name) => name.to_ascii_uppercase(),
             None => self
                 .0

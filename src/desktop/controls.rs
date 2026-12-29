@@ -118,6 +118,46 @@ fn chat_capture_rebinds_prefills_and_reset_restores_ddnet_commands() -> Result<(
 }
 
 #[test]
+fn capture_extended_mouse_bindings() -> Result<()> {
+    use winit::event::{
+        DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+    };
+    let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+    app.keys.focused = true;
+    for (x, name) in [(1., "mousewheelleft"), (-1., "mousewheelright")] {
+        app.edit_binding("+jump".into(), None);
+        app.keys.event(&WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta: MouseScrollDelta::LineDelta(x, 0.),
+            phase: TouchPhase::Moved,
+        });
+        app.controls_input();
+        assert_eq!(
+            app.keys.bindings.describe(name)?,
+            format!("{name}  →  +jump")
+        );
+    }
+    for number in 6..=9 {
+        app.edit_binding("+hook".into(), None);
+        for state in [ElementState::Pressed, ElementState::Released] {
+            app.keys.event(&WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                button: MouseButton::Other(number + 4),
+                state,
+            });
+            app.controls_input();
+            assert_eq!(app.keys.binding.is_some(), state.is_pressed());
+        }
+        let name = format!("mouse{number}");
+        assert_eq!(
+            app.keys.bindings.describe(&name)?,
+            format!("{name}  →  +hook")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn capture_replaces_on_release_and_preserves_other_commands() -> Result<()> {
     let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
     app.keys.focused = true;

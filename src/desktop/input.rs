@@ -52,6 +52,7 @@ pub struct Keys {
     alt_pressed: HashSet<KeyCode>,
     text: String,
     pub wheel: f32,
+    horizontal_wheel: f32,
     pub dt: f32,
     pub(super) scroll_ms: i32,
     pub focused: bool,
@@ -59,7 +60,7 @@ pub struct Keys {
     grab: CursorGrabMode,
     menu_grab: bool,
     x11_motion: Option<(DeviceId, (f64, f64))>,
-    x11_wheel_release: Option<(DeviceId, f32)>,
+    x11_wheel_release: Option<(DeviceId, f32, f32)>,
     failed: bool,
     fallback_offset: Vec2,
     emote_stick: bool,
@@ -108,6 +109,7 @@ impl Keys {
             alt_pressed: HashSet::new(),
             text: String::new(),
             wheel: 0.,
+            horizontal_wheel: 0.,
             dt: 0.,
             scroll_ms: 0,
             focused: false,
@@ -176,6 +178,16 @@ impl Keys {
                 .into(),
             );
         }
+        if self.horizontal_wheel != 0. {
+            names.push(
+                if self.horizontal_wheel > 0. {
+                    "Wheel ←"
+                } else {
+                    "Wheel →"
+                }
+                .into(),
+            );
+        }
         names
     }
     pub fn enter(&self) -> bool {
@@ -223,6 +235,8 @@ impl Keys {
             .chain(self.pad_pressed.iter().copied().map(Button::Pad))
             .chain((self.wheel > 0.).then_some(Button::WheelUp))
             .chain((self.wheel < 0.).then_some(Button::WheelDown))
+            .chain((self.horizontal_wheel > 0.).then_some(Button::WheelLeft))
+            .chain((self.horizontal_wheel < 0.).then_some(Button::WheelRight))
             .flat_map(|b| self.bound(b))
             .chain(self.touch.pressed.iter())
     }
@@ -310,7 +324,12 @@ impl Keys {
             .down
             .iter()
             .fold(0, |mask, &key| mask | modifier(Button::Key(key)));
-        if self.binding.is_some() && matches!(b, Button::WheelUp | Button::WheelDown) {
+        if self.binding.is_some()
+            && matches!(
+                b,
+                Button::WheelUp | Button::WheelDown | Button::WheelLeft | Button::WheelRight
+            )
+        {
             self.captured.get_or_insert((b, mods));
         }
         self.masks.insert(b, self.bindings.resolve(b, mods));
@@ -354,6 +373,7 @@ impl Keys {
         self.text.clear();
         self.ime.committed = false;
         self.wheel = 0.;
+        self.horizontal_wheel = 0.;
         self.motion_delta = Vec2::ZERO;
         self.action_target = None;
     }
@@ -583,11 +603,13 @@ impl Keys {
         }
     }
     // winit 0.30 translates both XI_ButtonPress and XI_ButtonRelease for
-    // buttons 4/5 into identical line scrolls. Only the raw event has state.
+    // buttons 4 through 7 into identical scrolls. Only the raw event has state.
     pub(super) fn x11_button(&mut self, id: DeviceId, button: u32, pressed: bool) {
         self.x11_wheel_release = match (button, pressed) {
-            (4, false) => Some((id, 1.)),
-            (5, false) => Some((id, -1.)),
+            (4, false) => Some((id, 0., 1.)),
+            (5, false) => Some((id, 0., -1.)),
+            (6, false) => Some((id, 1., 0.)),
+            (7, false) => Some((id, -1., 0.)),
             _ => None,
         };
     }
@@ -697,17 +719,19 @@ impl Keys {
                 device_id, delta, ..
             } => {
                 let release = self.x11_wheel_release.take();
-                if let MouseScrollDelta::LineDelta(0., y) = delta
-                    && release == Some((*device_id, *y))
+                if let MouseScrollDelta::LineDelta(x, y) = delta
+                    && release == Some((*device_id, *x, *y))
                 {
                     return;
                 }
-                let movement = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => *y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 32.,
+                let (x, movement) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (*x, *y),
+                    MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 32., p.y as f32 / 32.),
                 };
-                if self.board.active && movement != 0. {
-                    self.board.scroll = movement.signum() as isize;
+                if self.board.active {
+                    if movement != 0. {
+                        self.board.scroll = movement.signum() as isize;
+                    }
                     return;
                 }
                 if movement != 0. {
@@ -717,6 +741,15 @@ impl Keys {
                         Button::WheelDown
                     });
                     self.wheel += movement;
+                } else if x != 0. {
+                    // DDNet prioritizes vertical scrolling for diagonal events.
+                    // winit's horizontal sign is opposite to SDL's.
+                    self.press_button(if x > 0. {
+                        Button::WheelLeft
+                    } else {
+                        Button::WheelRight
+                    });
+                    self.horizontal_wheel += x;
                 }
             }
             _ => {}
@@ -822,6 +855,43 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn horizontal_wheel_preserves_modifiers_and_ignores_x11_release() {
+        let id = DeviceId::dummy();
+        let mut keys = Keys::new(Vec2::ONE);
+        keys.focused = true;
+        let wheel = |delta| WindowEvent::MouseWheel {
+            device_id: id,
+            delta,
+            phase: winit::event::TouchPhase::Moved,
+        };
+        for (number, x, name) in [(6, 1., "mousewheelleft"), (7, -1., "mousewheelright")] {
+            keys.bindings
+                .bind(&format!("shift+{name}"), "+weapon3")
+                .unwrap();
+            keys.press(KeyCode::ShiftLeft, false, None);
+            let event = wheel(MouseScrollDelta::LineDelta(x, 0.));
+            keys.x11_button(id, number, true);
+            keys.event(&event);
+            assert!(keys.hit(Action::Weapon(3)));
+            assert_eq!(keys.wheel, 0.);
+            keys.finish();
+            keys.x11_button(id, number, false);
+            keys.event(&event);
+            assert!(!keys.hit(Action::Weapon(3)));
+            keys.event(&wheel(MouseScrollDelta::PixelDelta(
+                winit::dpi::PhysicalPosition::new(f64::from(x), 0.),
+            )));
+            assert!(keys.hit(Action::Weapon(3)));
+            keys.finish();
+            keys.event(&wheel(MouseScrollDelta::LineDelta(x, 1.)));
+            assert_eq!(keys.wheel, 1.);
+            assert!(!keys.hit(Action::Weapon(3)));
+            keys.release_key(KeyCode::ShiftLeft);
+            keys.finish();
+        }
+    }
+
     #[test]
     fn x11_wheel_ignores_only_matching_button_releases() {
         let id = DeviceId::dummy();

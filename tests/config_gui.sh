@@ -21,6 +21,12 @@ bind shift+ctrl+j "+jump"
 bind j "+show_chat; chat all /c "
 bind l "+show_chat; chat all /"
 bind w "+toggle cl_dummy_hammer 1 0"
+bind mousewheelleft "toggle snd_chat_volume 41 42"
+bind mousewheelright "toggle snd_game_volume 24 25"
+bind mouse6 "snd_volume 31"
+bind mouse7 "snd_ambient_volume 32"
+bind mouse8 "snd_game_volume 33"
+bind mouse9 "snd_chat_volume 43"
 bind a "kill"
 cl_assets_entities "comfort"
 cl_asset_game "game_06"
@@ -91,6 +97,8 @@ assert p["binds"]["shift+ctrl+j"]=="+jump" and "a" not in p["binds"]
 assert p["binds"]["j"] == "+show_chat; chat all /c "
 assert p["binds"]["l"] == "+show_chat; chat all /"
 assert "w" not in p["binds"]
+for key in ("mouse6","mouse7","mouse8","mouse9","mousewheelleft","mousewheelright"):
+    assert key in p["binds"], key
 assert p["cl_timeout_seed"] == "testprofile"
 assert p["cl_dummy_restore_weapon"]==0 and p["cl_dummy_resetonswitch"]==2
 assert (p["snd_volume"],p["snd_chat_volume"],p["snd_game_volume"])==(30,41,24)
@@ -100,6 +108,11 @@ assert p["binds"]["h"].startswith("+toggle cl_hud_scale")
 PY
 mv cfg/rivive/flight.cfg cfg/rivive/unused.cfg
 start_game "$1" 2
+# Xvfb's XTEST pointer only accepts physical buttons up to 10.
+for button in 6 7 10; do
+    xdotool click "$button"
+    sleep .18
+done
 press g
 xdotool keydown h
 sleep .65
@@ -159,6 +172,7 @@ for key in ("cl_dummy","cl_dummy_hammer","cl_dummy_copy_moves"):
     assert f"{key}  1" in last and f"{key}  0" in last
 p=json.load(open("cfg/rivive/settings.json"))
 assert p["binds"]["w"] == "+toggle cl_dummy_hammer 1 0"
+assert [p[k] for k in ("snd_volume","snd_game_volume","snd_chat_volume")] == [31,25,42], p["binds"]
 assert p["binds"]["j"] == "+show_chat; chat all /c "
 assert p["binds"]["l"] == "+show_chat; chat all /"
 assert p["cl_timeout_seed"] == "testprofile"
