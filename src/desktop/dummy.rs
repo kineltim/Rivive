@@ -1025,6 +1025,125 @@ mod tests {
 
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn spec_hook_held() -> Result<()> {
+        spec_hook(false, false, false)
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn spec_hook_released() -> Result<()> {
+        spec_hook(true, false, false)
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER with maps7 and loopback UDP"]
+    fn spec_hook_seven_and_dummy() -> Result<()> {
+        spec_hook(false, true, false)?;
+        spec_hook(true, true, true)
+    }
+
+    fn spec_hook(release: bool, seven: bool, dummy: bool) -> Result<()> {
+        use winit::event::MouseButton::Right;
+        let (_server, addr) = crate::test_server::start_with(&[
+            "sv_sixup 1",
+            "sv_pauseable 1",
+            "sv_pause_frequency 0",
+        ])?;
+        let mut a = App::new(
+            vec2(1024., 720.),
+            Config {
+                cache: None,
+                ..Config::default()
+            },
+            None,
+            true,
+        );
+        a.keys.focused = true;
+        let prefix = if seven { "tw-0.7+udp://" } else { "" };
+        a.command(&format!("connect {prefix}{addr}"))?;
+        let start = Instant::now();
+        let step = |a: &mut App| -> Result<()> {
+            ensure!(start.elapsed() < Duration::from_secs(10), "spec timeout");
+            a.settings_input(true);
+            a.update_players(View::new(Vec2::ZERO, 1., a.keys.size))?;
+            a.keys.finish();
+            for _ in 0..if seven { 6 } else { 1 } {
+                sleep(Duration::from_millis(4));
+                a.update_network(None)?;
+            }
+            Ok(())
+        };
+        let spec = |a: &App| {
+            a.active_client()
+                .snapshot()
+                .and_then(|s| s.spectator_view())
+                .is_some()
+        };
+        let hook = |a: &App| {
+            let s = a.active_client().snapshot()?;
+            let ch = s.get(CHARACTER, s.local_id()?)?;
+            Some((ch[9], ch[11], ch[12]))
+        };
+        while a.active_client().state() != State::Online || hook(&a).is_none() {
+            step(&mut a)?;
+        }
+        if dummy {
+            a.command("dummy_connect")?;
+            while a.dummy.as_ref().unwrap().client.snapshots < 6 {
+                step(&mut a)?;
+            }
+            a.command("cl_dummy 1")?;
+        }
+        let toggle = |a: &mut App| -> Result<()> {
+            a.keys.press(KeyCode::KeyQ, false, None);
+            step(a)?;
+            a.keys.release_key(KeyCode::KeyQ);
+            Ok(())
+        };
+        a.keys.aim = vec2(0., 100.);
+        mouse(&mut a.keys, Right, true);
+        while !matches!(hook(&a), Some((5, _, _))) {
+            step(&mut a)?;
+        }
+        let old = hook(&a);
+        toggle(&mut a)?;
+        while !spec(&a) {
+            step(&mut a)?;
+        }
+        if release {
+            mouse(&mut a.keys, Right, false);
+        }
+        a.keys.aim = vec2(100., 0.);
+        assert_eq!(a.keys.held(Action::Hook), !release);
+        let start_spec = Instant::now();
+        while start_spec.elapsed() < Duration::from_millis(350) {
+            step(&mut a)?;
+            assert!(a.controls.input.hook);
+        }
+        toggle(&mut a)?;
+        while spec(&a) || hook(&a).is_none() {
+            step(&mut a)?;
+        }
+        let resumed = Instant::now();
+        while resumed.elapsed() < Duration::from_millis(300) {
+            assert_eq!(hook(&a), old, "server hook changed on leaving /spec");
+            step(&mut a)?;
+        }
+        if release {
+            mouse(&mut a.keys, Right, true);
+            step(&mut a)?;
+            assert_eq!(hook(&a), old);
+        }
+        mouse(&mut a.keys, Right, false);
+        while hook(&a) == old {
+            step(&mut a)?;
+        }
+        assert_eq!(hook(&a).unwrap().0, 0, "hook stuck after explicit release");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn attached_hook_and_hammer_through_real_swaps() -> Result<()> {
         real_swaps(false)
     }

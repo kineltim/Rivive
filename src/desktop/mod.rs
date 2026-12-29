@@ -419,6 +419,17 @@ impl Controls {
         self.send_input(c, None)
     }
     fn send_input(&mut self, c: &mut Client, main: Option<&Client>) -> Result<()> {
+        // Free view resets movement each frame. Keep the previous hook across
+        // network-only ticks too, until a release in gameplay consumes it.
+        if c.paused_hook_held() {
+            self.latched.hook = true;
+            self.hook_button = TickButton {
+                held: true,
+                sent: true,
+                ..Default::default()
+            };
+            self.input.hook = true;
+        }
         self.displayed_move = (self.input.direction, self.input.jump);
         let previous = c.last_input_tick();
         if let Some(primary) = main {
