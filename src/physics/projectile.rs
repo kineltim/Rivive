@@ -745,7 +745,7 @@ impl Client {
             s.get(crate::snapshot::CHARACTER, s.local_id()?)?;
             let steps = self
                 .effective_prediction()
-                .prediction_steps(self.last_input_tick()?.saturating_sub(s.tick));
+                .prediction_steps(self.prediction_tick()?.saturating_sub(s.tick));
             if steps == 0 {
                 return None;
             }

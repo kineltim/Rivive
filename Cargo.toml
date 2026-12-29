@@ -1,6 +1,6 @@
 [package]
 name = "rivive"
-version = "0.10.73"
+version = "0.10.74"
 edition = "2024"
 license = "Zlib"
 description = "Independent Rust port of the DDNet client"

@@ -330,14 +330,9 @@ impl Dummy {
         }
         // Aim at positions in one simulation, not two independently
         // received snapshots of an accelerating pair.
-        let pair = active
-            .snapshot()
-            .and_then(|s| s.local_id())
-            .zip(other.snapshot().and_then(|s| s.local_id()));
-        let Some((a, b)) = pair.and_then(|(a, b)| {
+        let Some((a, b)) = other.snapshot().and_then(|s| s.local_id()).and_then(|b| {
             active
-                .render_pose(a, Instant::now())
-                .map(|pose| pose.position)
+                .hammer_origin(Instant::now())
                 .zip(active.character_position(b))
         }) else {
             self.stop_hammer();

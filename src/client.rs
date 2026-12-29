@@ -407,6 +407,7 @@ pub struct Client {
     sixup: Option<Box<crate::seven::Session>>,
     history: History,
     inputs: VecDeque<(i32, Input)>,
+    last_sent_input: Option<i32>,
     preinputs: PreInputs,
     pub preinputs_received: u64,
     pub(crate) tuning: Tuning,
@@ -538,6 +539,7 @@ impl Client {
             map_name: String::new(),
             history: History::default(),
             inputs: VecDeque::new(),
+            last_sent_input: None,
             preinputs: Default::default(),
             preinputs_received: 0,
             tuning: Tuning::default(),
@@ -652,7 +654,7 @@ impl Client {
             return None;
         }
         let base = self.snapshot()?.tick;
-        let tick = self.last_input_tick()?;
+        let tick = self.prediction_tick()?;
         if self
             .effective_prediction()
             .prediction_steps(tick.saturating_sub(base))
@@ -756,7 +758,7 @@ impl Client {
         stats.prediction_margin_ms = self.prediction_margin();
         if let Some(frame) = self.snapshot() {
             stats.snapshot_age = self.received.elapsed();
-            if let Some(input) = self.last_input_tick() {
+            if let Some(input) = self.prediction_tick() {
                 stats.prediction_ms = (i64::from(input) - i64::from(frame.tick)) * 20;
             }
         }
@@ -771,7 +773,11 @@ impl Client {
     pub(crate) fn input_fraction(&self, now: Instant) -> Option<f64> {
         self.predicted_time.fraction(now)
     }
+    /// Last actual input packet, excluding predicted repeats between swings.
     pub fn last_input_tick(&self) -> Option<i32> {
+        self.last_sent_input
+    }
+    pub(crate) fn prediction_tick(&self) -> Option<i32> {
         self.inputs.back().map(|(tick, _)| *tick)
     }
     pub fn snapshot(&self) -> Option<&Snapshot> {
@@ -1060,7 +1066,7 @@ impl Client {
         self.update_scheduled(Some(main), false, || Some(*input))
     }
     /// Sample only when a new predicted tick is due. Returning None keeps
-    /// the transport and clock running without sending or recording input.
+    /// the last controls in prediction without sending another packet.
     pub fn update_hammer(
         &mut self,
         main: Option<&Client>,
@@ -1209,9 +1215,14 @@ impl Client {
             } else {
                 self.predicted_time.advance(now, frame, limit)
             };
-            if let Some(tick) = next
-                && let Some(mut wire) = sample()
-            {
+            if let Some(tick) = next {
+                let packet = sample();
+                // DDNet GetInput(tick) reuses the latest input <= tick. Keep
+                // both prediction histories advancing during hammer silence,
+                // without a packet, a new fire edge or a new aim sample.
+                let Some(mut wire) = packet.or_else(|| self.inputs.back().map(|&(_, i)| i)) else {
+                    return Ok(());
+                };
                 self.prediction.take();
                 // DDNet ignores releases while typing. Predict the same held
                 // hook on every tick, including ticks between rendered frames.
@@ -1224,8 +1235,11 @@ impl Client {
                 if self.inputs.len() > 64 {
                     self.inputs.pop_front();
                 }
-                wire.show_hook &= self.any_player_flag;
-                self.net.send(wire.pack(self.ack, tick, hammer), false)?;
+                if packet.is_some() {
+                    wire.show_hook &= self.any_player_flag;
+                    self.net.send(wire.pack(self.ack, tick, hammer), false)?;
+                    self.last_sent_input = Some(tick);
+                }
             }
         }
         Ok(())
@@ -1425,6 +1439,7 @@ impl Client {
         self.history = History::default();
         self.previous_world.take();
         self.inputs.clear();
+        self.last_sent_input = None;
         self.preinputs = PreInputs::default();
         self.preinputs_received = 0;
         self.post_frames = 0;

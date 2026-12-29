@@ -66,7 +66,7 @@ impl Client {
         {
             return;
         }
-        let Some(tick) = self.last_input_tick() else {
+        let Some(tick) = self.prediction_tick() else {
             return;
         };
         // Core jump and hook sounds remain local. The server deliberately

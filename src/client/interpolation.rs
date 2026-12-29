@@ -310,19 +310,30 @@ impl Client {
 
     pub fn render_pose(&self, id: i32, now: Instant) -> Option<RenderPose> {
         let mut attached = None;
-        let mut pose = self.render_body(id, now, &mut attached)?;
+        let mut pose = self.render_body(id, now, &mut attached, true)?;
         // The network hook point is sampled before movement. Draw to the
         // actual interpolated tee instead, also for mutual hooks and demos.
         if pose.hook.is_some()
             && let Some(target) = attached
             && target != id
-            && let Some(other) = self.render_body(target, now, &mut None)
+            && let Some(other) = self.render_body(target, now, &mut None, true)
         {
             pose.hook = Some(other.position);
         }
         Some(pose)
     }
-    fn render_body(&self, id: i32, now: Instant, attached: &mut Option<i32>) -> Option<RenderPose> {
+    /// Network polls must not advance the renderer's correction history.
+    pub fn hammer_origin(&self, now: Instant) -> Option<[f32; 2]> {
+        let id = self.snapshot()?.local_id()?;
+        Some(self.render_body(id, now, &mut None, false)?.position)
+    }
+    fn render_body(
+        &self,
+        id: i32,
+        now: Instant,
+        attached: &mut Option<i32>,
+        commit: bool,
+    ) -> Option<RenderPose> {
         let s = self.snapshot()?;
         let ch = s.get(CHARACTER, id)?;
         let angle = ch[5];
@@ -340,7 +351,7 @@ impl Client {
                         && (options.players() == 1
                             || options.players() >= 2 && prediction.interacts(id))));
             if !forecast {
-                if let Some(slot) = self.corrections.get(id as usize) {
+                if commit && let Some(slot) = self.corrections.get(id as usize) {
                     slot.set(None);
                 }
                 let current = RenderPose::new(prediction.authoritative(id)?, angle);
@@ -352,7 +363,7 @@ impl Client {
         let reconcile = |mut out: RenderPose, start: [f32; 2], fraction: f32| {
             if self.playback.is_none()
                 && options.players() != 0
-                && let Some(tick) = self.last_input_tick()
+                && let Some(tick) = self.prediction_tick()
                 && let Some(slot) = self.corrections.get(id as usize)
             {
                 let prev = slot.get().filter(|old| {
@@ -384,7 +395,9 @@ impl Client {
                         Motion::Remote
                     },
                 );
-                slot.set(Some(corrected));
+                if commit {
+                    slot.set(Some(corrected));
+                }
                 out.position = corrected.shown;
             }
             out

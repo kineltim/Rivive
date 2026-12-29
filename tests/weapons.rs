@@ -1147,7 +1147,13 @@ fn pseudofly_remote() -> Result<()> {
 #[test]
 #[ignore = "requires DDNET_SERVER and loopback UDP"]
 fn pseudofly_remote_frame_pacing() -> Result<()> {
-    flight_at(true, false, false, false)
+    flight_at(true, false, false, false, false)
+}
+
+#[test]
+#[ignore = "requires DDNET_SERVER and loopback UDP"]
+fn pseudofly_copy_hammer_sparse_input() -> Result<()> {
+    flight_at(true, true, false, false, true)
 }
 
 #[test]
@@ -1159,9 +1165,9 @@ fn pseudofly_no_weak_hook() -> Result<()> {
 // Fixed input trace, 18 ticks per swing with two release ticks.
 // Both connections see variable latency. Only a local pair shares inputs.
 fn flight(paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
-    flight_at(false, paired, no_weak, frozen)
+    flight_at(false, paired, no_weak, frozen, false)
 }
-fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<()> {
+fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool, sparse: bool) -> Result<()> {
     let mut doc = Document::new(32, 40)?;
     doc.set(34 * 32 + 2, [192, 0])?;
     if frozen {
@@ -1220,6 +1226,9 @@ fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<(
     let mut attached = 0;
     let mut steps = 0;
     let mut max_frame = 0f32;
+    let mut skipped = 0;
+    let mut gap = 0;
+    let mut matched = 0;
     let mut poses = BTreeMap::new();
     let mut max_error = 0;
     let mut first_y = None;
@@ -1251,19 +1260,42 @@ fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<(
             }
             launch.get_or_insert(a.max(b) + 2);
         }
-        let l = launch.map_or(-1, |t| a + 1 - t);
+        let l = launch.map_or(-1, |t| (if sparse { b } else { a }) + 1 - t);
         let u = launch.map_or(-1, |t| b + 1 - t);
         let swing = if l < 0 {
             0
         } else {
             ((l / 18) * 2 + if l % 18 == 0 { 1 } else { 2 }) & 63
         };
-        lower.update(&Input {
+        let copying = sparse && l >= 0 && l % 18 >= 5;
+        let lower_input = Input {
             wanted_weapon: 1,
             fire: swing,
-            target: [0, -100],
+            hook: copying && l % 18 < 16,
+            target: if copying { [0, 100] } else { [0, -100] },
             ..Default::default()
-        })?;
+        };
+        // W held for five ticks. Only the leading edge goes on the wire;
+        // the next four ticks still need the same prediction as the upper tee.
+        if sparse && l >= 0 && l % 18 < 5 {
+            let before = skipped;
+            lower.update_hammer(None, || {
+                if l % 18 == 0 {
+                    Some(lower_input)
+                } else {
+                    skipped += 1;
+                    None
+                }
+            })?;
+            if skipped != before {
+                ensure!(
+                    lower.last_input_tick() == Some(a),
+                    "extra packet during hammer hold"
+                );
+            }
+        } else {
+            lower.update(&lower_input)?;
+        }
         let control = Input {
             // A one-tick sideways tap exposes drift on the launch hit.
             direction: i32::from(frozen && u == 0),
@@ -1307,11 +1339,19 @@ fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<(
         let tick = upper.last_input_tick().unwrap();
         let pa = upper.character_position(top).unwrap();
         let pb = upper.character_position(bottom).unwrap();
+        if sparse
+            && tick != lower.last_input_tick().unwrap()
+            && lower.snapshot().unwrap().tick == s.tick
+        {
+            let other = lower.character_position(bottom).unwrap();
+            gap = gap.max((pb[1] - other[1]).abs());
+            matched += 1;
+        }
         poses.entry(tick).or_insert((pa, pb));
         let start_y = *first_y.get_or_insert(actual[1]);
         lift = lift.max(start_y - actual[1]);
         // Keep polling both sockets while rendering at 60 Hz with occasional
-        // missed frames. The upper player has no access to the hammer input.
+        // missed frames. Only a paired upper tee knows the hammer input.
         if paced
             && prev.is_some_and(|(at, _)| {
                 now.duration_since(at) < Duration::from_millis(if steps % 5 == 4 { 32 } else { 16 })
@@ -1366,8 +1406,14 @@ fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<(
                     .get((errors.len() * 95).div_ceil(100).saturating_sub(1))
                     .context("no matched flight ticks")?;
                 println!(
-                    "fly paired={paired} frozen={frozen} no_weak={no_weak}: hits={hits} connected={cycles} lift={lift} drift={off} rope={wire} max_frame={max_frame} excess={peak} raw_error={max_error} p95={p95}"
+                    "fly paired={paired} frozen={frozen} no_weak={no_weak}: hits={hits} connected={cycles} lift={lift} packet_offset_frames={off} rope={wire} max_frame={max_frame} excess={peak} raw_error={max_error} p95={p95} skipped={skipped} matched={matched} gap={gap}"
                 );
+                if sparse {
+                    ensure!(
+                        skipped >= 12 && matched >= 12 && gap <= 12,
+                        "prediction split by {gap} units during W"
+                    );
+                }
                 ensure!(
                     samples >= 25
                         && steps >= if paced { 65 } else { 100 }
@@ -1380,7 +1426,9 @@ fn flight_at(paced: bool, paired: bool, no_weak: bool, frozen: bool) -> Result<(
                 ensure!(peak <= 12., "abrupt correction in flight, excess {peak}");
                 if paired {
                     ensure!(*p95 <= 2, "paired p95 error {p95}");
-                    ensure!(off == 0, "input timeline split in {off} frames");
+                    if !sparse {
+                        ensure!(off == 0, "input timeline split in {off} frames");
+                    }
                     ensure!(max_error <= 12, "paired flight diverged by {max_error}");
                 }
                 return Ok(());
