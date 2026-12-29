@@ -1081,7 +1081,11 @@ impl Renderer {
             },
         );
         if let Some(mut dialog) = e.dialog.take() {
-            let mouse = dialog_layout(c, k.cursor);
+            let mouse = if dialog.is_popup() {
+                c.menu_layout(k.cursor)
+            } else {
+                dialog_layout(c, k.cursor)
+            };
             let outcome = if k.overlay_open() {
                 files::Outcome::Continue
             } else {

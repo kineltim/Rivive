@@ -69,19 +69,54 @@ press ctrl+y
 press ctrl+y
 # Save via File, including the menu's overlap with the palette.
 click 38 12
-click 90 114
+click 90 144
 test -s data/rivive/maps/Portal.map
 cp data/rivive/maps/Portal.map tiles.map
 # Save copy leaves the original selected and refuses an existing filename.
 click 38 12
-click 90 150
+click 90 180
 press Return
 cmp tiles.map data/rivive/maps/Portal_copy.map
 click 38 12
-click 90 150
+click 90 180
 press Return
 console Portal_extra
 cmp tiles.map data/rivive/maps/Portal_extra.map
+# Edit INFO in one undo step. Reopen from disk and cancel a second edit.
+details() { click 38 12; click 90 210; }
+details
+for value in Runner v2 Helpers; do
+    xdotool type --delay 35 -- "$value"
+    press Tab
+done
+xdotool type --delay 35 -- CC0
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-details.png"; fi
+press Return
+press ctrl+s
+cp data/rivive/maps/Portal.map info.map
+python3 - <<'PY'
+import struct, zlib
+raw = open('info.map', 'rb').read()
+def words(offset, count):
+    return struct.unpack_from(f'<{count}i', raw, offset)
+types, items, blocks, size = words(16, 4)
+pos = 36 + types * 12
+offsets = words(pos, items)
+pos += items * 4
+data = words(pos, blocks)
+pos += blocks * 8
+info, = [pos + off + 8 for off in offsets if words(pos + off, 1)[0] == 65536]
+fields = words(info + 4, 4)
+assert all(0 <= i < blocks for i in fields)
+assert [zlib.decompress(raw[pos + size + data[i]:]) for i in fields] == [
+    b'Runner\0', b'v2\0', b'Helpers\0', b'CC0\0']
+PY
+press ctrl+z
+press ctrl+s
+cmp tiles.map data/rivive/maps/Portal.map
+press ctrl+shift+z
+press ctrl+s
+cmp info.map data/rivive/maps/Portal.map
 press q
 click 81 321
 menu_move 600 420
@@ -95,7 +130,7 @@ sleep .3
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-align.png"; fi
 xdotool mouseup 1
 press ctrl+s
-if cmp -s tiles.map data/rivive/maps/Portal.map; then exit 1; fi
+if cmp -s info.map data/rivive/maps/Portal.map; then exit 1; fi
 cp data/rivive/maps/Portal.map aligned.map
 press ctrl+z
 press ctrl+s
@@ -117,9 +152,16 @@ console 'editor_add_image bg_cloud1 2048 1024'
 press F1
 click 89 490
 press ctrl+s
+cp data/rivive/maps/Portal.map decorated.map
 press ctrl+F4
 press F1
 console 'editor Portal'
+details
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-reopened.png"; fi
+xdotool type --delay 35 -- Cancelled
+press Escape
+press ctrl+s
+cmp decorated.map data/rivive/maps/Portal.map
 press q
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-quads.png"; fi
 press q

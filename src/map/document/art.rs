@@ -276,7 +276,7 @@ pub(super) fn parse_art(file: &Datafile<'_>) -> ArtState {
     let mut env_points: &[u8] = &[];
     let bezier_kind = file.extended_type(BEZIER_UUID).ok().flatten();
     let mut bezier_points: &[u8] = &[];
-    let mut settings_seen = false;
+    let mut info_seen = false;
 
     for entry in file.entries() {
         let Ok((kind, id, raw)) = entry else {
@@ -287,11 +287,19 @@ pub(super) fn parse_art(file: &Datafile<'_>) -> ArtState {
             continue;
         }
         match kind {
-            1 if !settings_seen && id == 0 && raw.len() >= 24 => {
-                settings_seen = true;
+            1 if !info_seen && id == 0 && raw.len() >= 20 => {
+                info_seen = true;
                 let w = i32_words(raw);
-                if w[5] >= 0
-                    && let Ok(bytes) = file.block(w[5] as usize, 1024 * 1024)
+                for (field, &block) in art.details.iter_mut().zip(&w[1..5]) {
+                    if block >= 0
+                        && let Ok(bytes) = file.block(block as usize, 1024 * 1024)
+                    {
+                        *field = Some(bytes.into());
+                    }
+                }
+                if let Some(&block) = w.get(5)
+                    && block >= 0
+                    && let Ok(bytes) = file.block(block as usize, 1024 * 1024)
                 {
                     for line in bytes.split(|&b| b == 0).take(32768) {
                         let Ok(text) = std::str::from_utf8(line) else {
@@ -653,6 +661,40 @@ impl ArtState {
 }
 
 impl Document {
+    /// Author, version, credits and license, excluding DDNet's trailing NUL.
+    pub const DETAIL_LIMITS: [usize; 4] = [31, 15, 127, 31];
+
+    pub fn map_details(&self) -> [&str; 4] {
+        std::array::from_fn(|i| {
+            let raw = self.art.details[i].as_deref().unwrap_or_default();
+            let bytes = raw.split(|&v| v == 0).next().unwrap_or_default();
+            let text = std::str::from_utf8(bytes).unwrap_or_default();
+            &text[..text.floor_char_boundary(Self::DETAIL_LIMITS[i])]
+        })
+    }
+
+    pub fn set_map_details(&mut self, values: [&str; 4]) -> Result<()> {
+        for (text, limit) in values.iter().zip(Self::DETAIL_LIMITS) {
+            ensure!(
+                text.len() <= limit && !text.contains('\0'),
+                "invalid map detail"
+            );
+        }
+        let current = self.map_details();
+        let changed: [bool; 4] = std::array::from_fn(|i| current[i] != values[i]);
+        for (i, text) in values.into_iter().enumerate() {
+            if changed[i] {
+                self.art.details[i] = (!text.is_empty()).then(|| {
+                    let mut raw = text.as_bytes().to_vec();
+                    raw.push(0);
+                    raw.into()
+                });
+                self.art_dirty = true;
+            }
+        }
+        Ok(())
+    }
+
     fn rebuild_zone_settings(&mut self) {
         let bytes = self.art.encode_settings_bytes();
         let mut settings = ZoneSettings::default();
@@ -1301,8 +1343,6 @@ impl Document {
     // --- Lossless DATA v4 re-encoder ---
 
     pub(super) fn encode_with_art(&self) -> Result<Vec<u8>> {
-        let old = Datafile::parse(&self.source)?;
-        let old_block_count = old.offsets.len() / 4;
         let mut blocks: Vec<Vec<u8>> = Vec::new();
         let mut add_block = |data: Vec<u8>| -> i32 {
             let id = blocks.len() as i32;
@@ -1316,19 +1356,9 @@ impl Document {
 
         // kind 1: Map info (preserve author/version/credits/license blocks, write zone settings)
         let mut info = [1i32, -1, -1, -1, -1, -1];
-        for entry in old.entries() {
-            let (kind, id, raw) = entry?;
-            if kind == 1 && id == 0 && raw.len() >= 20 {
-                let w = i32_words(raw);
-                for (slot, dest) in info.iter_mut().enumerate().skip(1).take(4) {
-                    if w[slot] >= 0
-                        && (w[slot] as usize) < old_block_count
-                        && let Ok(bytes) = old.block(w[slot] as usize, 1024 * 1024)
-                    {
-                        *dest = add_block(bytes);
-                    }
-                }
-                break;
+        for (dest, field) in info[1..5].iter_mut().zip(&self.art.details) {
+            if let Some(bytes) = field {
+                *dest = add_block(bytes.to_vec());
             }
         }
         let settings_bytes = self.art.encode_settings_bytes();
@@ -1694,6 +1724,61 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn details_round_trip_preserves_settings_and_undo() -> Result<()> {
+        let mut doc = Document::new(24, 12)?;
+        doc.set_zone_tuning(2, "gravity", 0.25)?;
+        let before = doc.art_snapshot();
+        let author = format!("{}я", "a".repeat(29));
+        let fields = [author.as_str(), "v2", "Дякую", "CC0"];
+        doc.set_map_details(fields)?;
+        assert!(
+            doc.set_map_details(["other", &"я".repeat(8), "", ""])
+                .is_err()
+        );
+        assert!(doc.set_map_details(["", "", "a\0b", ""]).is_err());
+        assert_eq!(doc.map_details(), fields);
+        let after = doc.swap_art_snapshot(before);
+        assert_eq!(doc.map_details(), [""; 4]);
+        doc.swap_art_snapshot(after);
+        let mut reopened = Document::open(doc.encode()?)?;
+        assert_eq!(reopened.map_details(), fields);
+        assert_eq!(reopened.zone_tuning_value(2, "gravity"), Some(0.25));
+        reopened.set_map_details([""; 4])?;
+        let cleared = Document::open(reopened.encode()?)?;
+        assert_eq!(cleared.map_details(), [""; 4]);
+        assert!(cleared.art.details.iter().all(Option::is_none));
+        assert_eq!(cleared.zone_tuning_value(2, "gravity"), Some(0.25));
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_info_without_settings_slot() -> Result<()> {
+        let mut doc = Document::new(24, 12)?;
+        doc.set_map_details(["Runner", "1", "", "CC0"])?;
+        let mut bytes = doc.encode()?;
+        // Remove the optional sixth word of INFO, adjusting following offsets.
+        let offsets = 9 + 3 * word(&bytes, 4)?;
+        let count = word(&bytes, 5)?;
+        let objects = offsets + count + 2 * word(&bytes, 6)?;
+        let info = objects + word(&bytes, offsets + 1)? / 4;
+        assert_eq!(word(&bytes, info)?, 1 << 16);
+        put(&mut bytes, info + 1, 20);
+        bytes.drain((info + 7) * 4..(info + 8) * 4);
+        for i in [2, 3, 7].into_iter().chain(offsets + 2..offsets + count) {
+            let value = word(&bytes, i)?;
+            put(&mut bytes, i, value - 4);
+        }
+        let mut legacy = Document::open(bytes)?;
+        assert_eq!(legacy.map_details(), ["Runner", "1", "", "CC0"]);
+        legacy.set_map_details(["Runner", "2", "Team", "CC0"])?;
+        assert_eq!(
+            Document::open(legacy.encode()?)?.map_details(),
+            legacy.map_details()
+        );
+        Ok(())
+    }
 
     #[test]
     fn str_ints_roundtrip() {

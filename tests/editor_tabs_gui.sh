@@ -129,7 +129,7 @@ click 90 84
 press ctrl+s
 cmp "$alpha" data/rivive/maps/alpha_edit.map
 click 38 12
-click 90 228
+click 90 258
 press ctrl+shift+l
 press ctrl+s
 cmp "$alpha" data/rivive/maps/alpha_edit1.map

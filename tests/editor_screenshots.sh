@@ -44,7 +44,7 @@ for entry in file:35 tools:125 settings:250; do
     shot "${entry%:*}"
     press Escape
 done
-for entry in new:32 save-as:118 copy:135 open:59; do
+for entry in new:32 save-as:145 copy:162 details:188 open:59; do
     click 35 12
     click 55 "${entry#*:}"
     shot "${entry%:*}"
@@ -58,7 +58,7 @@ menu_move 600 400
 press Insert
 shot quad
 click 35 12
-click 55 205
+click 55 232
 shot unsaved
 # The checkerboard at the right edge must be dimmed on wide screens too.
 # Compare to the same strip before opening a dialog, avoiding the cursor.

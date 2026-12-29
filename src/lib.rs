@@ -221,6 +221,8 @@ pub mod map_art {
 
     #[derive(Clone, Default)]
     pub(crate) struct ArtState {
+        // Keep untouched INFO blocks byte-for-byte, including legacy encodings.
+        pub(crate) details: [Option<std::sync::Arc<[u8]>>; 4],
         pub(crate) tile_layers: Vec<TileLayer>,
         pub(crate) tile_ids: Vec<u64>,
         pub(crate) quad_layers: Vec<QuadLayer>,

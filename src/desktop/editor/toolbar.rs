@@ -31,18 +31,24 @@ const FILE: &[(Command, &str, &str, f32)] = &[
     (Dialog(files::Mode::New), "New", "Создать", 0.),
     (Open, "Load", "Загрузить", 22.),
     (Ingame, "Load ingame map", "Загрузить карту из игры", 36.),
-    (Save, "Save", "Сохранить", 58.),
-    (Dialog(files::Mode::SaveAs), "Save as", "Сохранить как", 72.),
+    (Backup, "Backup", "Резервная копия", 58.),
+    (Save, "Save", "Сохранить", 80.),
+    (Dialog(files::Mode::SaveAs), "Save as", "Сохранить как", 94.),
     (
         Dialog(files::Mode::Copy),
         "Save copy",
         "Сохранить копию",
-        86.,
+        108.,
     ),
-    (Backup, "Backup", "Резервная копия", 100.),
-    (Test, "Test map locally", "Проверить локально", 122.),
-    (Close, "Close map", "Закрыть карту", 144.),
-    (Exit, "Exit", "Выйти", 166.),
+    (
+        Dialog(files::Mode::Details),
+        "Map details",
+        "Сведения о карте",
+        130.,
+    ),
+    (Test, "Test map locally", "Проверить локально", 144.),
+    (Close, "Close map", "Закрыть карту", 166.),
+    (Exit, "Exit", "Выйти", 188.),
 ];
 const TOOLS: &[Item] = &[
     (Undo, "Undo", "Отменить", "Ctrl+Z"),
@@ -227,7 +233,7 @@ impl Editor {
                 .map(|&(_, en, ru, _)| c.width(tr(en, ru), 12) + 24.)
                 .fold(144., f32::max);
             c.rounded(
-                Rect::new(x, 22., width, 178. * 1.2 + 6.),
+                Rect::new(x, 22., width, 200. * 1.2 + 6.),
                 4.,
                 Color::from_hex(0x181818).with_alpha(0.95),
             );

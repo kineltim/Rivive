@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Map details in 0.10.59|
+Open File and choose Map details to edit the author, version, credits and license. Confirm applies all four fields as one undoable change. Press Ctrl+S to save the map.
+
 |Map editor in 0.10.58|
 Open File to save a copy or close the current map. While connected, use Ctrl+Shift+L to open the server map in a separate tab at the game camera position.
 
