@@ -50,7 +50,8 @@ click 38 12
 if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-file.png"; fi
 press Escape
 click 125 12
-click 180 100
+press Escape
+click 470 48
 click 220 12
 click 275 43
 click 538 48
@@ -153,6 +154,33 @@ press F1
 click 89 490
 press ctrl+s
 cp data/rivive/maps/Portal.map decorated.map
+press F1
+console 'editor_add_env First 4'
+console 'editor_add_env Second 3'
+press F1
+press ctrl+s
+cp data/rivive/maps/Portal.map unused.map
+if cmp -s unused.map decorated.map; then exit 1; fi
+cleanup_prompt() { click 125 12; click 180 36; }
+cleanup_prompt
+if test -n "${capture:-}"; then import -window "$win" "${capture%.png}-cleanup.png"; fi
+press Escape
+press ctrl+s
+cmp unused.map data/rivive/maps/Portal.map
+cleanup_prompt
+click 420 78
+press ctrl+s
+cmp unused.map data/rivive/maps/Portal.map
+cleanup_prompt
+click 560 78
+press ctrl+s
+cmp decorated.map data/rivive/maps/Portal.map
+press ctrl+z
+press ctrl+s
+cmp unused.map data/rivive/maps/Portal.map
+press ctrl+shift+z
+press ctrl+s
+cmp decorated.map data/rivive/maps/Portal.map
 press ctrl+F4
 press F1
 console 'editor Portal'

@@ -45,6 +45,17 @@ impl Editor {
         Ok(())
     }
 
+    pub(super) fn remove_unused_envelopes(&mut self) -> Result<()> {
+        self.commit();
+        if let Some(before) = self.doc.remove_unused_envelopes()? {
+            self.visual.cancel();
+            self.quads.clear();
+            self.record_art_edit(before);
+        }
+        self.status.clear();
+        Ok(())
+    }
+
     fn record_art_edit(&mut self, before: rivive::MapArtSnapshot) {
         self.art_undo.push_back(before);
         self.undo_kind.push_back(true);

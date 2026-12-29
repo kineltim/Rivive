@@ -1121,6 +1121,12 @@ impl Renderer {
         if menu_open && command.is_none() {
             return;
         }
+        if command == Some(toolbar::Command::RemoveUnusedEnvelopes) {
+            if let Err(error) = e.remove_unused_envelopes() {
+                e.status = error.to_string();
+            }
+            return;
+        }
         if command == Some(toolbar::Command::Close) {
             app.close_selected_map();
             return;
@@ -1552,6 +1558,27 @@ mod tests {
         editor.history(true);
         assert_eq!(editor.layer, Speedup);
         assert_eq!(digest(&editor.doc.encode()?), digest(&data));
+        Ok(())
+    }
+
+    #[test]
+    fn envelope_cleanup_is_one_step_and_noop_keeps_redo() -> Result<()> {
+        let mut e = Editor::new(Document::new(32, 16)?, "Art".into(), None);
+        e.art_command("editor_add_env", "First 4")?;
+        e.art_command("editor_add_env", "Second 3")?;
+        let before = e.doc.encode()?;
+        e.remove_unused_envelopes()?;
+        assert!(e.doc.envelopes().is_empty());
+        let after = e.doc.encode()?;
+        e.history(false);
+        assert_eq!(e.doc.encode()?, before);
+        e.history(true);
+        assert_eq!(e.doc.encode()?, after);
+        e.art_command("editor_add_env", "Third 1")?;
+        e.history(false);
+        e.remove_unused_envelopes()?;
+        e.history(true);
+        assert_eq!(e.doc.envelopes()[0].name, "Third");
         Ok(())
     }
 

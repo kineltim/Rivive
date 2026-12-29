@@ -598,6 +598,24 @@ pub(super) fn parse_art(file: &Datafile<'_>) -> ArtState {
 }
 
 impl ArtState {
+    fn envelope_refs(&mut self) -> impl Iterator<Item = &mut i32> {
+        self.tile_layers
+            .iter_mut()
+            .map(|l| &mut l.color_env)
+            .chain(
+                self.quad_layers
+                    .iter_mut()
+                    .flat_map(|l| &mut l.quads)
+                    .flat_map(|q| [&mut q.pos_env, &mut q.color_env]),
+            )
+            .chain(
+                self.sound_layers
+                    .iter_mut()
+                    .flat_map(|l| &mut l.sources)
+                    .flat_map(|s| [&mut s.pos_env, &mut s.vol_env]),
+            )
+    }
+
     fn encode_settings_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         for line in &self.other_settings {
@@ -1069,23 +1087,52 @@ impl Document {
         );
         let removed = self.art.envelopes.remove(index);
         let idx = index as i32;
-        for tl in &mut self.art.tile_layers {
-            adjust_ref(&mut tl.color_env, idx);
-        }
-        for ql in &mut self.art.quad_layers {
-            for q in &mut ql.quads {
-                adjust_ref(&mut q.pos_env, idx);
-                adjust_ref(&mut q.color_env, idx);
-            }
-        }
-        for sl in &mut self.art.sound_layers {
-            for s in &mut sl.sources {
-                adjust_ref(&mut s.pos_env, idx);
-                adjust_ref(&mut s.vol_env, idx);
-            }
+        for slot in self.art.envelope_refs() {
+            adjust_ref(slot, idx);
         }
         self.art_dirty = true;
         Ok(removed)
+    }
+
+    /// Compact once, keeping the relative order of referenced envelopes.
+    /// Return an undo snapshot only when something was removed.
+    pub fn remove_unused_envelopes(&mut self) -> Result<Option<MapArtSnapshot>> {
+        if self.art.envelopes.is_empty() {
+            return Ok(None);
+        }
+        ensure!(
+            !self
+                .art
+                .groups
+                .iter()
+                .flat_map(|g| &g.layers)
+                .any(|l| matches!(l, LayerRef::Raw(_))),
+            "cannot check envelope references in unknown layers"
+        );
+        let mut remap = vec![-1; self.art.envelopes.len()];
+        for &mut index in self.art.envelope_refs() {
+            if index != -1 {
+                *remap
+                    .get_mut(index as usize)
+                    .context("envelope index out of range")? = 0;
+            }
+        }
+        if !remap.contains(&-1) {
+            return Ok(None);
+        }
+        let before = self.art_snapshot();
+        for (next, slot) in remap.iter_mut().filter(|v| **v == 0).enumerate() {
+            *slot = next as i32;
+        }
+        let mut indices = remap.iter();
+        self.art.envelopes.retain(|_| *indices.next().unwrap() >= 0);
+        for slot in self.art.envelope_refs() {
+            if *slot >= 0 {
+                *slot = remap[*slot as usize];
+            }
+        }
+        self.art_dirty = true;
+        Ok(Some(before))
     }
 
     pub fn add_env_point(&mut self, env: usize, point: EnvPoint) -> Result<usize> {
@@ -1725,6 +1772,54 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_envelopes_preserves_all_five_references() -> Result<()> {
+        let mut d = Document::new(24, 12)?;
+        for (i, channels) in [1, 4, 3, 1, 4, 3, 1, 4].into_iter().enumerate() {
+            d.add_envelope(&format!("e{i}"), channels, true)?;
+        }
+        d.add_tile_layer("Tiles", 24, 12, LayerPlacement::Background)?;
+        d.set_tile_layer_style(0, [255; 4], -1, 1, 20, false)?;
+        d.add_quad_layer("Sky", -1, LayerPlacement::Foreground)?;
+        let mut q = Quad::rect(10., 20., 32., 64.);
+        q.pos_env = 2;
+        q.color_env = 4;
+        d.add_quad(0, q)?;
+        d.add_external_sound("wind")?;
+        d.add_sound_layer("Wind", 0, LayerPlacement::Background)?;
+        let mut sound = SoundSource::circle_px(80., 90., 100);
+        sound.pos_env = 5;
+        sound.vol_env = 6;
+        d.add_sound_source(0, sound)?;
+        let original = d.encode()?;
+        let before = d.remove_unused_envelopes()?.unwrap();
+        assert!(d.remove_unused_envelopes()?.is_none());
+        let saved = Document::open(d.encode()?)?;
+        assert_eq!(
+            saved
+                .envelopes()
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["e1", "e2", "e4", "e5", "e6"]
+        );
+        assert_eq!(saved.tile_layers()[0].color_env, 0);
+        let q = &saved.quad_layers()[0].quads[0];
+        assert_eq!((q.pos_env, q.color_env), (1, 2));
+        let s = &saved.sound_layers()[0].sources[0];
+        assert_eq!((s.pos_env, s.vol_env), (3, 4));
+        d.swap_art_snapshot(before);
+        assert_eq!(d.encode()?, original);
+        d.art.tile_layers[0].color_env = 9;
+        assert!(d.remove_unused_envelopes().is_err());
+        assert_eq!(d.envelopes().len(), 8);
+        d.art.tile_layers[0].color_env = 1;
+        d.art.groups[0].layers.push(LayerRef::Raw(vec![]));
+        assert!(d.remove_unused_envelopes().is_err());
+        assert_eq!(d.envelopes().len(), 8);
+        Ok(())
+    }
 
     #[test]
     fn details_round_trip_preserves_settings_and_undo() -> Result<()> {

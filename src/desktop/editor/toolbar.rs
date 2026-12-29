@@ -7,6 +7,7 @@ pub(super) enum Command {
     Ingame,
     Save,
     Append,
+    RemoveUnusedEnvelopes,
     Test,
     Close,
     Exit,
@@ -50,14 +51,12 @@ const FILE: &[(Command, &str, &str, f32)] = &[
     (Close, "Close map", "Закрыть карту", 166.),
     (Exit, "Exit", "Выйти", 188.),
 ];
-const TOOLS: &[Item] = &[
-    (Undo, "Undo", "Отменить", "Ctrl+Z"),
-    (Redo, "Redo", "Повторить", "Ctrl+Y"),
-    (Center, "Refocus", "В центр", ""),
-    (ZoomIn, "Zoom in", "Приблизить", "+"),
-    (ZoomOut, "Zoom out", "Отдалить", "-"),
-    (ResetZoom, "Reset zoom", "Сброс масштаба", "*"),
-];
+const TOOLS: &[(Command, &str, &str, f32)] = &[(
+    RemoveUnusedEnvelopes,
+    "Remove unused envelopes",
+    "Удалить неиспользуемые огибающие",
+    0.,
+)];
 const SETTINGS: &[Item] = &[
     (Grid, "Grid", "Сетка", ""),
     (Labels, "Entity labels", "Подписи объектов", ""),
@@ -75,6 +74,7 @@ const SETTINGS: &[Item] = &[
 pub(super) struct Toolbar {
     pub menu: Option<usize>,
     pub grid: bool,
+    confirm_cleanup: bool,
     capture_left: bool,
     checker: Option<Texture>,
 }
@@ -84,6 +84,7 @@ impl Default for Toolbar {
         Self {
             menu: None,
             grid: true,
+            confirm_cleanup: false,
             capture_left: false,
             checker: None,
         }
@@ -140,6 +141,9 @@ impl Editor {
         let red = Color::from_hex(0x800000);
         let mut picked = None;
         let mut hit = false;
+        if self.toolbar.menu != Some(1) {
+            self.toolbar.confirm_cleanup = false;
+        }
         c.draw_rectangle(0., 0., self.width, 23., BLACK);
         let mut menu_x = 0.;
         let mut origins = [0.; 3];
@@ -160,7 +164,7 @@ impl Editor {
             c.rounded(
                 b,
                 3.,
-                if active {
+                if active && i != 1 {
                     red
                 } else {
                     WHITE.with_alpha(if hot { 0.7 } else { 0.48 })
@@ -226,24 +230,30 @@ impl Editor {
             }
             x += w + 5.;
         }
-        if self.toolbar.menu == Some(0) {
-            let x = origins[0];
-            let width = FILE
+        if let Some(i @ (0 | 1)) = self.toolbar.menu {
+            let x = origins[i];
+            let items = if i == 0 { FILE } else { TOOLS };
+            let width = items
                 .iter()
                 .map(|&(_, en, ru, _)| c.width(tr(en, ru), 12) + 24.)
-                .fold(144., f32::max);
+                .fold(if i == 1 { 240. } else { 144. }, f32::max);
             c.rounded(
-                Rect::new(x, 22., width, 200. * 1.2 + 6.),
+                Rect::new(x, 22., width, (items.last().unwrap().3 + 12.) * 1.2 + 6.),
                 4.,
                 Color::from_hex(0x181818).with_alpha(0.95),
             );
-            for &(cmd, en, ru, offset) in FILE {
+            for &(cmd, en, ru, offset) in items {
                 let b = Rect::new(x + 3., 25. + offset * 1.2, width - 6., 14.4);
                 let disabled = cmd == Ingame && !can_load_ingame || cmd == Test && can_load_ingame;
-                if !disabled && b.contains(m) {
+                if !disabled && b.contains(m) && !self.toolbar.confirm_cleanup {
                     c.rounded(b, 3., WHITE.with_alpha(0.3));
                     if k.clicked() {
-                        picked = Some(cmd);
+                        if cmd == RemoveUnusedEnvelopes {
+                            hit = true;
+                            self.toolbar.confirm_cleanup = true;
+                        } else {
+                            picked = Some(cmd);
+                        }
                     }
                 }
                 c.outlined(
@@ -254,8 +264,50 @@ impl Editor {
                     if disabled { MUTED } else { WHITE },
                 );
             }
+            if i == 1 && self.toolbar.confirm_cleanup {
+                let lines = [
+                    tr(
+                        "Are you sure that you want to remove",
+                        "Удалить все неиспользуемые",
+                    ),
+                    tr(
+                        "all unused envelopes from this map?",
+                        "огибающие с этой карты?",
+                    ),
+                ];
+                let w = lines
+                    .iter()
+                    .map(|line| c.width(line, 12) + 16.)
+                    .fold(250., f32::max);
+                let left = (x + width - 5.).min(self.width - w - 3.);
+                c.rounded(
+                    Rect::new(left, 27., w, 56.),
+                    4.,
+                    Color::from_hex(0x181818).with_alpha(0.95),
+                );
+                for (j, line) in lines.into_iter().enumerate() {
+                    c.outlined(line, left + 8., 43. + j as f32 * 12., 12, WHITE);
+                }
+                for (j, label) in [tr("No", "Нет"), tr("Yes", "Да")].into_iter().enumerate() {
+                    let b = Rect::new(left + 5. + j as f32 * (w / 2.), 63., w / 2. - 9., 15.);
+                    let hot = b.contains(m);
+                    c.rounded(b, 3., WHITE.with_alpha(if hot { 0.7 } else { 0.5 }));
+                    c.outlined(
+                        label,
+                        b.x + (b.w - c.width(label, 12)) / 2.,
+                        b.y + 11.5,
+                        12,
+                        WHITE,
+                    );
+                    if j == 1 && (hot && k.clicked() || k.enter() && k.focused && !k.overlay_open())
+                    {
+                        picked = Some(RemoveUnusedEnvelopes);
+                        self.toolbar.menu = None;
+                    }
+                }
+            }
         } else if let Some(i) = self.toolbar.menu {
-            let items = [TOOLS, SETTINGS][i - 1];
+            let items = SETTINGS;
             let x = origins[i];
             c.rounded(
                 Rect::new(x, 22., 290., items.len() as f32 * 26. + 6.),
