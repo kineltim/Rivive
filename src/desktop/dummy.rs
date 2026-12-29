@@ -584,6 +584,13 @@ impl App {
             && !self.keys.released
             && self.client.as_ref().unwrap().state() == State::Online
             && self.active_client().state() == State::Online;
+        if view.is_some()
+            && enabled
+            && self.keys.hit(Action::Hook)
+            && self.active_client().paused_ddrace_input()
+        {
+            self.keys.ignore_spectator_hooks();
+        }
         if view.is_some() && enabled && self.controls.chat.is_none() {
             self.dummy_keys();
             if self.controls.picker.is_none() && !self.controls.icons {
@@ -1139,6 +1146,32 @@ mod tests {
             step(&mut a)?;
         }
         assert_eq!(hook(&a).unwrap().0, 0, "hook stuck after explicit release");
+        // A button first pressed while spectating must not fire on resume.
+        toggle(&mut a)?;
+        while !spec(&a) {
+            step(&mut a)?;
+        }
+        mouse(&mut a.keys, Right, true);
+        let paused = Instant::now();
+        while paused.elapsed() < Duration::from_millis(350) {
+            step(&mut a)?;
+        }
+        toggle(&mut a)?;
+        while spec(&a) || hook(&a).is_none() {
+            step(&mut a)?;
+        }
+        let resumed = Instant::now();
+        while resumed.elapsed() < Duration::from_millis(300) {
+            assert_eq!(hook(&a).unwrap().0, 0, "hook fired from a spectator click");
+            step(&mut a)?;
+        }
+        mouse(&mut a.keys, Right, false);
+        step(&mut a)?;
+        a.keys.aim = vec2(0., 100.);
+        mouse(&mut a.keys, Right, true);
+        while !matches!(hook(&a), Some((5, _, _))) {
+            step(&mut a)?;
+        }
         Ok(())
     }
 

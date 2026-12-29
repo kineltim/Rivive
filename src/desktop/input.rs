@@ -36,6 +36,7 @@ pub struct Keys {
     // the action until the primary key is pressed again.
     masks: HashMap<Button, u8>,
     ended: HashSet<Button>,
+    spectator_hooks: HashSet<Button>,
     down: HashSet<KeyCode>,
     pressed: HashSet<KeyCode>,
     ctrl_pressed: HashSet<KeyCode>,
@@ -93,6 +94,7 @@ impl Keys {
             captured: None,
             masks: HashMap::new(),
             ended: HashSet::new(),
+            spectator_hooks: HashSet::new(),
             down: HashSet::new(),
             pressed: HashSet::new(),
             ctrl_pressed: HashSet::new(),
@@ -212,6 +214,15 @@ impl Keys {
     pub fn button_pressed(&self, b: MouseButton) -> bool {
         self.clicks.contains(&b) || b == MouseButton::Left && (self.pad_click || self.touch.click)
     }
+    // A spectator click must not become a fresh +hook when play resumes.
+    // Keep other commands on the same chord and other hook bindings usable.
+    pub(super) fn ignore_spectator_hooks(&mut self) {
+        for (&button, &mask) in &self.masks {
+            if self.bindings.get(button, mask).contains(&Action::Hook) {
+                self.spectator_hooks.insert(button);
+            }
+        }
+    }
     pub fn held(&self, action: Action) -> bool {
         self.touch.held(&action)
             || self
@@ -221,7 +232,11 @@ impl Keys {
                 .map(Button::Key)
                 .chain(self.buttons.iter().copied().map(Button::Mouse))
                 .chain(self.pad_down.iter().copied().map(Button::Pad))
-                .any(|b| !self.ended.contains(&b) && self.bound(b).contains(&action))
+                .any(|b| {
+                    !self.ended.contains(&b)
+                        && (action != Action::Hook || !self.spectator_hooks.contains(&b))
+                        && self.bound(b).contains(&action)
+                })
     }
     pub fn actions(&self) -> impl Iterator<Item = &Action> {
         self.pressed
@@ -334,6 +349,7 @@ impl Keys {
         }
         self.masks.insert(b, self.bindings.resolve(b, mods));
         self.ended.remove(&b);
+        self.spectator_hooks.remove(&b);
         if self.bound(b).iter().any(|a| {
             matches!(a, Action::Swap) || matches!(a,Action::Setting(s) if s.switches_player())
         }) {
@@ -359,6 +375,7 @@ impl Keys {
             _ => false,
         });
         self.ended.retain(|b| self.masks.contains_key(b));
+        self.spectator_hooks.retain(|b| self.masks.contains_key(b));
         self.captured = None;
         self.swap_input = None;
         self.released_actions.clear();
@@ -399,6 +416,7 @@ impl Keys {
         self.pad_drag = false;
         self.masks.clear();
         self.ended.clear();
+        self.spectator_hooks.clear();
         self.buttons.clear();
     }
     pub fn swap_aim(&mut self, aim: &mut Vec2) {
@@ -855,6 +873,23 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spectator_hook_only_blocks_the_original_button_until_repress() {
+        let mut keys = Keys::new(Vec2::ONE);
+        keys.bindings.bind("r", "+hook; +jump").unwrap();
+        keys.bindings.bind("f", "+hook").unwrap();
+        keys.press(KeyCode::KeyR, false, None);
+        keys.ignore_spectator_hooks();
+        keys.finish();
+        assert!(!keys.held(Action::Hook) && keys.held(Action::Jump));
+        keys.press(KeyCode::KeyF, false, None);
+        assert!(keys.held(Action::Hook));
+        keys.release_key(KeyCode::KeyF);
+        assert!(!keys.held(Action::Hook));
+        keys.release_key(KeyCode::KeyR);
+        keys.press(KeyCode::KeyR, false, None);
+        assert!(keys.held(Action::Hook));
+    }
     #[test]
     fn horizontal_wheel_preserves_modifiers_and_ignores_x11_release() {
         let id = DeviceId::dummy();

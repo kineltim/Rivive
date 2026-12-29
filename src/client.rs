@@ -865,16 +865,17 @@ impl Client {
     /// DDNet ignores hook key changes while a player is in /spec or /pause.
     /// A camera belonging to a team spectator has no character to resume.
     pub fn paused_hook_held(&self) -> bool {
-        self.inputs.back().is_some_and(|(_, prev)| prev.hook)
-            && self.snapshot().is_some_and(|s| {
-                s.spectator_view().is_some()
-                    && (!s.spectating()
-                        || s.local_id()
-                            .and_then(|id| s.extended_get(crate::snapshot::DDNET_PLAYER, id))
-                            .and_then(|p| p.first())
-                            .is_some_and(|flags| flags & 0b110 != 0))
-            })
-            && self.ddrace_input()
+        self.inputs.back().is_some_and(|(_, prev)| prev.hook) && self.paused_ddrace_input()
+    }
+    pub fn paused_ddrace_input(&self) -> bool {
+        self.snapshot().is_some_and(|s| {
+            s.spectator_view().is_some()
+                && (!s.spectating()
+                    || s.local_id()
+                        .and_then(|id| s.extended_get(crate::snapshot::DDNET_PLAYER, id))
+                        .and_then(|p| p.first())
+                        .is_some_and(|flags| flags & 0b110 != 0))
+        }) && self.ddrace_input()
     }
     fn ddrace_input(&self) -> bool {
         // GAMEINFOFLAG_BUG_DDRACE_INPUT. Older servers only advertise the mod.
