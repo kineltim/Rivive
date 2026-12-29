@@ -108,6 +108,7 @@ impl App {
         let client = [
             "cl_streamer_mode",
             "cl_discord_presence",
+            "cl_discord_show_name",
             "cl_shownotifications",
             "cl_save_settings",
             "cl_show_start_menu_images",

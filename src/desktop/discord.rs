@@ -9,6 +9,60 @@ use std::{
 
 const REFRESH: Duration = Duration::from_secs(15);
 const RIVIVE_APP_ID: &str = "1587384492136333465";
+const ICON: &str =
+    "https://cdn.discordapp.com/app-icons/1587384492136333465/a8ae00652132f73a6aec77d22ca24395.png";
+
+fn activity(mode: &str, map: &str, nickname: Option<&str>, skin: &str) -> Value {
+    // Discord fetches images remotely. Never expose a local file or an
+    // arbitrary skin name from the server in the URL.
+    let badge = super::assets::SKINS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(skin))
+        .map_or("default", |(name, _)| *name);
+    let (details, state) = if map.is_empty() {
+        (mode.to_owned(), "Rivive Alpha")
+    } else {
+        let mut line = format!("Map: {map}");
+        line.truncate(line.floor_char_boundary(128));
+        (line, mode)
+    };
+    json!({
+        "details": details,
+        "state": nickname.filter(|n| !n.is_empty()).map_or_else(|| state.to_owned(), |n| format!("Player: {n}")),
+        "assets": {
+            "large_image": ICON,
+            "large_text": "Rivive Alpha",
+            "small_image": format!("https://raw.githubusercontent.com/kineltim/Rivive/main/assets/discord/{badge}.png"),
+            "small_text": format!("Skin: {badge}")
+        }
+    })
+}
+
+fn current_activity(app: &App, show_name: bool) -> Value {
+    let mut skin = app.config.skin.clone();
+    let mut name = app.config.name.clone();
+    let mut map = "";
+    let mode = match &app.client {
+        Some(c) if c.playback().is_some() => {
+            map = &c.map_name;
+            "Watching a demo"
+        }
+        Some(c) if c.state() == State::Online => {
+            map = &c.map_name;
+            if let Some(s) = app.active_client().snapshot()
+                && let Some(id) = s.local_id()
+            {
+                name = s.name(id);
+                skin = s.skin(id);
+            }
+            "Playing online"
+        }
+        Some(_) => "Connecting",
+        None if app.editor.is_some() => "Editing a map",
+        None => "Main menu",
+    };
+    activity(mode, map, show_name.then_some(&name), &skin)
+}
 
 fn application_id<'a>(runtime: Option<&'a str>, build: Option<&'a str>) -> Option<&'a str> {
     // GitHub Actions passes an empty string for an unset repository variable.
@@ -22,8 +76,9 @@ fn application_id<'a>(runtime: Option<&'a str>, build: Option<&'a str>) -> Optio
 
 #[derive(Default)]
 pub(super) struct Presence {
-    sender: Option<SyncSender<&'static str>>,
+    sender: Option<SyncSender<Value>>,
     next: Option<Instant>,
+    show_name: bool,
 }
 
 impl Presence {
@@ -32,9 +87,11 @@ impl Presence {
             *self = Self::default();
             return;
         }
-        if self.next.is_some_and(|t| now < t) {
+        let show_name = app.options.cl_discord_show_name != 0;
+        if self.show_name == show_name && self.next.is_some_and(|t| now < t) {
             return;
         }
+        self.show_name = show_name;
         self.next = Some(now + REFRESH);
         if self.sender.is_none() {
             let runtime = std::env::var("RIVIVE_DISCORD_APP_ID").ok();
@@ -43,13 +100,13 @@ impl Presence {
                 return;
             };
             let id = id.to_owned();
-            let (tx, rx) = mpsc::sync_channel::<&'static str>(1);
+            let (tx, rx) = mpsc::sync_channel(1);
             if std::thread::Builder::new()
                 .name("Discord".into())
                 .spawn(move || {
                     let mut pipe = None;
                     let start = chrono::Utc::now().timestamp();
-                    for details in rx {
+                    for activity in rx {
                         if pipe.is_none() {
                             pipe = connect()
                                 .and_then(|mut stream| {
@@ -59,7 +116,7 @@ impl Presence {
                                 .ok();
                         }
                         if let Some(stream) = &mut pipe
-                            && publish(stream, details, start).is_err()
+                            && publish(stream, activity, start).is_err()
                         {
                             pipe = None;
                         }
@@ -72,15 +129,9 @@ impl Presence {
             }
             self.sender = Some(tx);
         }
-        let details = match &app.client {
-            Some(c) if c.playback().is_some() => "Watching a demo",
-            Some(c) if c.state() == State::Online => "Playing online",
-            Some(_) => "Connecting",
-            None if app.editor.is_some() => "Editing a map",
-            None => "Main menu",
-        };
         if let Some(tx) = &self.sender
-            && let Err(mpsc::TrySendError::Disconnected(_)) = tx.try_send(details)
+            && let Err(mpsc::TrySendError::Disconnected(_)) =
+                tx.try_send(current_activity(app, show_name))
         {
             self.sender = None;
         }
@@ -152,16 +203,15 @@ fn handshake(stream: &mut (impl Read + Write), id: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn publish(stream: &mut (impl Read + Write), details: &str, start: i64) -> io::Result<()> {
+fn publish(stream: &mut (impl Read + Write), mut activity: Value, start: i64) -> io::Result<()> {
     let nonce = uuid::Uuid::new_v4().to_string();
+    activity["timestamps"] = json!({"start":start});
     send(
         stream,
         1,
         &json!({
             "cmd":"SET_ACTIVITY","nonce":nonce,
-            "args":{"pid":std::process::id(),"activity":{
-                "details":details,"state":"Rivive Alpha","timestamps":{"start":start}
-            }}
+            "args":{"pid":std::process::id(),"activity":activity}
         }),
     )?;
     let response = reply(stream)?;
@@ -174,6 +224,44 @@ fn publish(stream: &mut (impl Read + Write), details: &str, start: i64) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_defaults_and_saved_preferences() {
+        let mut options = super::super::settings::Options::default();
+        assert_eq!(
+            (options.cl_discord_presence, options.cl_discord_show_name),
+            (1, 0)
+        );
+        options.load(&json!({"cl_discord_presence":0, "cl_discord_show_name":1}));
+        assert_eq!(
+            (options.cl_discord_presence, options.cl_discord_show_name),
+            (0, 1)
+        );
+    }
+
+    #[test]
+    fn map_badge_and_optional_name() {
+        let hidden = activity("Playing online", "Карта", None, "../private");
+        assert_eq!(hidden["details"], "Map: Карта");
+        assert_eq!(hidden["state"], "Playing online");
+        assert!(!hidden.to_string().contains("private"));
+        assert_eq!(hidden["assets"]["small_text"], "Skin: default");
+        let visible = activity("Playing online", "Tutorial", Some("Игрок"), "BlueKitty");
+        assert_eq!(visible["state"], "Player: Игрок");
+        assert!(
+            visible["assets"]["small_image"]
+                .as_str()
+                .unwrap()
+                .ends_with("/bluekitty.png")
+        );
+        for (skin, _) in super::super::assets::SKINS {
+            assert!(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("assets/discord/{skin}.png"))
+                    .is_file()
+            );
+        }
+    }
 
     #[test]
     fn bundled_id_and_overrides() {
@@ -202,14 +290,21 @@ mod tests {
             send(&mut server, 1, &json!({"evt":"READY"})).unwrap();
             let msg = reply(&mut server).unwrap();
             assert_eq!(msg["cmd"], "SET_ACTIVITY");
-            assert_eq!(
-                msg["args"]["activity"],
-                json!({"details":"Main menu","state":"Rivive Alpha","timestamps":{"start":1234}})
-            );
+            let sent = &msg["args"]["activity"];
+            assert_eq!(sent["details"], "Main menu");
+            assert_eq!(sent["state"], "Rivive Alpha");
+            assert_eq!(sent["timestamps"]["start"], 1234);
+            assert_eq!(sent["assets"]["large_image"], ICON);
+            assert_eq!(sent["assets"]["small_text"], "Skin: bluekitty");
             send(&mut server, 1, &json!({"nonce":msg["nonce"]})).unwrap();
         });
         handshake(&mut client, application_id(None, Some("")).unwrap()).unwrap();
-        publish(&mut client, "Main menu", 1234).unwrap();
+        publish(
+            &mut client,
+            activity("Main menu", "", None, "bluekitty"),
+            1234,
+        )
+        .unwrap();
         peer.join().unwrap();
         assert!(reply(&mut &[1, 0, 0, 0, 255, 255, 255, 255][..]).is_err());
     }

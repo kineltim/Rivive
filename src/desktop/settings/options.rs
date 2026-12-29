@@ -83,7 +83,8 @@ options! {
     cl_race_binds_set,0,3;
     cl_config_version,0,2_147_483_647;
     cl_streamer_mode,0,1;
-    cl_discord_presence,0,1;
+    cl_discord_presence,1,1;
+    cl_discord_show_name,0,1;
     cl_authed_player_color,5898211,16777215;
     cl_same_clan_color,5898211,16777215;
     cl_sub_tick_aiming,1,1;

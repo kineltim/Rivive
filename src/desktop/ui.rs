@@ -76,7 +76,7 @@ impl StartArt {
             })
             .collect::<Result<_>>()?;
         Ok(Self {
-            logo: c.png(include_bytes!("../../assets/gui_logo.png"))?,
+            logo: c.png(include_bytes!("../../assets/rivive-banner.png"))?,
             buttons,
         })
     }
@@ -303,7 +303,29 @@ impl Renderer {
             }
             return true;
         }
-        art(&self.start_art.logo, vec2(512., 133.8), vec2(432., 123.6));
+        // The banner GIF has 30 frames at 20 ms. Only the gear changes;
+        // the last atlas row holds the static lettering.
+        let frame = (c.start.elapsed().as_millis() / 20 % 30) as u32;
+        let gear = Rect::new(
+            (frame % 6 * 208) as f32,
+            (frame / 6 * 208) as f32,
+            208.,
+            208.,
+        );
+        let letters = Rect::new(0., 1040., 512., 208.);
+        for (dy, tint) in [(2., BLACK.with_alpha(0.55)), (0., WHITE)] {
+            for (src, x) in [(gear, -256.), (letters, 104.)] {
+                c.sprite(
+                    &self.start_art.logo,
+                    src,
+                    vec2(512. + x * 0.6, 133.8 + dy),
+                    vec2(src.w, src.h) * 0.6,
+                    0.,
+                    false,
+                    tint,
+                );
+            }
+        }
         let shortcut = |key| {
             app.keys.pressed(key)
                 && !app.keys.ctrl_pressed(key)

@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Rivive on Discord in 0.10.67|
+New profiles share activity by default, including the current map and a skin badge. To include your nickname, enable Show nickname in Discord under General. Streamer mode hides all activity.
+
 |Rivive on Discord in 0.10.66|
 Start the Discord desktop app and enable Discord Rich Presence in General settings or enter cl_discord_presence 1 in F1. Streamer mode hides your activity.
 

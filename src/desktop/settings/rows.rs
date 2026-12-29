@@ -31,6 +31,7 @@ pub(super) fn rows(a: &mut App, tab: i32, sub: usize) -> Vec<Row> {
                 cl_skip_start_menu,"Skip start menu","Сразу к списку серверов";
                 cl_streamer_mode,"Streamer mode (hide codes)","Режим стримера (скрывать коды)";
                 cl_discord_presence,"Discord Rich Presence","Статус игры в Discord";
+                cl_discord_show_name,"Show nickname in Discord","Показывать ник в Discord";
                 console_enable_colors,"Console text colors","Цвета текста консоли";
                 cl_show_start_menu_images,"Start menu images","Рисунки на кнопках главного меню";
                 cl_rotation_radius,"Menu camera radius","Радиус движения камеры меню",1,500;
