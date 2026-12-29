@@ -100,6 +100,32 @@ enum Mode {
     Copy,
 }
 
+// CGameClient::OnSnapInput uses a separate, zero-initialized m_HammerInput.
+// Count input opportunities, never render frames or elapsed wall time.
+pub(super) struct Hammer {
+    target: [i32; 2],
+    fire: i32,
+    remaining: u8,
+    sent: bool,
+}
+impl Hammer {
+    pub(super) fn sample(&mut self) -> Option<Input> {
+        if self.remaining != 0 {
+            self.remaining -= 1;
+            return None;
+        }
+        self.remaining = 24;
+        self.sent = true;
+        self.fire = ((self.fire + 1) | 1) & 63;
+        Some(Input {
+            target: self.target,
+            fire: self.fire,
+            wanted_weapon: 1,
+            ..Default::default()
+        })
+    }
+}
+
 pub(super) struct Dummy {
     pub client: Client,
     pub active: bool,
@@ -109,7 +135,7 @@ pub(super) struct Dummy {
     mode: Mode,
     hammer: bool,
     settings: Settings,
-    last_hit: Option<i32>,
+    hammer_fire: i32,
     restore_weapon: Option<i32>,
 }
 
@@ -129,7 +155,7 @@ impl Dummy {
             mode: Mode::Idle,
             hammer: false,
             settings: Settings::default(),
-            last_hit: None,
+            hammer_fire: 0,
             restore_weapon: None,
         }
     }
@@ -176,19 +202,24 @@ impl Dummy {
     pub(super) fn reset_after_transition(&mut self) {
         self.other = Controls::default();
         self.active = false;
-        self.last_hit = None;
+        self.hammer_fire = 0;
         self.restore_weapon = None;
         self.mode = Mode::Idle;
         self.hammer = false;
     }
 
     fn stop_hammer(&mut self) {
+        if let Some(hammer) = self.other.hammer.take()
+            && hammer.sent
+        {
+            self.hammer_fire = hammer.fire;
+            self.other.input.fire = (hammer.fire + 1) & 62;
+        }
         if let Some(weapon) = self.restore_weapon.take()
             && self.settings.restore != 0
         {
             self.other.select_weapon(weapon);
         }
-        self.last_hit = None;
     }
 
     fn swap(&mut self, current: &mut Controls, keys: &mut Keys) {
@@ -256,6 +287,7 @@ impl Dummy {
             if self.mode == Mode::Held {
                 self.mode = Mode::Idle;
             }
+            self.stop_hammer();
             self.other.latched = Holds::default();
             self.other.release();
             return;
@@ -273,26 +305,11 @@ impl Dummy {
                 .snapshot()
                 .is_none_or(|s| s.spectating() || s.spectator_view().is_some())
         {
+            self.stop_hammer();
             self.other.release();
             return;
         }
-        if self.hammer {
-            if self.mode == Mode::Copy {
-                if frame {
-                    self.other.copy_motion(keys, self.settings);
-                    if keys.hit(Action::Hook) {
-                        self.other.action_target = keys.sampled_target(None);
-                    }
-                }
-                self.other.input.target = self
-                    .other
-                    .action_target
-                    .unwrap_or_else(|| keys.target())
-                    .round()
-                    .as_ivec2()
-                    .to_array();
-            }
-        } else {
+        if !self.hammer {
             match self.mode {
                 Mode::Idle if self.settings.control != 0 => {
                     self.other.input.direction = 0;
@@ -319,53 +336,27 @@ impl Dummy {
             .zip(other.snapshot().and_then(|s| s.local_id()));
         let Some((a, b)) = pair.and_then(|(a, b)| {
             active
-                .character_position(a)
+                .render_pose(a, Instant::now())
+                .map(|pose| pose.position)
                 .zip(active.character_position(b))
         }) else {
+            self.stop_hammer();
             self.other.release();
             return;
         };
         let Some(weapon) = weapon_in_hand(other) else {
+            self.stop_hammer();
             return;
         };
         self.restore_weapon.get_or_insert(weapon);
-        let tick = other.last_input_tick().unwrap_or_default();
-        if weapon != 1 {
-            self.other.select_weapon(1);
-            self.other.input.set_fire(false);
-            return;
-        }
-        // DDNet keeps fire held between presses. A partner's hammer can
-        // thaw us on any tick, allowing an immediate return hit.
-        if self
-            .last_hit
-            .is_none_or(|last| tick.saturating_sub(last) >= 25)
-        {
-            self.last_hit = Some(tick);
-            self.other.input.set_fire(false);
-            self.other.input.set_fire(true);
-        }
-        // A single packet has one aim for both actions. Keep a new hook
-        // queued through the strike packet, including a tap between frames.
-        let strike = self.last_hit == Some(tick);
-        if self.mode == Mode::Copy
-            && strike
-            && self.other.input.hook
-            && !self.other.hook_button.sent
-        {
-            self.other.hook_button.press = true;
-            self.other.input.hook = false;
-        }
-        // A held hammer can also hit on thaw without a new fire edge.
-        if self.mode != Mode::Copy
-            || strike
-            || (!self.other.input.hook
-                && other
-                    .predicted_freeze()
-                    .is_some_and(|(_, end, now)| end > now))
-        {
-            self.other.input.target = [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])];
-        }
+        self.other.release();
+        let hammer = self.other.hammer.get_or_insert(Hammer {
+            target: [0; 2],
+            fire: self.hammer_fire,
+            remaining: 0,
+            sent: false,
+        });
+        hammer.target = [(a[0] - b[0] as f32) as i32, (a[1] - b[1] as f32) as i32];
     }
 }
 
@@ -407,6 +398,7 @@ impl App {
     pub(super) fn dummy_reset(&mut self) {
         self.dummy_settings.release();
         if let Some(d) = &mut self.dummy {
+            d.stop_hammer();
             d.other.latched = Holds::default();
             d.other.release();
             if matches!(d.mode, Mode::Held) {
@@ -672,6 +664,7 @@ impl App {
         }
         d.settings = self.dummy_settings;
         if self.editor.is_some() {
+            d.stop_hammer();
             d.other.latched = Holds::default();
             d.other.release();
         } else {
@@ -703,7 +696,7 @@ impl App {
             self.dummy_settings.release();
             self.controls = Controls::default();
             d.other = Controls::default();
-            d.last_hit = None;
+            d.hammer_fire = 0;
             d.restore_weapon = None;
             if matches!(d.mode, Mode::Held) {
                 d.mode = Mode::Idle;
@@ -1575,12 +1568,13 @@ mod tests {
             {
                 assert!(main.predicted_freeze().is_some_and(|(_, end, t)| end > t));
                 d.hammer = true;
-                launch = Some(main.last_input_tick().unwrap() + 6);
+                // Only the controlled socket sends every tick during hammer.
+                launch = Some(d.client.last_input_tick().unwrap() + 6);
             }
             if let Some(t) = launch {
                 controls
                     .input
-                    .set_fire(main.last_input_tick().unwrap() >= t);
+                    .set_fire(d.client.last_input_tick().unwrap() >= t);
             }
             d.prepare(&main, &controls, &keys, true);
             d.other.send(&mut main)?;
@@ -1618,6 +1612,28 @@ mod tests {
         check_hammer(true)
     }
 
+    #[test]
+    fn hammer_packets_match_ddnet_snap_input() {
+        let mut hammer = Hammer {
+            target: [3, -40],
+            fire: 0,
+            remaining: 0,
+            sent: false,
+        };
+        for i in 0..850 {
+            let packet = hammer.sample();
+            assert_eq!(packet.is_some(), i % 25 == 0);
+            if let Some(input) = packet {
+                assert_eq!(input.target, [3, -40]);
+                assert_eq!((input.direction, input.jump, input.hook), (0, false, false));
+                assert_eq!(
+                    (input.wanted_weapon, input.fire),
+                    (1, (1 + 2 * (i / 25)) & 63)
+                );
+            }
+        }
+    }
+
     fn check_hammer(copy: bool) -> Result<()> {
         let (_server, addr) = crate::test_server::start()?;
         let mut main = Client::connect(
@@ -1647,8 +1663,8 @@ mod tests {
             keys.press(KeyCode::Space, false, None);
         }
         let mut launched = false;
-        let mut aimed = false;
-        let mut moved = false;
+        let mut packets = Vec::new();
+        let mut last_attack = 0;
         let mut hits = Vec::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(6) {
@@ -1661,20 +1677,22 @@ mod tests {
                 launched = true;
             }
             d.prepare(&main, &controls, &keys, true);
-            if launched && keys.hit(Action::Hook) {
-                ensure!(!d.other.input.hook && d.other.input.fire & 1 == 1);
-            }
-            if launched && d.other.input.hook && !d.other.hook_button.sent {
+            if copy && d.hammer && launched {
                 ensure!(
-                    d.other.input.target == [0, -100],
-                    "hook aimed at {:?}",
-                    d.other.input.target
+                    d.other.input.direction == 0 && !d.other.input.jump && !d.other.input.hook,
+                    "DDNet hammer packet must have no copy moves: dir={} jump={} hook={}",
+                    d.other.input.direction,
+                    d.other.input.jump,
+                    d.other.input.hook
                 );
-                aimed = true;
             }
             keys.finish();
             controls.send(&mut main)?;
-            d.other.send(&mut d.client)?;
+            let prev = d.client.last_input_tick();
+            d.other.send_input(&mut d.client, Some(&main))?;
+            if d.other.hammer.is_some() && prev != d.client.last_input_tick() {
+                packets.push(d.client.last_input_tick().unwrap());
+            }
             sleep(Duration::from_millis(2));
             let Some(ch) = d
                 .client
@@ -1683,30 +1701,36 @@ mod tests {
             else {
                 continue;
             };
-            if copy && d.hammer {
-                moved |= ch[6] == 1 && ch[7] & 1 != 0 && ch[9] > 0 && ch[14] < -250;
+            if copy && d.hammer && launched {
+                ensure!(ch[6] == 0 && ch[9] <= 0, "copied movement during hammer");
             }
             if !d.hammer {
                 if ch[19] == 1 {
                     if copy {
                         ensure!(
-                            aimed && moved && d.other.input.direction == 1 && d.other.input.hook
+                            launched
+                                && d.other.input.direction == 1
+                                && d.other.input.hook
+                                && d.other.input.target == [100, 0]
                         );
                         ensure!(d.other.input.fire & 1 == 0);
                     }
-                    println!("Dummy hammer attacks at ticks {hits:?}, pistol restored");
+                    println!("Dummy hammer packets {packets:?}, attacks {hits:?}, pistol restored");
+                    ensure!(packets.len() >= 2 && packets.windows(2).all(|p| p[1] - p[0] >= 25));
                     d.swap(&mut controls, &mut keys);
                     assert!(d.active);
                     assert_eq!(controls.input.fire & 1, 0);
                     assert_eq!(d.other.input.fire, 0);
                     return Ok(());
                 }
-            } else if ch[21] > 0 && hits.last() != Some(&ch[21]) {
-                ensure!(
-                    ch[19] == 0,
-                    "fired weapon {} before hammer was ready",
-                    ch[19]
-                );
+            } else if ch[21] > last_attack {
+                last_attack = ch[21];
+                // OnDirectInput can fire the previous weapon on the first
+                // packet: DDNet requests hammer and fire together.
+                ensure!(ch[19] == 0 || (ch[19] == 1 && packets.len() == 1 && hits.is_empty()));
+                if ch[19] != 0 {
+                    continue;
+                }
                 hits.push(ch[21]);
                 if hits.len() == 2 {
                     ensure!(hits[1] - hits[0] >= 20, "hammer repeated too soon");

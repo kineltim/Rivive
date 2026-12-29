@@ -98,6 +98,7 @@ impl TickButton {
 
 #[derive(Default)]
 struct Controls {
+    hammer: Option<dummy::Hammer>,
     hook_button: TickButton,
     jump_button: TickButton,
     input: Input,
@@ -426,6 +427,10 @@ impl Controls {
         self.send_input(c, None)
     }
     fn send_input(&mut self, c: &mut Client, main: Option<&Client>) -> Result<()> {
+        if let Some(hammer) = &mut self.hammer {
+            self.displayed_move = (0, false);
+            return c.update_hammer(main, || hammer.sample());
+        }
         // Free view resets movement each frame. Keep the previous hook across
         // network-only ticks too, until a release in gameplay consumes it.
         if c.paused_hook_held() {

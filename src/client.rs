@@ -208,8 +208,8 @@ impl Input {
             self.fire = (self.fire + 1) & 63;
         }
     }
-    fn pack(&self, ack: i32, tick: i32) -> Message {
-        let [x, y] = if self.target == [0, 0] {
+    fn pack(&self, ack: i32, tick: i32, hammer: bool) -> Message {
+        let [x, y] = if !hammer && self.target == [0, 0] {
             [0, -1]
         } else {
             self.target
@@ -224,8 +224,13 @@ impl Input {
             self.jump.into(),
             self.fire & 63,
             self.hook.into(),
-            if self.chatting { 4 } else { 1 }
-                | if self.scoreboard { 8 } else { 0 }
+            if hammer {
+                0
+            } else if self.chatting {
+                4
+            } else {
+                1
+            } | if self.scoreboard { 8 } else { 0 }
                 | if self.spec_cam { 32 } else { 0 }
                 | if self.show_hook { 16 } else { 0 },
             self.wanted_weapon.clamp(0, 6),
@@ -1047,20 +1052,43 @@ impl Client {
         self.net.send(Message::game(22), true)
     }
     pub fn update(&mut self, input: &Input) -> Result<()> {
-        self.update_input(input, None)
-            .inspect_err(|_| self.forget_rcon_login())
+        self.update_scheduled(None, false, || Some(*input))
     }
     /// Update the dummy after its primary, sharing only the input timeline.
     /// Acknowledgements, transport and input histories stay independent.
     pub fn update_dummy(&mut self, input: &Input, main: &Client) -> Result<()> {
-        ensure!(
-            self.is_dummy && !main.is_dummy && self.connection_id == main.connection_id,
-            "mismatched dummy connection"
-        );
-        self.update_input(input, Some(main))
+        self.update_scheduled(Some(main), false, || Some(*input))
+    }
+    /// Sample only when a new predicted tick is due. Returning None keeps
+    /// the transport and clock running without sending or recording input.
+    pub fn update_hammer(
+        &mut self,
+        main: Option<&Client>,
+        sample: impl FnOnce() -> Option<Input>,
+    ) -> Result<()> {
+        self.update_scheduled(main, true, sample)
+    }
+    fn update_scheduled(
+        &mut self,
+        main: Option<&Client>,
+        hammer: bool,
+        sample: impl FnOnce() -> Option<Input>,
+    ) -> Result<()> {
+        if let Some(main) = main {
+            ensure!(
+                self.is_dummy && !main.is_dummy && self.connection_id == main.connection_id,
+                "mismatched dummy connection"
+            );
+        }
+        self.update_input(sample, main, hammer)
             .inspect_err(|_| self.forget_rcon_login())
     }
-    fn update_input(&mut self, input: &Input, main: Option<&Client>) -> Result<()> {
+    fn update_input(
+        &mut self,
+        sample: impl FnOnce() -> Option<Input>,
+        main: Option<&Client>,
+        hammer: bool,
+    ) -> Result<()> {
         if let Some(playback) = &mut self.playback {
             playback.demo.poll_recording(Instant::now())?;
             return self.advance_demo(false);
@@ -1181,9 +1209,10 @@ impl Client {
             } else {
                 self.predicted_time.advance(now, frame, limit)
             };
-            if let Some(tick) = next {
+            if let Some(tick) = next
+                && let Some(mut wire) = sample()
+            {
                 self.prediction.take();
-                let mut wire = *input;
                 // DDNet ignores releases while typing. Predict the same held
                 // hook on every tick, including ticks between rendered frames.
                 if wire.chatting
@@ -1196,7 +1225,7 @@ impl Client {
                     self.inputs.pop_front();
                 }
                 wire.show_hook &= self.any_player_flag;
-                self.net.send(wire.pack(self.ack, tick), false)?;
+                self.net.send(wire.pack(self.ack, tick, hammer), false)?;
             }
         }
         Ok(())
@@ -2051,6 +2080,21 @@ mod tests {
         }
     }
     #[test]
+    fn hammer_wire_has_no_player_flags_or_copied_controls() {
+        let packed = Input {
+            target: [3, -40],
+            fire: 1,
+            wanted_weapon: 1,
+            ..Default::default()
+        }
+        .pack(-1, 37, true);
+        let mut r = Reader(&packed.0);
+        for value in [33, -1, 37, 40, 0, 3, -40, 0, 1, 0, 0, 1, 0, 0] {
+            assert_eq!(r.int().unwrap(), value);
+        }
+        assert!(r.0.is_empty());
+    }
+    #[test]
     fn fire_counter_and_layout() {
         let mut input = Input {
             scoreboard: true,
@@ -2059,7 +2103,7 @@ mod tests {
         input.set_fire(true);
         input.set_fire(true);
         input.set_fire(false);
-        let packed = input.pack(-1, 37);
+        let packed = input.pack(-1, 37, false);
         let mut r = Reader(&packed.0);
         for value in [33, -1, 37, 40, 0, 0, -1, 0, 2, 0, 9, 0, 0, 0] {
             assert_eq!(r.int().unwrap(), value);
