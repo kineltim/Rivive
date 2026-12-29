@@ -1047,7 +1047,8 @@ impl Renderer {
         if opt.cl_showhud_dummy_actions != 0
             && let Some(d) = &app.dummy
         {
-            if !app.exporting {
+            if !app.exporting && !app.controls.input.scoreboard && !scoreboard::automatic(app, c, s)
+            {
                 let name = local.map_or_else(String::new, |id| s.name(id));
                 let label = d.status(app, &fit(canvas, &name, 98., 14));
                 right(&fit(canvas, &label, w * 0.40, 14), top + 60., 14, WHITE);

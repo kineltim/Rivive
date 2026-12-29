@@ -12,13 +12,50 @@ const RIVIVE_APP_ID: &str = "1587384492136333465";
 const ICON: &str =
     "https://cdn.discordapp.com/app-icons/1587384492136333465/a8ae00652132f73a6aec77d22ca24395.png";
 
-fn activity(mode: &str, map: &str, nickname: Option<&str>, skin: &str) -> Value {
-    // Discord fetches images remotely. Never expose a local file or an
-    // arbitrary skin name from the server in the URL.
-    let badge = super::assets::SKINS
+fn badge_url(skin: &str, colors: Option<[i32; 2]>) -> (&str, String) {
+    let skin = if super::skin::online::valid(skin) {
+        skin
+    } else {
+        "default"
+    };
+    let bundled = super::assets::SKINS
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(skin))
-        .map_or("default", |(name, _)| *name);
+        .map(|(name, _)| *name);
+    if let Some(name) = bundled
+        && colors.is_none()
+    {
+        return (
+            name,
+            format!(
+                "https://raw.githubusercontent.com/kineltim/Rivive/main/assets/discord/{name}.png"
+            ),
+        );
+    }
+    // Discord fetches a rendered tee, not the sprite sheet. Keep the host
+    // fixed and encode the entire skin name as one path component.
+    let name = bundled.unwrap_or(skin);
+    let mut url = url::Url::parse("https://skinapi.ddfight.net/render").unwrap();
+    {
+        let mut path = url.path_segments_mut().unwrap();
+        path.push(name);
+        if let Some([body, feet]) = colors {
+            path.push(&(body & 0xffffff).to_string())
+                .push(&(feet & 0xffffff).to_string());
+        }
+        path.push("");
+    }
+    (name, url.into())
+}
+
+fn activity(
+    mode: &str,
+    map: &str,
+    nickname: Option<&str>,
+    skin: &str,
+    colors: Option<[i32; 2]>,
+) -> Value {
+    let (badge, image) = badge_url(skin, colors);
     let (details, state) = if map.is_empty() {
         (mode.to_owned(), "Rivive Alpha")
     } else {
@@ -32,14 +69,28 @@ fn activity(mode: &str, map: &str, nickname: Option<&str>, skin: &str) -> Value 
         "assets": {
             "large_image": ICON,
             "large_text": "Rivive Alpha",
-            "small_image": format!("https://raw.githubusercontent.com/kineltim/Rivive/main/assets/discord/{badge}.png"),
+            "small_image": image,
             "small_text": format!("Skin: {badge}")
         }
     })
 }
 
 fn current_activity(app: &App, show_name: bool) -> Value {
-    let mut skin = app.config.skin.clone();
+    // A legacy skin without a six-part equivalent travels as "default" on
+    // 0.7. Preserve the active profile's original name and packed colors.
+    let (mut skin, mut colors, native) = if app.dummy.as_ref().is_some_and(|d| d.active) {
+        (
+            app.config.dummy_skin.clone(),
+            app.config.dummy_colors.packed(),
+            app.config.dummy_skin7.is_some(),
+        )
+    } else {
+        (
+            app.config.skin.clone(),
+            app.config.colors.packed(),
+            app.config.skin7.is_some(),
+        )
+    };
     let mut name = app.config.name.clone();
     let mut map = "";
     let mode = match &app.client {
@@ -53,7 +104,10 @@ fn current_activity(app: &App, show_name: bool) -> Value {
                 && let Some(id) = s.local_id()
             {
                 name = s.name(id);
-                skin = s.skin(id);
+                if native && s.skin7(id).is_some() {
+                    skin = s.skin(id);
+                    colors = s.colors(id);
+                }
             }
             "Playing online"
         }
@@ -61,7 +115,7 @@ fn current_activity(app: &App, show_name: bool) -> Value {
         None if app.editor.is_some() => "Editing a map",
         None => "Main menu",
     };
-    activity(mode, map, show_name.then_some(&name), &skin)
+    activity(mode, map, show_name.then_some(&name), &skin, colors)
 }
 
 fn application_id<'a>(runtime: Option<&'a str>, build: Option<&'a str>) -> Option<&'a str> {
@@ -240,13 +294,37 @@ mod tests {
     }
 
     #[test]
+    fn community_skin_is_not_replaced_by_default() {
+        let value = activity("Playing online", "dm1", None, "10Fox", None);
+        assert_eq!(value["assets"]["small_text"], "Skin: 10Fox");
+        assert_eq!(
+            value["assets"]["small_image"],
+            "https://skinapi.ddfight.net/render/10Fox/"
+        );
+        assert_eq!(
+            badge_url("default", Some([65280, 123456])).1,
+            "https://skinapi.ddfight.net/render/default/65280/123456/"
+        );
+        assert_eq!(
+            badge_url("Fox #1%", None).1,
+            "https://skinapi.ddfight.net/render/Fox%20%231%25/"
+        );
+    }
+
+    #[test]
     fn map_badge_and_optional_name() {
-        let hidden = activity("Playing online", "Карта", None, "../private");
+        let hidden = activity("Playing online", "Карта", None, "../private", None);
         assert_eq!(hidden["details"], "Map: Карта");
         assert_eq!(hidden["state"], "Playing online");
         assert!(!hidden.to_string().contains("private"));
         assert_eq!(hidden["assets"]["small_text"], "Skin: default");
-        let visible = activity("Playing online", "Tutorial", Some("Игрок"), "BlueKitty");
+        let visible = activity(
+            "Playing online",
+            "Tutorial",
+            Some("Игрок"),
+            "BlueKitty",
+            None,
+        );
         assert_eq!(visible["state"], "Player: Игрок");
         assert!(
             visible["assets"]["small_image"]
@@ -301,7 +379,7 @@ mod tests {
         handshake(&mut client, application_id(None, Some("")).unwrap()).unwrap();
         publish(
             &mut client,
-            activity("Main menu", "", None, "bluekitty"),
+            activity("Main menu", "", None, "bluekitty", None),
             1234,
         )
         .unwrap();

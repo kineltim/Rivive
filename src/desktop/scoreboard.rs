@@ -2,13 +2,12 @@
 //! never enters the gameplay button queue, including on the dummy socket.
 use super::{
     pause::PlayerAction,
-    ui::{MINT, MUTED, center, fit, text},
+    ui::{MINT, MUTED, center, fit},
     *,
 };
 use rivive::snapshot::{CHARACTER, Snapshot, format_race_time as score_time};
 use winit::event::MouseButton;
 
-const ROWS: usize = 16;
 const OPS: [PlayerAction; 3] = [
     PlayerAction::Friend,
     PlayerAction::MuteChat,
@@ -64,10 +63,139 @@ pub(super) fn rows(s: &Snapshot) -> Vec<(i32, &[i32], Option<i64>)> {
     });
     list
 }
+
+// Keep the small HUD score ranking independent of the team ordering in Tab.
+fn board_rows<'a>(c: &Client, s: &'a Snapshot) -> Vec<(i32, &'a [i32], Option<i64>)> {
+    let mut list = rows(s);
+    let teams = !s.time_score() && s.round_info().is_some_and(|g| g.teams);
+    list.sort_by_key(|&(id, p, _)| {
+        let spectator = p[2] < 0;
+        (
+            spectator,
+            if teams { p[2] } else { 0 },
+            if spectator {
+                0
+            } else {
+                c.race_team(id).unwrap_or(0)
+            },
+        )
+    });
+    list
+}
+
+struct Column {
+    first: usize,
+    left: f32,
+    width: f32,
+    height: f32,
+    spacing: f32,
+    tee: f32,
+    font: u16,
+}
+
+struct Fields {
+    score: f32,
+    tee: f32,
+    name: f32,
+    clan: f32,
+    clan_width: f32,
+    flag: f32,
+    flag_width: f32,
+    ping: f32,
+}
+
+impl Column {
+    fn new(left: f32, width: f32, first: usize, count: usize) -> Self {
+        // DDNet RenderScoreboard uses a virtual height of 600; ours is 720.
+        let (height, spacing, tee, font) = match count {
+            0..=8 => (36., 9.6, 0.5, 15),
+            9..=12 => (30., 3., 0.45, 15),
+            13..=16 => (24., 0., 0.4, 15),
+            17..=24 => (16.2, 0., 0.3, 12),
+            25..=32 => (12., 0., 0.2, 10),
+            33..=48 if width < 420. => (9., 0., 0.125, 8),
+            _ => (6., 0., 0.1, 6),
+        };
+        Self {
+            first,
+            left,
+            width,
+            height,
+            spacing,
+            tee,
+            font,
+        }
+    }
+
+    fn row(&self, index: usize) -> Rect {
+        Rect::new(
+            self.left,
+            152.4 + (index - self.first) as f32 * (self.height + self.spacing),
+            self.width,
+            self.height,
+        )
+    }
+
+    fn fields(&self, t: &Canvas, timed: bool) -> Fields {
+        let score =
+            self.left + 12. + t.width(if timed { "00:00:00" } else { "99999" }, self.font.max(9));
+        let tee = score + 12.;
+        let name = tee + 72. * self.tee;
+        let ping = self.left + self.width - 12.;
+        let flag_width = 2. * (self.height - self.spacing - 6. * self.tee);
+        let flag_left = ping - 33. - flag_width;
+        let middle = (flag_left - name - 6.).max(0.);
+        let desired = if self.width < 420. { 108. } else { 180. } - 72. * self.tee;
+        let name_width = if desired > middle {
+            middle * 0.7
+        } else {
+            desired
+        };
+        Fields {
+            score,
+            tee,
+            name,
+            clan: name + name_width + 3.,
+            clan_width: middle - name_width,
+            flag: flag_left + flag_width / 2.,
+            flag_width,
+            ping,
+        }
+    }
+}
+
+fn team_color(team: i32) -> Color {
+    skin::hsl(((team - 1) as f32 * (137.50776 / 360.)).fract(), 1., 0.5).with_alpha(0.5)
+}
+
+fn team_limits(c: &Client, s: &Snapshot) -> (i32, i32) {
+    let ex = s
+        .extended(rivive::snapshot::GAME_INFO_EX)
+        .next()
+        .map(|(_, data)| data)
+        .filter(|data| data.get(1).is_some_and(|v| *v >= 12))
+        .unwrap_or_default();
+    let max = ex
+        .get(4)
+        .copied()
+        .filter(|n| (1..=128).contains(n))
+        .unwrap_or_else(|| {
+            c.map
+                .as_ref()
+                .map_or(128, |map| i32::from(map.team_settings.maximum))
+        });
+    let super_team = ex
+        .get(5)
+        .copied()
+        .filter(|n| (2..=129).contains(n))
+        .unwrap_or(65)
+        - 1;
+    (max, super_team)
+}
+
 #[derive(Clone, Copy)]
 struct Layout {
     players: usize,
-    compact: bool,
     red: Option<usize>,
     goals: bool,
 }
@@ -78,7 +206,6 @@ impl Layout {
         let red = (!s.time_score() && round.is_some_and(|g| g.teams)).then(|| s.team_sizes()[0]);
         Self {
             players,
-            compact: players <= 64 && red.is_none_or(|n| n.max(players - n) <= 32),
             red,
             goals: round.is_some_and(|g| {
                 g.score_limit > 0 || g.time_limit > 0 || g.round > 0 && g.rounds > 0
@@ -88,85 +215,84 @@ impl Layout {
     fn spectator_capacity(self) -> usize {
         if self.goals { 12 } else { 24 }
     }
-    fn column(self, col: usize) -> (f32, f32, usize) {
-        if let Some(red) = self.red {
-            (
-                62. + 455. * col as f32,
-                445.,
-                if col == 0 { red } else { self.players - red },
-            )
-        } else if self.players <= 16 {
-            (281., 462., self.players)
-        } else {
-            (62. + 450. * col as f32, 450., self.capacity())
-        }
-    }
-    fn row_size(count: usize) -> (f32, f32) {
-        match count {
-            0..=8 => (36., 45.6),
-            9..=12 => (30., 33.),
-            13..=16 => (24., 24.),
-            17..=24 => (16.2, 16.2),
-            _ => (12., 12.),
-        }
-    }
     fn capacity(self) -> usize {
-        if !self.compact {
-            return ROWS;
-        }
         match self.players {
             0..=16 => 16,
             17..=24 => 12,
             25..=32 => 16,
             33..=48 => 24,
-            _ => 32,
+            49..=64 => 32,
+            _ => 43,
         }
     }
-    fn row(self, i: usize) -> Rect {
-        if !self.compact {
-            return Rect::new(115., 144. + i as f32 * 27., 794., 26.);
-        }
-        if i >= self.players {
-            let j = i - self.players;
-            return Rect::new(
-                287. + (j % 4) as f32 * 113.,
-                582. + if self.goals { 36. } else { 0. } + (j / 4) as f32 * 16.,
-                113.,
-                16.,
-            );
-        }
-        let (col, index) = if let Some(red) = self.red {
-            if i < red { (0, i) } else { (1, i - red) }
+    fn columns(self) -> Vec<Column> {
+        let mut cols = Vec::with_capacity(3);
+        if let Some(red) = self.red {
+            for (side, count) in [red, self.players - red].into_iter().enumerate() {
+                let left = 62. + 455. * side as f32;
+                let first = if side == 0 { 0 } else { red };
+                if count <= 64 {
+                    cols.push(Column::new(left, 445., first, count));
+                } else {
+                    for i in 0..2 {
+                        cols.push(Column::new(
+                            left + 224. * i as f32,
+                            221.,
+                            first + i * 64,
+                            64,
+                        ));
+                    }
+                }
+            }
+        } else if self.players <= 16 {
+            cols.push(Column::new(281., 462., 0, self.players));
         } else {
-            (i / self.capacity(), i % self.capacity())
-        };
-        let (x, w, n) = self.column(col);
-        let (height, step) = Self::row_size(n);
-        Rect::new(x, 152.4 + step * index as f32, w, height)
+            let n = if self.players <= 64 { 2 } else { 3 };
+            let w = 900. / n as f32;
+            for i in 0..n {
+                cols.push(Column::new(
+                    62. + w * i as f32,
+                    w,
+                    i * self.capacity(),
+                    self.capacity(),
+                ));
+            }
+        }
+        cols
     }
     fn pages(self, total: usize) -> usize {
-        if self.compact {
-            total
-                .saturating_sub(self.players)
-                .div_ceil(self.spectator_capacity())
-                .max(1)
-        } else {
-            total.div_ceil(ROWS).max(1)
-        }
+        total
+            .saturating_sub(self.players)
+            .div_ceil(self.spectator_capacity())
+            .max(1)
     }
     fn visible(self, total: usize, page: usize) -> impl Iterator<Item = (usize, Rect)> {
-        let (fixed, size) = if self.compact {
-            (self.players, self.spectator_capacity())
-        } else {
-            (0, ROWS)
-        };
-        let first = fixed + size * page.min(self.pages(total) - 1);
-        (0..fixed)
-            .chain(first..(first + size).min(total))
-            .enumerate()
-            .map(move |(slot, index)| (index, self.row(slot)))
+        let cols = self.columns();
+        let size = self.spectator_capacity();
+        let first = self.players + size * page.min(self.pages(total) - 1);
+        (0..self.players)
+            .map(move |i| {
+                let col = cols.iter().rev().find(|c| c.first <= i).unwrap();
+                (i, col.row(i))
+            })
+            .chain(
+                (first..(first + size).min(total))
+                    .enumerate()
+                    .map(move |(j, i)| {
+                        (
+                            i,
+                            Rect::new(
+                                287. + (j % 4) as f32 * 113.,
+                                582. + if self.goals { 36. } else { 0. } + (j / 4) as f32 * 16.,
+                                113.,
+                                16.,
+                            ),
+                        )
+                    }),
+            )
     }
 }
+
 struct Popup {
     id: i32,
     name: String,
@@ -369,7 +495,7 @@ impl App {
             }
         }
         if click.is_some() {
-            let list = rows(s);
+            let list = board_rows(self.active_client(), s);
             let layout = Layout::new(s);
             self.keys.board.popup = layout
                 .visible(list.len(), self.controls.page)
@@ -455,191 +581,208 @@ impl Renderer {
         let carriers = s.flag_carriers();
         let followed = a.controls.observed_id(c, s).or(s.local_id());
         let own_clan = s.local_id().map(|id| s.clan(id)).unwrap_or_default();
-        let list = rows(s);
+        let list = board_rows(c, s);
         let layout = Layout::new(s);
         let pages = layout.pages(list.len());
         let page = a.controls.page.min(pages - 1);
-        let title = if let Some(info) = &c.server_info {
-            format!(
-                "{}     ·     {}     ·     {}",
-                info.game_type, info.map, info.name
-            )
-        } else {
-            c.map_name.clone()
-        };
-        if layout.compact {
-            let wide = teams || layout.players > 16;
-            let x = if wide { 62. } else { 281. };
-            let w = if wide { 900. } else { 462. };
-            if !teams {
-                t.rounded(Rect::new(x, 90., w, 462.), 9., BLACK.with_alpha(0.5));
-                t.outlined(&fit(t, &c.map_name, w - 30., 24), x + 15., 117., 24, WHITE);
-            }
-            let scores = s.get(7, 0).unwrap_or_default();
-            for col in 0..=usize::from(wide) {
-                let (left, width, count) = layout.column(col);
-                let right = left + width;
-                if teams {
-                    let tint = Color::from_hex(if col == 0 { 0xf92b2b } else { 0x2b75f9 });
-                    let team = team_name(
-                        s,
-                        col as i32,
-                        if col == 0 {
-                            tr("Red team", "Красная команда")
-                        } else {
-                            tr("Blue team", "Синяя команда")
-                        },
-                    );
-                    t.rounded(Rect::new(left, 90., width, 36.), 9., tint.with_alpha(0.5));
-                    t.rounded(
-                        Rect::new(left, 126., width, 426.),
-                        9.,
-                        BLACK.with_alpha(0.5),
-                    );
-                    let team = fit(t, &team, width - 100., 24);
-                    let title_x = if col == 0 {
-                        left + 14.
-                    } else {
-                        right - 14. - t.width(&team, 24)
-                    };
-                    t.outlined(&team, title_x, 117., 24, WHITE);
-                    if let Some(value) = scores.get(col) {
-                        let value = value.to_string();
-                        let score_x = if col == 0 {
-                            right - 14. - t.width(&value, 24)
-                        } else {
-                            left + 14.
-                        };
-                        t.outlined(&value, score_x, 117., 24, WHITE);
-                    }
-                }
-                let time = if timed {
-                    tr("Time", "Время")
-                } else {
-                    tr("Score", "Счёт")
-                };
-                let ping = tr("Ping", "Пинг");
-                let clan = tr("Clan", "Клан");
-                let score_end = if timed { 78. } else { 58. };
-                let name_x = left + score_end + 13. + Layout::row_size(count).0;
-                for (x, label) in [
-                    (left + score_end - t.width(time, 13), time),
-                    (name_x, tr("Name", "Имя")),
-                    (right - 142. - t.width(clan, 13) / 2., clan),
-                    (right - 14. - t.width(ping, 13), ping),
-                ] {
-                    t.outlined(label, x, 143., 13, WHITE);
-                }
-            }
-            if teams
-                && s.game_over()
-                && let &[red, blue, ..] = scores
-            {
-                let title = if red == blue {
-                    tr("Draw!", "Ничья!").to_owned()
-                } else {
-                    let team = if red > blue {
-                        team_name(s, 0, tr("Red team", "Красная команда"))
-                    } else {
-                        team_name(s, 1, tr("Blue team", "Синяя команда"))
-                    };
-                    if a.locale.is_russian() {
-                        format!("Победа: {team}!")
-                    } else {
-                        format!("{team} wins!")
-                    }
-                };
-                center(t, &fit(t, &title, 885., 36), 512., 76., 36, WHITE);
-            }
-            let offset = if layout.goals { 36. } else { 0. };
-            t.rounded(
-                Rect::new(281., 558. + offset, 462., 120. - offset),
-                9.,
-                BLACK.with_alpha(0.5),
-            );
-            t.outlined(
-                tr("Spectators", "Наблюдатели"),
-                289.,
-                576. + offset,
-                13,
-                WHITE,
-            );
-        } else {
-            t.rounded(Rect::new(104., 58., 816., 40.), 9., BLACK.with_alpha(0.7));
-            if teams && let Some(&[red, blue, ..]) = s.get(7, 0) {
-                let red_name = team_name(s, 0, tr("Red", "Красные"));
-                let blue_name = team_name(s, 1, tr("Blue", "Синие"));
-                let [nr, nb] = s.team_sizes();
-                let result = if s.game_over() {
-                    match red.cmp(&blue) {
-                        std::cmp::Ordering::Equal => tr("Draw!", "Ничья!").to_owned(),
-                        order => {
-                            let winner = if order.is_gt() { &red_name } else { &blue_name };
-                            if a.locale.is_russian() {
-                                format!("Победа — {winner}!")
-                            } else {
-                                format!("{winner} wins!")
-                            }
-                        }
-                    }
-                } else {
-                    title
-                };
-                center(
-                    t,
-                    &fit(t, &format!("{red_name} ({nr})"), 190., 17),
-                    214.,
-                    84.,
-                    17,
-                    PINK,
-                );
-                center(t, &red.to_string(), 348., 85., 20, PINK);
-                center(t, &fit(t, &result, 236., 17), 512., 84., 17, WHITE);
-                center(t, &blue.to_string(), 676., 85., 20, SKYBLUE);
-                center(
-                    t,
-                    &fit(t, &format!("{blue_name} ({nb})"), 190., 17),
-                    810.,
-                    84.,
-                    17,
-                    SKYBLUE,
-                );
+        let wide = teams || layout.players > 16;
+        let x = if wide { 62. } else { 281. };
+        let w = if wide { 900. } else { 462. };
+        if !teams {
+            t.rounded(Rect::new(x, 90., w, 462.), 9., BLACK.with_alpha(0.5));
+            let title = if s.game_over() {
+                tr("Game over", "Игра окончена")
             } else {
-                let label = if s.game_over() {
-                    tr("Game over", "Игра окончена")
-                } else {
-                    &title
-                };
-                center(t, &fit(t, label, 776., 18), 512., 85., 18, WHITE);
+                &c.map_name
+            };
+            let result = if timed {
+                s.map_best()
+                    .or(c.race.server_best)
+                    .map(|ms| score_time(ms, s.race_precision()))
+            } else {
+                followed
+                    .and_then(|id| s.get(PLAYER_INFO, id))
+                    .map(|p| p[3].to_string())
             }
-            t.rounded(
-                Rect::new(104., 101., 816., 520.),
-                12.,
-                BLACK.with_alpha(0.67),
-            );
-            text(
-                t,
-                &format!("{}  ({})", tr("Players", "Игроки"), list.len()),
-                127.,
-                130.,
-                18,
-                WHITE,
-            );
-            text(t, tr("Clan", "Клан"), 421., 130., 17, WHITE);
-            for (x, label) in [
-                (640., tr("Team", "Команда")),
-                (
-                    750.,
-                    if timed {
-                        tr("Time", "Время")
+            .unwrap_or_default();
+            let len = t.width(&result, 24);
+            t.outlined(&fit(t, title, w - 36. - len, 24), x + 12., 117., 24, WHITE);
+            t.outlined(&result, x + w - 12. - len, 117., 24, WHITE);
+        }
+        let scores = s.get(7, 0).unwrap_or_default();
+        if teams {
+            for col in 0..2 {
+                let left = 62. + 455. * col as f32;
+                let width = 445.;
+                let right = left + width;
+                let tint = Color::from_hex(if col == 0 { 0xf92b2b } else { 0x2b75f9 });
+                let team = team_name(
+                    s,
+                    col as i32,
+                    if col == 0 {
+                        tr("Red team", "Красная команда")
                     } else {
-                        tr("Score", "Счёт")
+                        tr("Blue team", "Синяя команда")
                     },
-                ),
-                (873., tr("Ping", "Пинг")),
-            ] {
-                center(t, label, x, 130., 17, WHITE);
+                );
+                t.rounded(Rect::new(left, 90., width, 36.), 9., tint.with_alpha(0.5));
+                t.rounded(
+                    Rect::new(left, 126., width, 426.),
+                    9.,
+                    BLACK.with_alpha(0.5),
+                );
+                let team = fit(t, &team, width - 100., 24);
+                let title_x = if col == 0 {
+                    left + 14.
+                } else {
+                    right - 14. - t.width(&team, 24)
+                };
+                t.outlined(&team, title_x, 117., 24, WHITE);
+                if let Some(value) = scores.get(col) {
+                    let value = value.to_string();
+                    let score_x = if col == 0 {
+                        right - 14. - t.width(&value, 24)
+                    } else {
+                        left + 14.
+                    };
+                    t.outlined(&value, score_x, 117., 24, WHITE);
+                }
             }
+        }
+        let columns = layout
+            .columns()
+            .into_iter()
+            .map(|col| {
+                let fields = col.fields(t, timed);
+                (col, fields)
+            })
+            .collect::<Vec<_>>();
+        for (_, fields) in &columns {
+            let time = if timed {
+                tr("Time", "Время")
+            } else {
+                tr("Score", "Счёт")
+            };
+            let ping = tr("Ping", "Пинг");
+            let clan = tr("Clan", "Клан");
+            for (x, label) in [
+                (fields.score - t.width(time, 13), time),
+                (fields.name, tr("Name", "Имя")),
+                (
+                    fields.clan + (fields.clan_width - t.width(clan, 13)) / 2.,
+                    clan,
+                ),
+                (fields.ping - t.width(ping, 13), ping),
+            ] {
+                t.outlined(label, x, 143., 13, WHITE);
+            }
+        }
+        if teams
+            && s.game_over()
+            && let &[red, blue, ..] = scores
+        {
+            let title = if red == blue {
+                tr("Draw!", "Ничья!").to_owned()
+            } else {
+                let team = if red > blue {
+                    team_name(s, 0, tr("Red team", "Красная команда"))
+                } else {
+                    team_name(s, 1, tr("Blue team", "Синяя команда"))
+                };
+                if a.locale.is_russian() {
+                    format!("Победа: {team}!")
+                } else {
+                    format!("{team} wins!")
+                }
+            };
+            center(t, &fit(t, &title, 885., 36), 512., 76., 36, WHITE);
+        }
+        let offset = if layout.goals { 36. } else { 0. };
+        t.rounded(
+            Rect::new(281., 558. + offset, 462., 120. - offset),
+            9.,
+            BLACK.with_alpha(0.5),
+        );
+        t.outlined(
+            tr("Spectators", "Наблюдатели"),
+            289.,
+            576. + offset,
+            13,
+            WHITE,
+        );
+        let (max_size, super_team) = team_limits(c, s);
+        let mut first = 0;
+        while first < layout.players {
+            let team = c.race_team(list[first].0).unwrap_or_default();
+            if team <= 0 {
+                first += 1;
+                continue;
+            }
+            let mut end = first + 1;
+            while end < layout.players
+                && list[end].1[2] == list[first].1[2]
+                && c.race_team(list[end].0) == Some(team)
+            {
+                end += 1;
+            }
+            let size = end - first;
+            for i in first..end {
+                let (col, _) = columns
+                    .iter()
+                    .rev()
+                    .find(|(col, _)| col.first <= i)
+                    .unwrap();
+                let mut row = col.row(i);
+                row.h += col.spacing;
+                let top = i == first;
+                let bottom = i + 1 == end;
+                t.rounded_corners(
+                    row,
+                    if col.height >= 30. { 6. } else { 3. },
+                    team_color(team),
+                    [top, top, bottom, bottom],
+                );
+                let below = col.height == 36.;
+                if (below && !bottom) || (!below && !top) {
+                    continue;
+                }
+                let font = (col.font * 2 / 3).max(6);
+                let number = if team == super_team {
+                    tr("Super", "Супер").to_owned()
+                } else {
+                    team.to_string()
+                };
+                if below {
+                    let mut label = if team == super_team {
+                        number
+                    } else {
+                        format!("{} {number}", tr("Team", "Команда"))
+                    };
+                    if size > 1 && team != super_team {
+                        label.push_str(&format!(" ({size}/{max_size})"));
+                    }
+                    t.outlined(
+                        &label,
+                        row.x + (row.w - t.width(&label, font)) / 2. + 6.,
+                        row.y + row.h - 1.,
+                        font,
+                        WHITE,
+                    );
+                } else {
+                    let y = row.y + font as f32;
+                    t.outlined(&number, row.x, y, font, WHITE);
+                    if size > 1 && team != super_team {
+                        t.outlined(
+                            &format!("({size}/{max_size})"),
+                            row.x,
+                            y + font as f32,
+                            font,
+                            WHITE,
+                        );
+                    }
+                }
+            }
+            first = end;
         }
         let popup = b.popup.as_ref().filter(|p| active && p.valid(a, s));
         let mut hint = None;
@@ -647,20 +790,13 @@ impl Renderer {
             let (id, p, time) = list[i];
             let hot = active && rect.contains(m) && !popup.is_some_and(|p| p.rect.contains(m));
             let selected = popup.is_some_and(|p| p.id == id);
-            if hot || selected || followed == Some(id) || !layout.compact && i % 2 == 0 {
+            if hot || selected || followed == Some(id) {
                 t.rounded(
                     rect,
                     4.,
-                    WHITE.with_alpha(if hot || selected {
-                        0.32
-                    } else if followed == Some(id) {
-                        0.22
-                    } else {
-                        0.047
-                    }),
+                    WHITE.with_alpha(if hot || selected { 0.32 } else { 0.25 }),
                 );
             }
-            let y = rect.y + rect.h / 2. + 6.;
             let name = s.name(id);
             let clan = s.clan(id);
             let friend = a.browser.friends.contains(&name, &clan);
@@ -675,23 +811,19 @@ impl Renderer {
             } else {
                 WHITE
             };
-            if layout.compact && p[2] < 0 {
+            if p[2] < 0 {
                 t.outlined(&fit(t, &name, 110., 13), rect.x, rect.y + 13., 13, color);
                 continue;
             }
-            let tee = if layout.compact {
-                rect.h.min(30.) / 48.
-            } else {
-                0.59
-            };
-            let tee_x = rect.x + if timed { 91. } else { 71. };
+            let (col, fields) = columns
+                .iter()
+                .rev()
+                .find(|(col, _)| col.first <= i)
+                .unwrap();
+            let tee = col.tee * 1.2;
             let pos = vec2(
-                if layout.compact {
-                    tee_x + rect.h / 2.
-                } else {
-                    136.
-                },
-                y - if layout.compact { 2. } else { 6. },
+                (fields.tee + fields.name) / 2.,
+                rect.y + rect.h / 2. - tee * 3.,
             );
             self.player_tee(
                 (s, id, 1.),
@@ -704,20 +836,6 @@ impl Renderer {
             let mut label = String::new();
             if eliminated {
                 label.push_str(tr("[Out] ", "[Выбыл] "));
-            } else if !layout.compact
-                && p[2] >= 0
-                && let Some(m) = game
-                && matches!(
-                    m.phase,
-                    rivive::snapshot::Phase7::Warmup | rivive::snapshot::Phase7::Paused
-                )
-                && m.remaining_ticks.is_none()
-            {
-                label.push_str(if m.is_ready(id) {
-                    tr("[Ready] ", "[Готов] ")
-                } else {
-                    tr("[Wait] ", "[Ждёт] ")
-                });
             }
             if friend {
                 label.push_str("♥ ");
@@ -726,18 +844,12 @@ impl Renderer {
                 label.push_str(&format!("{id}  "));
             }
             label.push_str(&name);
-            let mut start = 159.;
             if let Some(team) = carriers.and_then(|ids| ids.iter().position(|&pid| pid == id)) {
-                if layout.compact {
-                    self.flag_icon(
-                        team,
-                        vec2(tee_x - 4., rect.y + rect.h / 2.),
-                        rect.h.min(24.),
-                    );
-                } else {
-                    self.flag_icon(team, vec2(166., y - 6.), 24.);
-                }
-                start += 19.;
+                self.flag_icon(
+                    team,
+                    vec2(fields.tee, rect.y + rect.h / 2.),
+                    rect.h.min(24.),
+                );
             }
             let flags7 = s.appearance7(id).map_or(0, |(_, flags)| flags);
             let authenticated = flags7 & 1 != 0
@@ -754,140 +866,60 @@ impl Renderer {
             } else {
                 color
             };
-            if layout.compact {
-                let font = if rect.h < 14. {
-                    10
-                } else if rect.h < 20. {
-                    12
-                } else {
-                    15
-                };
-                let y = rect.y + rect.h / 2. + font as f32 * 0.35;
-                let right = rect.x + rect.w;
-                let value = if timed {
-                    time.map(|ms| score_time(ms, s.race_precision()))
-                } else {
-                    Some(p[3].to_string())
-                };
-                if let Some(value) = value {
-                    let end = if timed { 84. } else { 58. };
-                    let value = fit(t, &value, end, font);
-                    t.outlined(&value, rect.x + end - t.width(&value, font), y, font, color);
-                }
-                let start = tee_x + rect.h;
-                let clan = fit(t, &clan, 88., font);
-                let ready = !eliminated && game.is_some_and(|g| g.is_ready(id));
-                let mark = if ready { t.width("✓", font) } else { 0. };
-                let label = fit(t, &label, right - 190. - start - mark, font);
-                t.outlined(&label, start, y, font, name_color);
-                if ready {
-                    t.outlined(
-                        "✓",
-                        start + t.width(&label, font),
-                        y,
-                        font,
-                        Color::from_hex(0x1aff1a),
-                    );
-                }
-                t.outlined(
-                    &clan,
-                    right - 142. - t.width(&clan, font) / 2.,
-                    y,
-                    font,
-                    clan_color,
-                );
-                self.flags.draw_alpha(
-                    t,
-                    s.country(id).unwrap_or(-1),
-                    vec2(right - 69., rect.y + rect.h / 2.),
-                    (rect.h * 1.35).min(46.),
-                    0.5,
-                );
-                let ping = p[4].clamp(0, 999).to_string();
-                t.outlined(
-                    &ping,
-                    right - 14. - t.width(&ping, font),
-                    y,
-                    font,
-                    a.hud.board_ping(p[4]),
-                );
-                if hot {
-                    hint = Some(format!("ID {id}   {name}   {}", s.skin_label(id)));
-                }
-                continue;
+            let font = col.font;
+            let y = rect.y + rect.h / 2. + font as f32 * 0.35;
+            let value = if timed {
+                time.map(|ms| score_time(ms, s.race_precision()))
+            } else {
+                Some(p[3].to_string())
+            };
+            if let Some(value) = value {
+                let end = fields.score - rect.x;
+                let value = fit(t, &value, end, font);
+                t.outlined(&value, rect.x + end - t.width(&value, font), y, font, color);
             }
-            text(
-                t,
-                &fit(t, &label, 413. - start, 17),
-                start,
+            let start = fields.name;
+            let clan = fit(t, &clan, fields.clan_width, font);
+            let ready = !eliminated && game.is_some_and(|g| g.is_ready(id));
+            let mark = if ready { t.width("✓", font) } else { 0. };
+            let label = fit(t, &label, fields.clan - 3. - start - mark, font);
+            t.outlined(&label, start, y, font, name_color);
+            if ready {
+                t.outlined(
+                    "✓",
+                    start + t.width(&label, font),
+                    y,
+                    font,
+                    Color::from_hex(0x1aff1a),
+                );
+            }
+            t.outlined(
+                &clan,
+                fields.clan + (fields.clan_width - t.width(&clan, font)) / 2.,
                 y,
-                17,
-                name_color,
+                font,
+                clan_color,
             );
-            text(t, &fit(t, &clan, 126., 16), 421., y, 16, clan_color);
-            self.flags
-                .draw(t, s.country(id).unwrap_or(-1), vec2(576., y - 6.), 45.);
-            let team = if p[2] < 0 {
-                tr("Spec", "Зрит.").to_string()
-            } else if teams {
-                if p[2] == 0 {
-                    tr("Red", "Красные")
-                } else {
-                    tr("Blue", "Синие")
-                }
-                .to_string()
-            } else {
-                c.race_team(id).unwrap_or_default().to_string()
-            };
-            let team_color = match (teams, p[2]) {
-                (true, 0) => PINK,
-                (true, 1) => SKYBLUE,
-                _ => color,
-            };
-            center(t, &fit(t, &team, 74., 16), 640., y, 16, team_color);
-            let score = if p[2] < 0 {
-                "—".into()
-            } else if timed {
-                time.map_or_else(|| "—".into(), |v| score_time(v, s.race_precision()))
-            } else {
-                p[3].to_string()
-            };
-            center(t, &fit(t, &score, 139., 16), 750., y, 16, color);
-            let ping = a.hud.board_ping(p[4]);
-            center(t, &p[4].clamp(0, 999).to_string(), 873., y, 16, ping);
+            self.flags.draw_alpha(
+                t,
+                s.country(id).unwrap_or(-1),
+                vec2(fields.flag, rect.y + rect.h / 2.),
+                fields.flag_width,
+                0.5,
+            );
+            let ping = p[4].clamp(0, 999).to_string();
+            t.outlined(
+                &ping,
+                fields.ping - t.width(&ping, font),
+                y,
+                font,
+                a.hud.board_ping(p[4]),
+            );
             if hot {
-                let mut info = format!("ID {id}     ·     {name}     ·     {}", s.skin_label(id));
-                for (bit, label) in [
-                    (1, tr("Admin", "Админ")),
-                    (8, tr("Ready", "Готов")),
-                    (16, tr("Dead", "Выбыл")),
-                    (32, tr("Watching", "Наблюдает")),
-                    (64, tr("Bot", "Бот")),
-                ] {
-                    if flags7 & bit != 0 {
-                        info.push_str("  ·  ");
-                        info.push_str(label);
-                    }
-                }
-                hint = Some(info);
+                hint = Some(format!("ID {id}   {name}   {}", s.skin_label(id)));
             }
         }
-        if timed && !layout.compact {
-            let fmt = |ms: Option<i64>| {
-                ms.map_or_else(|| "—".to_string(), |ms| score_time(ms, s.race_precision()))
-            };
-            let msg = format!(
-                "{}  {}        {}  {}",
-                tr("Server best", "Рекорд сервера"),
-                fmt(s.map_best().or(c.race.server_best)),
-                tr("Personal best", "Личный рекорд"),
-                fmt(s
-                    .local_id()
-                    .and_then(|id| s.player_time(id))
-                    .or(c.race.personal_best))
-            );
-            text(t, &fit(t, &msg, 601., 16), 129., 603., 16, WHITE);
-        } else if let Some(g) = round {
+        if let Some(g) = round {
             let goals = [
                 (g.score_limit > 0)
                     .then(|| format!("{}: {}", tr("Score limit", "Лимит очков"), g.score_limit)),
@@ -902,7 +934,7 @@ impl Renderer {
                 (g.round > 0 && g.rounds > 0)
                     .then(|| format!("{} {}/{}", tr("Round", "Раунд"), g.round, g.rounds)),
             ];
-            if layout.compact && layout.goals {
+            if layout.goals {
                 t.rounded(Rect::new(281., 558., 462., 30.), 9., BLACK.with_alpha(0.5));
                 for (i, value) in goals.iter().enumerate() {
                     let Some(value) = value else { continue };
@@ -911,16 +943,6 @@ impl Renderer {
                     let x = [289., 512. - width / 2., 735. - width][i];
                     t.outlined(&value, x, 577., 12, WHITE);
                 }
-            } else if layout.goals {
-                let goals = goals.into_iter().flatten().collect::<Vec<_>>();
-                text(
-                    t,
-                    &fit(t, &goals.join("     ·     "), 600., 16),
-                    129.,
-                    603.,
-                    16,
-                    WHITE,
-                );
             }
         }
         if pages > 1 {
@@ -934,7 +956,7 @@ impl Renderer {
             );
         }
         self.recording_notification(a);
-        if interactive && (c.playback().is_none() || layout.compact) {
+        if interactive {
             if let Some(p) = popup {
                 let r = p.rect;
                 t.rounded(r, 3.6, Color([0.5, 0.5, 0.5, 0.75]));
@@ -1063,13 +1085,25 @@ impl Renderer {
 mod tests {
     use super::*;
     #[test]
+    fn full_race_server_shows_three_columns_without_player_pages() {
+        let layout = Layout {
+            players: 128,
+            red: None,
+            goals: false,
+        };
+        assert_eq!(layout.pages(128), 1);
+        for (i, r) in layout.visible(128, 0) {
+            assert_eq!(r.x, 62. + 300. * (i / 43) as f32);
+            assert!(r.y + r.h <= 552.);
+        }
+    }
+    #[test]
     fn team_columns_keep_independent_rows_and_reserve_goals() {
         for red in 0..=32 {
             for blue in 0..=32 {
                 let players = red + blue;
                 let layout = Layout {
                     players,
-                    compact: true,
                     red: Some(red),
                     goals: true,
                 };
@@ -1092,10 +1126,9 @@ mod tests {
     }
     #[test]
     fn race_rows_stay_inside_panels_when_paging_spectators() {
-        for players in 0..=64 {
+        for players in 0..=128 {
             let layout = Layout {
                 players,
-                compact: true,
                 red: None,
                 goals: false,
             };
@@ -1123,7 +1156,15 @@ mod tests {
     #[test]
     #[ignore = "requires original DDNet-Server and loopback UDP"]
     fn scoreboard_actions_on_original_server() -> Result<()> {
-        let (_server, addr) = crate::test_server::start_with(&["sv_max_clients_per_ip 4"])?;
+        let map = rivive::map::Document::new(30, 16)?.playtest()?;
+        let (_server, addr) = crate::test_server::start_map(
+            &[
+                "sv_max_clients_per_ip 4",
+                "sv_team 1",
+                "sv_max_team_size 12",
+            ],
+            Some(("Board", &map)),
+        )?;
         let mut a = App::new(
             vec2(1024., 720.),
             Config {
@@ -1166,6 +1207,15 @@ mod tests {
         until(&mut a, "both players", &|s| {
             s.objects(PLAYER_INFO).count() == 2 && s.objects(CHARACTER).count() == 2
         })?;
+        a.client.as_mut().unwrap().say("/team 7", false)?;
+        let start = Instant::now();
+        let local = a.active_client().snapshot().unwrap().local_id().unwrap();
+        while a.active_client().race_team(local) != Some(7) {
+            anyhow::ensure!(start.elapsed() < Duration::from_secs(5), "missing team 7");
+            a.update_players(view)?;
+            a.keys.finish();
+            std::thread::sleep(Duration::from_millis(3));
+        }
         a.keys.press(KeyCode::Tab, false, None);
         a.keys.press(KeyCode::AltLeft, false, None);
         a.scoreboard_input();
@@ -1174,7 +1224,10 @@ mod tests {
         a.keys.release_key(KeyCode::AltLeft);
         assert!(a.controls.input.scoreboard && a.keys.board.active);
         let s = a.active_client().snapshot().unwrap();
-        let list = rows(s);
+        let list = board_rows(a.active_client(), s);
+        assert_eq!(team_limits(a.active_client(), s).0, 12);
+        assert_eq!(list[1].0, local);
+        assert_eq!(rows(s)[0].0, local);
         let i = list
             .iter()
             .position(|(id, _, _)| s.name(*id) == "Ice Runner")
@@ -1186,7 +1239,7 @@ mod tests {
             a.scoreboard_input();
             a.keys.finish();
         };
-        let rect = Layout::new(s).row(i);
+        let rect = Layout::new(s).visible(list.len(), 0).nth(i).unwrap().1;
         click(&mut a, rect, MouseButton::Right);
         let p = a.keys.board.popup.as_ref().unwrap();
         let buttons = [p.action(0), p.action(1), p.action(2), p.follow()];
