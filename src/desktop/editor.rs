@@ -595,6 +595,21 @@ impl Editor {
 }
 
 impl App {
+    fn load_ingame_map(&mut self) -> Result<()> {
+        self.ensure_editor_available()?;
+        let client = self.client.as_ref().context("not connected")?;
+        let bytes = client.map_bytes().context("map is not loaded")?;
+        // A server can use the name of a different local file. Treat the
+        // received bytes like a packaged map, with a new, unused save name.
+        let mut editor =
+            Editor::from_preview(Document::open(bytes.to_vec())?, &client.map_name, None)?;
+        if let Some(center) = self.controls.transition.last_center() {
+            editor.center = center;
+        }
+        self.open_tab(editor);
+        Ok(())
+    }
+
     fn ensure_editor_available(&self) -> Result<()> {
         ensure!(
             self.pending.is_none()
@@ -702,6 +717,12 @@ impl App {
     }
 }
 
+fn dialog_layout(c: &Canvas, cursor: Vec2) -> Vec2 {
+    c.screen_layout();
+    c.clear_background(BLACK.with_alpha(0.65));
+    c.menu_layout(cursor)
+}
+
 impl Renderer {
     pub(super) fn edit_map(&self, app: &mut App) {
         let c = &self.canvas;
@@ -747,7 +768,6 @@ impl Renderer {
         }
         let v = e.view();
         let map = e.doc.map();
-        let dimensions = (map.width, map.height);
         let step = 32. * v.scale;
         let a = v.screen(Vec2::ZERO);
         let size = vec2(map.width as f32, map.height as f32) * step;
@@ -989,7 +1009,9 @@ impl Renderer {
                 Vec2::splat(-100.)
             },
             app.locale,
-            dimensions,
+            app.client.as_ref().is_some_and(|client| {
+                client.state() == State::Online && client.map_bytes().is_some()
+            }),
             &mut app.options,
         );
         let tab_click = app.tabs.bar(
@@ -1059,7 +1081,7 @@ impl Renderer {
             },
         );
         if let Some(mut dialog) = e.dialog.take() {
-            let mouse = c.menu_layout(k.cursor);
+            let mouse = dialog_layout(c, k.cursor);
             let outcome = if k.overlay_open() {
                 files::Outcome::Continue
             } else {
@@ -1096,6 +1118,19 @@ impl Renderer {
         if menu_open && command.is_none() {
             return;
         }
+        if command == Some(toolbar::Command::Close) {
+            app.close_selected_map();
+            return;
+        }
+        if command == Some(toolbar::Command::Ingame)
+            || k.ctrl_pressed(KeyCode::KeyL) && k.shift_pressed(KeyCode::KeyL)
+        {
+            if let Err(err) = app.load_ingame_map() {
+                app.editor.as_mut().unwrap().status = format!("{err:#}");
+            }
+            app.keys.reset();
+            return;
+        }
         let practice = k.shift_pressed(KeyCode::F5);
         if practice && app.client.is_some() {
             e.status = tr("Already connected", "Уже подключены").into();
@@ -1115,14 +1150,24 @@ impl Renderer {
             app.keys.reset();
             return;
         }
-        let save_as = command == Some(toolbar::Command::SaveAs)
-            || k.ctrl_pressed(KeyCode::KeyS) && k.shift_pressed(KeyCode::KeyS);
-        if save_as || command == Some(toolbar::Command::New) || k.ctrl_pressed(KeyCode::KeyN) {
+        let mode = match command {
+            Some(toolbar::Command::Dialog(mode)) => Some(mode),
+            _ if k.ctrl_pressed(KeyCode::KeyN) => Some(files::Mode::New),
+            _ if k.ctrl_pressed(KeyCode::KeyS) && k.shift_pressed(KeyCode::KeyS) => {
+                Some(if k.alt_pressed(KeyCode::KeyS) {
+                    files::Mode::Copy
+                } else {
+                    files::Mode::SaveAs
+                })
+            }
+            _ => None,
+        };
+        if let Some(mode) = mode {
             e.commit();
             e.confirm = false;
             e.drag = None;
             e.pan = None;
-            e.dialog = Some(files::Dialog::new(e, save_as, k.alt_pressed(KeyCode::KeyS)));
+            e.dialog = Some(files::Dialog::new(e, mode));
             app.keys.reset();
             return;
         }
@@ -1304,6 +1349,27 @@ mod tests {
         })?;
         app.command("editor Reload")?;
         assert!(app.editor.is_some() && app.client.is_some());
+        // The renderer has consumed its copy. A local edit must not change
+        // what File > Load ingame map reads from the active connection.
+        app.client.as_mut().unwrap().map_data.take();
+        let camera = vec2(116., 203.);
+        app.controls.transition.advance(None, camera, 0., 0);
+        app.editor
+            .as_mut()
+            .unwrap()
+            .paint([3, 5], [2, 0, 0, 0, 0, 0]);
+        app.load_ingame_map()?;
+        let loaded = app.editor.as_ref().unwrap();
+        assert_eq!(loaded.center, camera);
+        assert_eq!(loaded.name, "Reload_edit");
+        assert_eq!(loaded.doc.map().tile(3, 5), 0);
+        assert!(loaded.saved.is_none());
+        assert!(!loaded.dirty);
+        app.close_selected_map();
+        let original = app.editor.as_mut().unwrap();
+        assert_eq!(original.name, "Reload");
+        assert_eq!(original.doc.map().tile(3, 5), 2);
+        original.history(false);
         app.command("editor_save_as Reload")?;
         app.client.as_mut().unwrap().rcon_auth("", "test")?;
         wait(&mut app, |c| c.rcon.authenticated)?;
@@ -1338,8 +1404,16 @@ mod tests {
         assert_eq!(app.client.as_ref().unwrap().state(), State::Online);
         app.command("cl_editor 1")?;
         assert_eq!(app.editor.as_ref().unwrap().doc.map().tile(3, 5), 2);
+        app.load_ingame_map()?;
+        assert_eq!(app.editor.as_ref().unwrap().doc.map().tile(3, 5), 2);
+        app.close_selected_map();
         app.disconnect();
         assert!(app.editor.is_some());
+        app.close_selected_map();
+        assert_eq!(app.editor.as_ref().unwrap().name, "Race1");
+        assert!(!app.tab_named("Reload"));
+        assert!(app.load_ingame_map().is_err());
+        assert_eq!(app.editor.as_ref().unwrap().name, "Race1");
         Ok(())
     }
 

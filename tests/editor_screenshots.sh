@@ -23,11 +23,12 @@ win=$(timeout 45 xdotool search --sync --onlyvisible --pid "$game" --name Rivive
 xdotool windowfocus "$win"
 wait_for_frame "$win" "$game"
 size=${SIZE:-1280x800}
-xdotool windowsize --sync "$win" "${size%x*}" "${size#*x}"
+# --sync can wait indefinitely when the requested size is already active.
+xdotool windowsize "$win" "${size%x*}" "${size#*x}"
 sleep .5
 height=$(xdotool getwindowgeometry --shell "$win" | sed -n 's/^HEIGHT=//p')
 [[ $height == "${size#*x}" ]]
-shot() { sleep .55; import -window "$win" "$out/$1.png"; }
+shot() { sleep .55; kill -0 "$game"; timeout -k 2 12 import -window "$win" "$out/$1.png"; }
 press() { xdotool key "$1"; sleep .3; }
 click() {
     menu_click "$(($1*height/720))" "$(($2*height/720))"
@@ -43,8 +44,9 @@ for entry in file:35 tools:125 settings:250; do
     shot "${entry%:*}"
     press Escape
 done
-for entry in new:ctrl+n save-as:ctrl+shift+s copy:ctrl+alt+shift+s open:ctrl+o; do
-    press "${entry#*:}"
+for entry in new:32 save-as:118 copy:135 open:59; do
+    click 35 12
+    click 55 "${entry#*:}"
     shot "${entry%:*}"
     press Escape
 done
@@ -55,5 +57,17 @@ done
 menu_move 600 400
 press Insert
 shot quad
-press ctrl+F4
+click 35 12
+click 55 205
 shot unsaved
+# The checkerboard at the right edge must be dimmed on wide screens too.
+# Compare to the same strip before opening a dialog, avoiding the cursor.
+edge() {
+    magick "$out/$1.png" -gravity east -crop "6x$((height/4))+0+0" \
+        -colorspace gray -format '%[fx:mean]' info:
+}
+base=$(edge editor)
+for dialog in new save-as copy unsaved; do
+    awk -v ref="$base" -v dim="$(edge "$dialog")" -v name="$dialog" \
+        'BEGIN {print name, ref, dim; exit !(ref > 0.1 && dim < ref * 0.5)}'
+done

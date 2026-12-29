@@ -39,7 +39,7 @@ impl Tabs {
 
     fn close(&mut self, current: &mut Option<Editor>) {
         self.closing = false;
-        self.selected = self.selected.min(self.others.len().saturating_sub(1));
+        self.selected = self.selected.saturating_sub(1);
         *current = (!self.others.is_empty()).then(|| self.others.remove(self.selected));
     }
 
@@ -174,12 +174,35 @@ impl App {
         false
     }
 
+    // Closing a tab keeps the editor open. Quitting the client uses Tabs::close
+    // directly so it never creates another document.
+    fn finish_close_map(&mut self) {
+        self.tabs.close(&mut self.editor);
+        if self.editor.is_none()
+            && let Err(err) = self.editor_command("editor", "")
+        {
+            self.notice = Some((err.to_string(), Instant::now()));
+        }
+    }
+
+    pub(super) fn close_selected_map(&mut self) {
+        let e = self.editor.as_mut().unwrap();
+        e.commit();
+        // A tab close supersedes any previous request to quit the client.
+        e.confirm = false;
+        if e.dirty {
+            self.tabs.closing = true;
+        } else {
+            self.finish_close_map();
+        }
+        self.keys.reset();
+    }
+
     pub(super) fn close_prompt(&mut self, c: &Canvas) {
         let tr = language(self.locale);
         let k = &self.keys;
-        let mouse = c.menu_layout(k.cursor);
+        let mouse = dialog_layout(c, k.cursor);
         let e = self.editor.as_mut().unwrap();
-        c.draw_rectangle(0., 0., 1024., 720., BLACK.with_alpha(0.65));
         c.rounded(Rect::new(192., 265., 640., 190.), 12., INK);
         center(c, &fit(c, &e.name, 560., 23), 512., 307., 23, WHITE);
         center(
@@ -206,14 +229,14 @@ impl App {
                 false,
                 reload_client(self.options.ed_auto_map_reload, self.client.as_mut()),
             ) {
-                Ok(()) => self.tabs.close(&mut self.editor),
+                Ok(()) => self.finish_close_map(),
                 Err(err) => {
                     e.status = format!("{err:#}");
                     self.tabs.closing = false;
                 }
             }
         } else if discard || k.enter() {
-            self.tabs.close(&mut self.editor);
+            self.finish_close_map();
         } else {
             return;
         }
@@ -239,13 +262,8 @@ impl App {
         };
         self.tabs.select(&mut self.editor, index);
         if close {
-            if self.editor.as_ref().unwrap().dirty {
-                self.tabs.closing = true;
-            } else {
-                self.tabs.close(&mut self.editor);
-            }
-        }
-        if k.ctrl_pressed(KeyCode::Tab) {
+            self.close_selected_map();
+        } else if k.ctrl_pressed(KeyCode::Tab) {
             self.keys.finish();
         } else {
             self.keys.reset();
@@ -296,10 +314,40 @@ mod tests {
         app.tabs.close(&mut app.editor);
         assert!(!app.tab_named("B"));
         assert_eq!(app.tabs.others.len(), 1);
-        shortcut(&mut app, false, KeyCode::Tab);
         let a = app.editor.as_mut().unwrap();
+        assert_eq!(a.name, "A");
         a.history(true);
         assert_eq!(a.doc.map().tile(5, 5), 1);
+        shortcut(&mut app, false, KeyCode::Tab);
+        assert_eq!(app.editor.as_ref().unwrap().name, "C");
+    }
+
+    #[test]
+    fn closing_middle_document_selects_previous_tab() {
+        let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+        for title in ["first", "middle", "last"] {
+            app.open_tab(map(title));
+        }
+        app.tab_input(Some((1, true)));
+        assert_eq!(app.editor.as_ref().unwrap().name, "first");
+        app.close_selected_map();
+        assert_eq!(app.editor.as_ref().unwrap().name, "last");
+    }
+
+    #[test]
+    fn cancelled_file_close_requires_fresh_quit_confirmation() {
+        let mut app = App::new(vec2(1280., 800.), Config::default(), None, true);
+        app.open_tab(map("dirty"));
+        app.editor
+            .as_mut()
+            .unwrap()
+            .paint([5, 5], [1, 0, 0, 0, 0, 0]);
+        assert!(!app.confirm_documents());
+        app.close_selected_map();
+        assert!(app.tabs.closing);
+        app.tabs.closing = false;
+        assert!(!app.confirm_documents());
+        assert!(app.editor.as_ref().unwrap().dirty);
     }
 
     #[test]

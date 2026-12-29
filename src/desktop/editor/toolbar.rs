@@ -2,12 +2,13 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
-    New,
+    Dialog(files::Mode),
     Open,
+    Ingame,
     Save,
-    SaveAs,
     Backup,
     Test,
+    Close,
     Exit,
     Undo,
     Redo,
@@ -25,14 +26,23 @@ pub(super) enum Command {
 
 use Command::*;
 type Item = (Command, &'static str, &'static str, &'static str);
-const FILE: &[Item] = &[
-    (New, "New", "Создать", "Ctrl+N"),
-    (Open, "Open", "Открыть", "Ctrl+O"),
-    (Save, "Save", "Сохранить", "Ctrl+S"),
-    (SaveAs, "Save as", "Сохранить как", "Ctrl+Shift+S"),
-    (Backup, "Backup", "Резервная копия", "Ctrl+B"),
-    (Test, "Playtest", "Проверить", "F5"),
-    (Exit, "Exit", "Выйти", "Esc"),
+// DDNet's File popup uses 12-unit rows, 2-unit gaps and 10-unit group breaks.
+const FILE: &[(Command, &str, &str, f32)] = &[
+    (Dialog(files::Mode::New), "New", "Создать", 0.),
+    (Open, "Load", "Загрузить", 22.),
+    (Ingame, "Load ingame map", "Загрузить карту из игры", 36.),
+    (Save, "Save", "Сохранить", 58.),
+    (Dialog(files::Mode::SaveAs), "Save as", "Сохранить как", 72.),
+    (
+        Dialog(files::Mode::Copy),
+        "Save copy",
+        "Сохранить копию",
+        86.,
+    ),
+    (Backup, "Backup", "Резервная копия", 100.),
+    (Test, "Test map locally", "Проверить локально", 122.),
+    (Close, "Close map", "Закрыть карту", 144.),
+    (Exit, "Exit", "Выйти", 166.),
 ];
 const TOOLS: &[Item] = &[
     (Undo, "Undo", "Отменить", "Ctrl+Z"),
@@ -116,10 +126,11 @@ impl Editor {
         k: &super::Keys,
         m: Vec2,
         locale: crate::desktop::Locale,
-        dimensions: (usize, usize),
+        can_load_ingame: bool,
         opts: &mut settings::Options,
     ) -> Option<Command> {
         let tr = language(locale);
+        let dimensions = (self.doc.map().width, self.doc.map().height);
         let red = Color::from_hex(0x800000);
         let mut picked = None;
         let mut hit = false;
@@ -209,8 +220,36 @@ impl Editor {
             }
             x += w + 5.;
         }
-        if let Some(i) = self.toolbar.menu {
-            let items = [FILE, TOOLS, SETTINGS][i];
+        if self.toolbar.menu == Some(0) {
+            let x = origins[0];
+            let width = FILE
+                .iter()
+                .map(|&(_, en, ru, _)| c.width(tr(en, ru), 12) + 24.)
+                .fold(144., f32::max);
+            c.rounded(
+                Rect::new(x, 22., width, 178. * 1.2 + 6.),
+                4.,
+                Color::from_hex(0x181818).with_alpha(0.95),
+            );
+            for &(cmd, en, ru, offset) in FILE {
+                let b = Rect::new(x + 3., 25. + offset * 1.2, width - 6., 14.4);
+                let disabled = cmd == Ingame && !can_load_ingame || cmd == Test && can_load_ingame;
+                if !disabled && b.contains(m) {
+                    c.rounded(b, 3., WHITE.with_alpha(0.3));
+                    if k.clicked() {
+                        picked = Some(cmd);
+                    }
+                }
+                c.outlined(
+                    tr(en, ru),
+                    b.x + 10.,
+                    b.y + 11.5,
+                    12,
+                    if disabled { MUTED } else { WHITE },
+                );
+            }
+        } else if let Some(i) = self.toolbar.menu {
+            let items = [TOOLS, SETTINGS][i - 1];
             let x = origins[i];
             c.rounded(
                 Rect::new(x, 22., 290., items.len() as f32 * 26. + 6.),
@@ -238,9 +277,9 @@ impl Editor {
                     picked = Some(cmd);
                 }
             }
-            if !hit && k.clicked() || k.pressed(KeyCode::Escape) || !k.focused || k.overlay_open() {
-                self.toolbar.menu = None;
-            }
+        }
+        if !hit && k.clicked() || k.pressed(KeyCode::Escape) || !k.focused || k.overlay_open() {
+            self.toolbar.menu = None;
         }
         match picked? {
             Grid => self.toolbar.grid ^= true,

@@ -1247,6 +1247,10 @@ impl Client {
     pub fn map_generation(&self) -> u64 {
         self.map_generation
     }
+    /// Original map file, retained even after the renderer consumes `map_data`.
+    pub fn map_bytes(&self) -> Option<&[u8]> {
+        self.raw_map.as_deref()
+    }
     pub fn forget_partner_input(&mut self) {
         if self.preinputs.forget_partner() {
             self.prediction.take();

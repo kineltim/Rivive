@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Map editor in 0.10.58|
+Open File to save a copy or close the current map. While connected, use Ctrl+Shift+L to open the server map in a separate tab at the game camera position.
+
 |In-game menu in 0.10.57|
 Use the tabs above Settings to go straight to Players, Server info or another page. Press Esc to return to the game and Esc again to reopen the last page.
 

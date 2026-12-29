@@ -69,9 +69,19 @@ press ctrl+y
 press ctrl+y
 # Save via File, including the menu's overlap with the palette.
 click 38 12
-click 90 100
+click 90 114
 test -s data/rivive/maps/Portal.map
 cp data/rivive/maps/Portal.map tiles.map
+# Save copy leaves the original selected and refuses an existing filename.
+click 38 12
+click 90 150
+press Return
+cmp tiles.map data/rivive/maps/Portal_copy.map
+click 38 12
+click 90 150
+press Return
+console Portal_extra
+cmp tiles.map data/rivive/maps/Portal_extra.map
 press q
 click 81 321
 menu_move 600 420

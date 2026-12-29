@@ -122,6 +122,20 @@ console 'rcon_auth private'
 sleep .6
 console 'ed_auto_map_reload 0'
 console 'editor alpha'
+# A separate document comes from the live server, even when the editor
+# already has a tab for the local source file with the same name.
+click 38 12
+click 90 84
+press ctrl+s
+cmp "$alpha" data/rivive/maps/alpha_edit.map
+click 38 12
+click 90 228
+press ctrl+shift+l
+press ctrl+s
+cmp "$alpha" data/rivive/maps/alpha_edit1.map
+press ctrl+F4
+# Closing the last tab selects its left neighbour (beta). Edit alpha again.
+click 390 12
 click 730 424
 press ctrl+s
 cp "$alpha" offline.map

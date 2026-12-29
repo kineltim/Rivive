@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     New,
     SaveAs,
     Copy,
@@ -23,15 +23,8 @@ pub(super) enum Outcome {
 }
 
 impl Dialog {
-    pub(super) fn new(editor: &Editor, save_as: bool, copy: bool) -> Self {
-        let mode = if !save_as {
-            Mode::New
-        } else if copy {
-            Mode::Copy
-        } else {
-            Mode::SaveAs
-        };
-        let mut title = if save_as {
+    pub(super) fn new(editor: &Editor, mode: Mode) -> Self {
+        let mut title = if mode != Mode::New {
             editor.name.clone()
         } else {
             String::new()
@@ -92,7 +85,6 @@ impl Dialog {
         reload: Option<&mut Client>,
     ) -> Outcome {
         let tr = language(locale);
-        c.draw_rectangle(0., 0., 1024., 720., BLACK.with_alpha(0.65));
         c.rounded(Rect::new(227., 172., 570., 376.), 14., INK);
         let title = match self.mode {
             Mode::New => tr("New map", "Новая карта"),

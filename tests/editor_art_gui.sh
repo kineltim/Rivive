@@ -79,7 +79,6 @@ cp "$map" final.map
 # Close the document before opening it from disk, otherwise the editor just
 # selects the current tab and retains its undo history.
 key ctrl+F4
-key e
 key ctrl+o
 xdotool type --delay 55 Race1
 sleep .7
