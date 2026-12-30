@@ -58,14 +58,25 @@ impl Session {
         muted: bool,
         demo: Option<std::path::PathBuf>,
     ) -> Result<Self> {
-        let window = Arc::new(
-            event_loop.create_window(
-                Window::default_attributes()
-                    .with_title("Rivive - DDNet Rust - Alpha")
-                    .with_inner_size(LogicalSize::new(1280, 800))
-                    .with_min_inner_size(winit::dpi::PhysicalSize::new(320, 240)),
-            )?,
+        let pixels =
+            image::load_from_memory(include_bytes!("../../assets/rivive.png"))?.into_rgba8();
+        let (w, h) = pixels.dimensions();
+        let icon = winit::window::Icon::from_rgba(pixels.into_raw(), w, h)?;
+        let attrs = Window::default_attributes()
+            .with_title("Rivive - DDNet Rust - Alpha")
+            .with_inner_size(LogicalSize::new(1280, 800))
+            .with_min_inner_size(winit::dpi::PhysicalSize::new(320, 240));
+        #[cfg(target_os = "windows")]
+        let attrs = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(
+            attrs,
+            Some(icon.clone()),
         );
+        // winit shares the application name between Wayland app_id and X11 WM_CLASS.
+        #[cfg(target_os = "linux")]
+        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(
+            attrs, "rivive", "rivive",
+        );
+        let window = Arc::new(event_loop.create_window(attrs.with_window_icon(Some(icon)))?);
         let size = window.inner_size();
         let size = vec2(size.width as f32, size.height as f32).max(Vec2::ONE);
         let prefs = prefs::Preferences::load();

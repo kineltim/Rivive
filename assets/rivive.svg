@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Rivive</title>
+  <defs>
+    <radialGradient id="carbon" cx=".46" cy=".35" r=".7">
+      <stop stop-color="#29252a"/><stop offset=".68" stop-color="#111116"/><stop offset="1" stop-color="#08090c"/>
+    </radialGradient>
+    <linearGradient id="copper" x1=".2" y1="0" x2=".73" y2="1">
+      <stop stop-color="#ffbf70"/><stop offset=".29" stop-color="#ff873d"/><stop offset=".65" stop-color="#ff5722"/><stop offset="1" stop-color="#dc3317"/>
+    </linearGradient>
+    <linearGradient id="steel" x1=".2" y1="0" x2=".6" y2="1">
+      <stop stop-color="#fff"/><stop offset=".57" stop-color="#fff9ef"/><stop offset="1" stop-color="#bac0cb"/>
+    </linearGradient>
+    <path id="cog" d="M462 167L483 115H541L562 167Z"/>
+    <g id="quarter">
+      <use xlink:href="#cog"/><use xlink:href="#cog" transform="rotate(22.5 512 512)"/>
+      <use xlink:href="#cog" transform="rotate(45 512 512)"/><use xlink:href="#cog" transform="rotate(67.5 512 512)"/>
+    </g>
+    <mask id="gear">
+      <g fill="white">
+        <circle cx="512" cy="512" r="353"/>
+        <use xlink:href="#quarter"/><use xlink:href="#quarter" transform="rotate(90 512 512)"/>
+        <use xlink:href="#quarter" transform="rotate(180 512 512)"/><use xlink:href="#quarter" transform="rotate(270 512 512)"/>
+      </g>
+      <circle cx="512" cy="512" r="292"/>
+    </mask>
+  </defs>
+  <rect id="background" width="1024" height="1024" fill="url(#carbon)"/>
+  <rect width="1024" height="1024" fill="url(#copper)" mask="url(#gear)"/>
+  <path fill="url(#steel)" d="M151 327H636C735 327 778 391 734 475L719 503Q687 563 610 573L802 838L562 680L453 509H574Q604 509 621 483L635 459Q651 428 610 428H309Z"/>
+  <path fill="#fff" opacity=".27" d="M151 327H636Q692 327 722 354Q687 335 631 335H164Z"/>
+  <path fill="#67717f" opacity=".55" d="M562 680L610 573L802 838Z"/>
+</svg>

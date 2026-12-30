@@ -37,6 +37,15 @@ fn main() {
     if env::var_os("CARGO_FEATURE_DESKTOP").is_none() {
         return;
     }
+    #[cfg(feature = "desktop")]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winresource::WindowsResource::new()
+            .set_icon("assets/rivive.ico")
+            .set("FileDescription", "Rivive")
+            .set("ProductName", "Rivive")
+            .compile_for("rivive")
+            .expect("embed Rivive application icon");
+    }
     languages();
     let mut code = textures;
     for dir in ["mapres", "skins", "audio", "countryflags", "themes"] {
