@@ -139,14 +139,6 @@ fn split_text(label: &str, split: &rivive::Split, show_diff: bool, digits: usize
     }
     msg
 }
-fn ping_label(reported: Option<i32>, rtt: Option<Duration>) -> String {
-    match (reported, rtt) {
-        (Some(n), _) if n > 0 => format!("{n} ms"),
-        (_, Some(t)) => format!("{} ms", t.as_millis()),
-        (Some(0), None) => "0 ms".into(),
-        _ => "– ms".into(),
-    }
-}
 impl Renderer {
     pub fn new(canvas: Canvas) -> Result<Self> {
         Ok(Self {
@@ -966,21 +958,6 @@ impl Renderer {
                     WHITE,
                 );
             }
-            if opt.cl_showpred != 0
-                && let Some(n) = c.network_stats()
-            {
-                let reported = local.and_then(|id| s.get(PLAYER_INFO, id)).map(|v| v[4]);
-                let measured = c
-                    .server_latency()
-                    .or_else(|| app.client.as_ref().and_then(Client::server_latency));
-                let ping = ping_label(reported, measured);
-                right(
-                    &format!("{ping}    pred {} ms", n.prediction_ms),
-                    top + 47.,
-                    14,
-                    WHITE,
-                );
-            }
             let n = s
                 .spectator_count_without(app.partner_client().and_then(Client::snapshot))
                 .unwrap_or_default();
@@ -1097,21 +1074,39 @@ impl Renderer {
                 if split.difference > 0 { PINK } else { MINT },
             );
         }
-        if (opt.cl_showkillmessages != 0 || app.options.cl_show_finish_messages != 0) && w >= 790. {
+        if opt.cl_showkillmessages != 0 || app.options.cl_show_finish_messages != 0 {
+            // CInfoMessages maps the entire display to a height of 1800.
+            let unit = canvas.size.y / 1800.;
+            let font = (36. * unit).round().max(1.) as u16;
+            let start = 30.
+                + if opt.cl_showfps != 0 && !app.exporting {
+                    100.
+                } else {
+                    0.
+                };
             let own = s.local_id().map(|id| s.name(id));
-            let ink = |name: &str| {
-                settings::color(if own.as_deref() == Some(name) {
+            let team_ink =
+                |team: i32| skin::hsl(((team - 1) as f32 * (137.50776 / 360.)).fract(), 1., 0.75);
+            let ink = |name: &str, team: i32| {
+                let color = settings::color(if own.as_deref() == Some(name) {
                     app.options.cl_kill_message_highlight_color
                 } else {
                     app.options.cl_kill_message_normal_color
-                })
+                });
+                if team > 0 {
+                    let tint = team_ink(team);
+                    Color(std::array::from_fn(|i| color.0[i] * tint.0[i]))
+                } else {
+                    color
+                }
             };
             for (row, (_, notice)) in c
                 .race
                 .notices
                 .iter()
-                .rev()
-                .take_while(|(at, _)| c.game_now().saturating_duration_since(*at).as_secs() < 8)
+                .filter(|(at, _)| {
+                    c.game_now().saturating_duration_since(*at) <= Duration::from_secs(10)
+                })
                 .filter(|(_, n)| {
                     if matches!(n, rivive::Notice::Finish { .. }) {
                         app.options.cl_show_finish_messages != 0
@@ -1122,37 +1117,90 @@ impl Renderer {
                 .enumerate()
             {
                 use rivive::Notice;
-                let (msg, color) = match notice {
+                let y = (start + row as f32 * 46.) * unit;
+                let mut x = w - 10. * unit;
+                let label = |x: &mut f32, name: &str, color| {
+                    *x -= canvas.width(name, font);
+                    canvas.outlined(name, *x, y + 36. * unit, font, color);
+                };
+                let tee = |s: &Snapshot, x: f32, id: i32, emote: i32| {
+                    self.player_tee(
+                        (s, id, 1.),
+                        vec2(x, y + 23. * unit),
+                        unit,
+                        if emote == 4 { 0. } else { std::f32::consts::PI },
+                        Stance::default(),
+                        emote,
+                    );
+                };
+                match notice {
                     Notice::Kill {
+                        portraits,
+                        team,
                         killer,
                         victim,
                         weapon,
-                    } if killer != victim && *weapon >= 0 => {
-                        let weapons = [
-                            tr("hammer", "молот"),
-                            tr("gun", "пистолет"),
-                            tr("shotgun", "дробовик"),
-                            tr("grenade", "граната"),
-                            tr("laser", "лазер"),
-                            tr("ninja", "ниндзя"),
-                        ];
-                        (
-                            format!("{killer}   [{}]   {victim}", weapons[*weapon as usize]),
-                            if own.as_deref() == Some(killer.as_str()) {
-                                ink(killer)
-                            } else {
-                                ink(victim)
-                            },
-                        )
+                        killer_id,
+                        victim_id,
+                        special,
+                        blue,
+                    } => {
+                        let team = *team;
+                        label(&mut x, victim, ink(victim, team));
+                        x -= 24. * unit;
+                        let flag = |x: f32, id: i32, mask| {
+                            if let Some(carrier) = blue
+                                && special & mask != 0
+                            {
+                                self.flag_icon(
+                                    usize::from(*carrier == id),
+                                    vec2(x, y + 16. * unit),
+                                    64. * unit,
+                                );
+                            }
+                        };
+                        flag(x, *victim_id, 1);
+                        tee(portraits, x, *victim_id, 1);
+                        x -= 76. * unit;
+                        if *weapon >= 0 {
+                            let rect = self::weapon(*weapon);
+                            canvas.sprite(
+                                &self.game,
+                                rect,
+                                vec2(x, y + 28. * unit),
+                                vec2(rect.w, rect.h).normalize() * 96. * unit,
+                                0.,
+                                false,
+                                WHITE,
+                            );
+                        }
+                        if killer_id != victim_id {
+                            x -= 76. * unit;
+                            flag(x - 32. * unit, *killer_id, 2);
+                            tee(portraits, x, *killer_id, 4);
+                            x -= 32. * unit;
+                            label(&mut x, killer, ink(killer, team));
+                        }
                     }
-                    Notice::Kill { victim, .. } => {
-                        (format!("{}   {victim}", tr("Death", "Смерть")), ink(victim))
+                    Notice::TeamKill {
+                        team,
+                        ids,
+                        portraits,
+                    } => {
+                        label(
+                            &mut x,
+                            &format!("{} {team}", tr("Team", "Команда")),
+                            team_ink(*team),
+                        );
+                        x -= 24. * unit;
+                        for &id in ids.iter().rev() {
+                            tee(portraits, x, id, 1);
+                            x -= 44. * unit;
+                        }
                     }
-                    Notice::TeamKill(team) => (
-                        format!("{}   {team}", tr("Team wipe", "Гибель команды")),
-                        PINK,
-                    ),
                     Notice::Finish {
+                        portraits,
+                        id,
                         name,
                         time,
                         personal,
@@ -1166,19 +1214,17 @@ impl Renderer {
                         } else {
                             tr("Finish", "Финиш")
                         };
-                        (
-                            format!(
+                        label(
+                            &mut x,
+                            &format!(
                                 "{name}   {record}   {}",
                                 rivive::snapshot::format_race_time(*time, s.race_precision())
                             ),
                             MINT,
-                        )
+                        );
+                        tee(portraits, x - 24. * unit, *id, 2);
                     }
                 };
-                let msg = fit(canvas, &msg, 330., 16);
-                let width = canvas.width(&msg, 16);
-                let y = self.below_status(app) + row as f32 * 30.;
-                canvas.outlined(&msg, w - width - 12., y + 17., 16, color);
             }
         }
         if app.show_broadcasts()
@@ -1399,14 +1445,5 @@ mod hud_tests {
         assert_eq!(split_text("CP", &split, true, 0), "CP   00:42   -1");
         assert_eq!(split_text("CP", &split, true, 2), "CP   00:42.01   -1.99");
         assert_eq!(split_text("CP", &split, true, 3), "CP   00:42.010   -1.999");
-    }
-    #[test]
-    fn prefer_scoreboard_latency_and_fall_back_to_rtt() {
-        let rtt = Some(Duration::from_millis(187));
-        assert_eq!(ping_label(Some(0), rtt), "187 ms");
-        assert_eq!(ping_label(None, rtt), "187 ms");
-        assert_eq!(ping_label(Some(131), rtt), "131 ms");
-        assert_eq!(ping_label(None, None), "– ms");
-        assert_eq!(ping_label(Some(0), None), "0 ms");
     }
 }

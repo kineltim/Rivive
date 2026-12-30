@@ -24,12 +24,24 @@ pub struct Split {
 #[derive(Debug)]
 pub enum Notice {
     Kill {
+        portraits: Box<Snapshot>,
+        team: i32,
+        killer_id: i32,
+        victim_id: i32,
+        special: i32,
+        blue: Option<i32>,
         killer: String,
         victim: String,
         weapon: i32,
     },
-    TeamKill(i32),
+    TeamKill {
+        team: i32,
+        ids: Vec<i32>,
+        portraits: Box<Snapshot>,
+    },
     Finish {
+        portraits: Box<Snapshot>,
+        id: i32,
         name: String,
         time: i64,
         difference: i64,
@@ -229,7 +241,7 @@ impl Client {
             }
             4 => {
                 let (killer, victim, weapon) = (r.int()?, r.int()?, r.int()?);
-                let _special = r.int()?;
+                let special = r.int()?;
                 if (0..128).contains(&killer)
                     && (0..128).contains(&victim)
                     && (-3..=5).contains(&weapon)
@@ -239,6 +251,18 @@ impl Client {
                         self.race.push(
                             self.event_time(),
                             Notice::Kill {
+                                portraits: self
+                                    .snapshot()
+                                    .map(|s| s.portraits(&[victim, killer]))
+                                    .unwrap_or_default(),
+                                team: self.race_team(victim).unwrap_or_default(),
+                                killer_id: killer,
+                                victim_id: victim,
+                                special,
+                                blue: self
+                                    .snapshot()
+                                    .and_then(Snapshot::flag_carriers)
+                                    .map(|p| p[1]),
                                 killer: self.player_name(killer),
                                 victim: self.player_name(victim),
                                 weapon,
@@ -348,6 +372,11 @@ impl Client {
                         self.race.push(
                             self.event_time(),
                             Notice::Finish {
+                                portraits: self
+                                    .snapshot()
+                                    .map(|s| s.portraits(&[id]))
+                                    .unwrap_or_default(),
+                                id,
                                 name,
                                 time,
                                 difference,
@@ -378,7 +407,7 @@ impl Client {
             }
             TEAM_KILL => {
                 let team = r.int()?;
-                let _first = r.int()?;
+                let first = r.int()?;
                 if (0..128).contains(&team) {
                     self.stats.team_kill(&self.teams, team);
                     if self
@@ -391,7 +420,33 @@ impl Client {
                         let r = self.race_rec.stop();
                         self.race_result(r);
                     }
-                    self.race.push(self.event_time(), Notice::TeamKill(team));
+                    if let Some(s) = self.snapshot() {
+                        use crate::snapshot::{DDNET_CHARACTER, PLAYER_INFO};
+                        let mut ids: Vec<_> = s
+                            .objects(PLAYER_INFO)
+                            .map(|(id, _)| id)
+                            .filter(|&id| self.race_team(id) == Some(team))
+                            .collect();
+                        ids.sort_by_key(|&id| {
+                            std::cmp::Reverse((
+                                id == first,
+                                s.extended_get(DDNET_CHARACTER, id)
+                                    .and_then(|d| d.get(4))
+                                    .copied()
+                                    .unwrap_or_default(),
+                            ))
+                        });
+                        ids.truncate(4);
+                        let portraits = s.portraits(&ids);
+                        self.race.push(
+                            self.event_time(),
+                            Notice::TeamKill {
+                                team,
+                                ids,
+                                portraits,
+                            },
+                        );
+                    }
                 }
             }
             MAP_INFO => {

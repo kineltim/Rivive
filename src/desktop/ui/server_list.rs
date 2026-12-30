@@ -245,6 +245,29 @@ pub(super) fn midpoint(r: Rect) -> f32 {
 }
 
 // Keep the list, filter column and input fields in the same menu coordinates.
+fn filter_check(c: &Canvas, rect: Rect, label: &str, checked: bool, hot: bool) {
+    let x = rect.x;
+    let y = rect.y + 9.;
+    c.rounded(
+        Rect::new(x, y - 8.5, 17., 17.),
+        3.,
+        WHITE.with_alpha(if hot { 0.4 } else { 0.25 }),
+    );
+    if checked {
+        center(c, "×", x + 8.5, y + 5., 16, WHITE);
+    }
+    let size = (11..=14)
+        .rev()
+        .find(|&n| c.width(label, n) <= rect.w - 27.)
+        .unwrap_or(11);
+    c.outlined(
+        &fit(c, label, rect.w - 27., size),
+        x + 25.,
+        y + 5.,
+        size,
+        WHITE,
+    );
+}
 pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, right: f32) -> bool {
     let c = &renderer.canvas;
     let tr = language(app.locale);
@@ -353,31 +376,12 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
                 _ => 232.,
             };
             let r = Rect::new(x, y + shift - 9., width, 18.);
-            let y = y + shift;
             let hot = r.contains(m);
             if hot && k.clicked() {
                 *value = !*value;
                 changed = true;
             }
-            c.rounded(
-                Rect::new(x, y - 8.5, 17., 17.),
-                3.,
-                WHITE.with_alpha(if hot { 0.4 } else { 0.25 }),
-            );
-            if *value {
-                center(c, "×", x + 8.5, y + 5., 16, WHITE);
-            }
-            let size = (11..=14)
-                .rev()
-                .find(|&n| c.width(label, n) <= width - 27.)
-                .unwrap_or(11);
-            c.outlined(
-                &fit(c, label, width - 27., size),
-                x + 25.,
-                y + 5.,
-                size,
-                WHITE,
-            );
+            filter_check(c, r, label, *value, hot);
         }
         let code = f.br_filter_country_index;
         let flag = Rect::new(x + 174.4, 300.2 + shift, 43.2, 21.6);
@@ -537,7 +541,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
         );
     }
     if panel == 0 && !b.lan {
-        let y = shift + 354.;
+        let y = shift + 354.2;
         let ranks = b.ranks.enabled;
         for (i, label) in [
             tr("Indicate map finish", "Показ. пройденные карты"),
@@ -556,7 +560,7 @@ pub(super) fn controls(renderer: &Renderer, app: &mut App, m: Vec2, left: f32, r
             } else {
                 b.filters.br_filter_unfinished_map
             };
-            settings::check(c, rect, label, checked, hot);
+            filter_check(c, rect, label, checked, hot);
             if hot && i == 0 {
                 let mut hint = tr(
                     "Send name to info.ddnet.org",

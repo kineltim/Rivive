@@ -205,6 +205,27 @@ pub struct Snapshot {
     race7_kind: OnceLock<Option<i32>>,
 }
 impl Snapshot {
+    /// Keep only the player records needed by a short-lived HUD notice.
+    pub(crate) fn portraits(&self, ids: &[i32]) -> Box<Self> {
+        let mut out = Box::<Self>::default();
+        let mut skins = BTreeMap::new();
+        for &id in ids {
+            for key in [
+                (6 << 16),
+                (CLIENT_INFO << 16) | id,
+                (PLAYER_INFO << 16) | id,
+            ] {
+                if let Some(data) = self.items.get(&key) {
+                    out.items.insert(key, data.clone());
+                }
+            }
+            if self.appearance7(id).is_some() {
+                skins.insert(id, self.skins7.get().unwrap()[&id].clone());
+            }
+        }
+        out.skins7 = skins.into();
+        out
+    }
     pub fn objects(&self, kind: i32) -> impl Iterator<Item = (i32, &[i32])> {
         self.items
             .range((kind << 16)..=((kind << 16) | 65535))
