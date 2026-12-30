@@ -214,6 +214,9 @@ impl Dummy {
         {
             self.hammer_fire = hammer.fire;
             self.other.input.fire = (hammer.fire + 1) & 62;
+            if self.settings.restore == 0 {
+                self.other.select_weapon(1);
+            }
         }
         if let Some(weapon) = self.restore_weapon.take()
             && self.settings.restore != 0
@@ -896,6 +899,59 @@ mod tests {
 
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
+    fn weapon_after_respawn() -> Result<()> {
+        let (_server, addr) = crate::test_server::start()?;
+        let mut a = App::new(
+            vec2(1024., 720.),
+            Config {
+                cache: None,
+                ..Default::default()
+            },
+            None,
+            true,
+        );
+        a.keys.focused = true;
+        a.join_from_browser(addr.to_string(), false);
+        let view = View::new(Vec2::ZERO, 1., a.keys.size);
+        let start = Instant::now();
+        let step = |a: &mut App| -> Result<()> {
+            ensure!(start.elapsed() < Duration::from_secs(10), "respawn timeout");
+            a.update_players(view)?;
+            a.keys.finish();
+            sleep(Duration::from_millis(2));
+            Ok(())
+        };
+        while a.active_client().snapshots < 5 {
+            step(&mut a)?;
+        }
+        a.keys.press(KeyCode::Digit1, false, None);
+        step(&mut a)?;
+        a.keys.release_key(KeyCode::Digit1);
+        while weapon_in_hand(a.active_client()) != Some(1) {
+            step(&mut a)?;
+        }
+        let selected = a.active_client().snapshots;
+        while a.active_client().snapshots < selected + 10 {
+            step(&mut a)?;
+        }
+        let id = a.active_client().snapshot().unwrap().local_id().unwrap();
+        a.command("kill")?;
+        while !a.active_client().stats(id).is_some_and(|s| s.deaths > 0) {
+            step(&mut a)?;
+        }
+        while weapon_in_hand(a.active_client()).is_none() {
+            step(&mut a)?;
+        }
+        let spawned = a.active_client().snapshots;
+        while a.active_client().snapshots < spawned + 30 {
+            step(&mut a)?;
+        }
+        assert_eq!(weapon_in_hand(a.active_client()), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn hook_preview_flag_and_owner_on_original_server() -> Result<()> {
         let (_server, addr) = crate::test_server::start()?;
         let mut a = App::new(
@@ -1436,6 +1492,15 @@ mod tests {
         d.stop_hammer();
         assert_eq!(d.other.input.wanted_weapon, 0);
         assert!(d.restore_weapon.is_none());
+        d.other.select_weapon(2);
+        d.other.hammer = Some(Hammer {
+            target: [0, -100],
+            fire: 1,
+            remaining: 24,
+            sent: true,
+        });
+        d.stop_hammer();
+        assert_eq!(d.other.input.wanted_weapon, 1);
         Ok(())
     }
 

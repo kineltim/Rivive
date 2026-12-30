@@ -70,6 +70,7 @@ pub struct Keys {
     pub(super) aim: Vec2,
     pub(super) touch: super::touch::Panel,
     pub motion_delta: Vec2,
+    mouse_frame: Option<(Vec2, Vec2)>,
     pub action_target: Option<Vec2>,
     pub sub_tick_aiming: bool,
     pub(super) swap_input: Option<super::dummy::Holds>,
@@ -128,6 +129,7 @@ impl Keys {
             aim: vec2(100., 0.),
             touch: Default::default(),
             motion_delta: Vec2::ZERO,
+            mouse_frame: None,
             action_target: None,
             sub_tick_aiming: true,
             swap_input: None,
@@ -392,6 +394,7 @@ impl Keys {
         self.wheel = 0.;
         self.horizontal_wheel = 0.;
         self.motion_delta = Vec2::ZERO;
+        self.mouse_frame = None;
         self.action_target = None;
     }
     pub(super) fn reset_key_reader(&mut self) {
@@ -420,6 +423,7 @@ impl Keys {
         self.buttons.clear();
     }
     pub fn swap_aim(&mut self, aim: &mut Vec2) {
+        self.mouse_frame = None;
         std::mem::swap(&mut self.aim, aim);
         self.touch.clear();
         // A button held through the swap belongs to the previous player.
@@ -600,6 +604,7 @@ impl Keys {
         }
     }
     fn aim_stick(&mut self, raw: Vec2, delta: Vec2, spec: bool) {
+        self.mouse_frame = None;
         if !spec && self.camera.inp_controller_absolute != 0 {
             self.aim = self.camera.absolute_aim(raw);
         } else {
@@ -668,7 +673,13 @@ impl Keys {
                     return;
                 }
                 self.motion_delta += movement;
-                self.aim = self.camera.clamp(self.aim + movement);
+                // SDL_GetRelativeMouseState sums raw deltas before DDNet
+                // applies sensitivity and clamps. Keep a preview for clicks.
+                let (origin, sum) = self.mouse_frame.get_or_insert((self.aim, Vec2::ZERO));
+                *sum += v;
+                self.aim = self
+                    .camera
+                    .clamp(*origin + *sum * self.camera.sensitivity(self.sensitivity));
             }
         }
     }
@@ -1233,6 +1244,25 @@ mod tests {
     }
 
     #[test]
+    fn mouse_sensitivity_matches_ddnet_frame_delta() {
+        let mut keys = Keys::new(vec2(1280., 800.));
+        keys.focused = true;
+        keys.grab = CursorGrabMode::Locked;
+        keys.sensitivity = 0.35;
+        keys.aim = vec2(399., 0.);
+        keys.motion((20., 0.));
+        keys.motion((-20., 0.));
+        assert_eq!(keys.target(), vec2(399., 0.));
+        keys.finish();
+        keys.aim = Vec2::ZERO;
+        keys.motion((5., -5.));
+        assert_eq!(keys.target(), vec2(1.75, -1.75));
+        let mut controls = super::super::Controls::default();
+        controls.movement(&keys);
+        assert_eq!(controls.input.target, [1, -1]);
+    }
+
+    #[test]
     fn relative_aim_and_release() {
         for (sensitivity, expected) in [(1., vec2(772., 250.)), (2., vec2(744., 200.))] {
             let mut keys = Keys::new(vec2(800., 600.));
@@ -1243,6 +1273,7 @@ mod tests {
             keys.grab = CursorGrabMode::Locked;
             keys.motion((1000., 0.));
             assert_eq!(keys.pointer(1.).x, 782.);
+            keys.finish();
             keys.motion((-28., -50.));
             assert_eq!(keys.pointer(1.), expected);
             keys.event(&WindowEvent::Focused(false));

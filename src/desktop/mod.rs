@@ -122,7 +122,6 @@ struct Controls {
     demo_drag: Option<Vec2>,
     icons: bool,
     action_target: Option<Vec2>,
-    weapon_ticks: u8,
 }
 fn weapon_in_hand(c: &Client) -> Option<i32> {
     let s = c.snapshot()?;
@@ -176,15 +175,15 @@ impl Controls {
         vec2(x, y) + self.motion.offset
     }
     fn select_weapon(&mut self, weapon: i32) {
+        // DDNet keeps direct selection across snapshots and respawns.
+        // A wheel step explicitly clears it before cycling.
         self.input.wanted_weapon = weapon;
-        self.weapon_ticks = 0;
     }
     fn start_chat(&mut self, team: bool, prefill: &str, reset: bool) {
         self.release();
         self.team = team;
         self.chat = Some(self.editor.begin(prefill, reset));
         self.input.chatting = true;
-        self.input.wanted_weapon = 0;
     }
     fn update(
         &mut self,
@@ -380,7 +379,7 @@ impl Controls {
         // Keep the aim sampled at the click until the next actual input packet.
         self.action_target = keys.sampled_target(self.action_target);
         let target = self.action_target.unwrap_or_else(|| keys.target());
-        self.input.target = target.round().as_ivec2().to_array();
+        self.input.target = target.as_ivec2().to_array();
         if let Some(i) =
             (1..=5).find(|&i| keys.hit(Action::Weapon(i)) || keys.held(Action::Weapon(i)))
         {
@@ -451,14 +450,6 @@ impl Controls {
         }
         if previous != c.last_input_tick() {
             self.commit_buttons();
-            // Direct input triggers a switch, but DDNet reads the requested
-            // weapon from predicted input, which can trail by several ticks.
-            if self.input.wanted_weapon != 0 {
-                self.weapon_ticks += 1;
-                if self.weapon_ticks >= 50 || weapon_in_hand(c) == Some(self.input.wanted_weapon) {
-                    self.select_weapon(0);
-                }
-            }
         }
         Ok(())
     }
@@ -675,6 +666,15 @@ impl App {
     }
     fn disconnect(&mut self) {
         self.console.debug("Disconnecting");
+        if self.local.is_none() && self.client.as_ref().is_some_and(|c| c.playback().is_none()) {
+            self.browsing = true;
+            self.browser.clear_focus();
+            if self.browser.entries.is_empty() {
+                self.browser.refresh();
+            } else {
+                self.browser.probe_favorites();
+            }
+        }
         self.tutorial = None;
         self.connection_prompt = None;
         self.stop_active_video();

@@ -104,6 +104,7 @@ if test "${DDNET_EXPORT_GUI:-0}" = 1; then
     console 'cl_video_recorder_fps 2'
     console disconnect
     press F1
+    press Escape
     press d
     sleep .6
     xdotool type --delay 35 sixup

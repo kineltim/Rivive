@@ -72,6 +72,7 @@ grep -Eh '^Online .*Tutorial' data/rivive/dumps/local_*.txt
 console disconnect
 press F1
 kill -0 "$server"
+press Escape
 press r
 if kill -0 "$server" 2>/dev/null; then exit 1; fi
 press d

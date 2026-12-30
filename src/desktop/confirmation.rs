@@ -223,6 +223,18 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn disconnect_returns_to_browser() -> Result<()> {
+        let mut a = App::new(vec2(1024., 720.), Config::default(), None, true);
+        a.browsing = true;
+        a.join_from_browser("127.0.0.1:8303".into(), false);
+        assert!(a.client.is_some());
+        a.command("disconnect")?;
+        assert!(a.client.is_none() && a.browsing);
+        assert_eq!(a.browser.host, "127.0.0.1:8303");
+        Ok(())
+    }
+
+    #[test]
     fn locked_server_prompts_only_after_confirmation() {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);
         a.keys.focused = true;

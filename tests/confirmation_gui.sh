@@ -80,6 +80,9 @@ press ctrl+d
 press Return
 for attempt in {1..40}; do if grep -Fq "'Runner' has left" server.log; then break; fi; sleep .1; done
 grep -F "'Runner' has left" server.log
+sleep 1
+snap browser
+press Escape
 press Escape
 snap quit
 press Escape

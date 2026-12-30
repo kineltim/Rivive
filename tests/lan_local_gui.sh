@@ -82,7 +82,7 @@ status_dump() {
     cat data/rivive/dumps/local_*.txt >status.txt
 }
 join() {
-    press p
+    if [[ $1 == start ]]; then press p; fi
     sleep 1.4
     snap "$1"
     menu_click 500 395

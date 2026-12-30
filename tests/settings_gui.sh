@@ -326,6 +326,7 @@ snap reopened
 click 77 29; snap back
 xdotool key ctrl+d; sleep .8
 snap post
+press Escape
 press r
 test ! -d "$dir"
 if kill -0 "$game" 2>/dev/null; then xdotool key q; sleep .4; fi
