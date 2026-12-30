@@ -65,6 +65,7 @@ pub struct Keys {
     failed: bool,
     fallback_offset: Vec2,
     emote_stick: bool,
+    pub drawable: Vec2,
     pub size: Vec2,
     pub cursor: Vec2,
     pub(super) aim: Vec2,
@@ -81,7 +82,13 @@ pub struct Keys {
     pub chat: super::chat::Settings,
 }
 impl Keys {
-    pub fn new(size: Vec2) -> Self {
+    // DDNet CGraphics_Threaded::AdjustViewport anchors a minimum 5:4
+    // viewport at the top left. The window itself retains its full size.
+    fn viewport(drawable: Vec2) -> Vec2 {
+        vec2(drawable.x, drawable.y.min((4. * drawable.x / 5.).floor())).max(Vec2::ONE)
+    }
+    pub fn new(drawable: Vec2) -> Self {
+        let size = Self::viewport(drawable);
         Self {
             bindings: Bindings::default(),
             ime: Default::default(),
@@ -124,6 +131,7 @@ impl Keys {
             failed: false,
             fallback_offset: Vec2::ZERO,
             emote_stick: false,
+            drawable,
             size,
             cursor: size * 0.5,
             aim: vec2(100., 0.),
@@ -695,7 +703,8 @@ impl Keys {
                 self.reset();
             }
             WindowEvent::Resized(s) => {
-                self.size = vec2(s.width as f32, s.height as f32).max(Vec2::ONE);
+                self.drawable = vec2(s.width as f32, s.height as f32).max(Vec2::ONE);
+                self.size = Self::viewport(self.drawable);
                 self.cursor = self.cursor.clamp(Vec2::ZERO, self.size - Vec2::ONE);
             }
             WindowEvent::CursorMoved { position, .. } if self.grab == CursorGrabMode::None => {
@@ -884,6 +893,22 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn narrow_window_uses_ddnet_viewport_after_resize() {
+        let mut keys = Keys::new(vec2(1280., 800.));
+        for (w, h, expected) in [
+            (320, 1216, 256),
+            (641, 920, 512),
+            (800, 640, 640),
+            (1280, 720, 720),
+            (0, 0, 1),
+        ] {
+            keys.event(&WindowEvent::Resized(winit::dpi::PhysicalSize::new(w, h)));
+            assert_eq!(keys.drawable, vec2(w.max(1) as f32, h.max(1) as f32));
+            assert_eq!(keys.size, vec2(w.max(1) as f32, expected as f32));
+            assert!(keys.cursor.cmplt(keys.size).all());
+        }
+    }
     #[test]
     fn spectator_hook_only_blocks_the_original_button_until_repress() {
         let mut keys = Keys::new(Vec2::ONE);

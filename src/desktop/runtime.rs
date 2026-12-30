@@ -82,7 +82,7 @@ impl Session {
             "Rivive - DDNet Rust ({}) - Alpha",
             gpu.backend.name
         ));
-        let mut renderer = Renderer::new(Canvas::new(gpu, size)?)?;
+        let mut renderer = Renderer::new(Canvas::new(gpu, app.keys.size)?)?;
         if let Err(e) = demos::init_directories() {
             eprintln!("Demo directories: {e}");
         }
@@ -545,9 +545,13 @@ impl Session {
             let vsync = app.keys.camera.gfx_vsync != 0;
             canvas.gpu.set_vsync(vsync);
             if let Some(presenter) = &mut self.presenter {
-                presenter.submit(canvas.frame.get_mut(), canvas.size, vsync)?;
+                presenter.submit(canvas.frame.get_mut(), app.keys.drawable, vsync)?;
             } else {
-                self.frames += u32::from(canvas.gpu.present(canvas.frame.get_mut(), canvas.size)?);
+                self.frames += u32::from(
+                    canvas
+                        .gpu
+                        .present(canvas.frame.get_mut(), app.keys.drawable)?,
+                );
             }
         }
         Ok(true)

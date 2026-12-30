@@ -142,6 +142,8 @@ pub struct Batch {
 }
 #[derive(Default)]
 pub struct Frame {
+    // Travel with the queued geometry, even if the window resizes again.
+    pub viewport: Option<Vec2>,
     pub vertices: Vec<Vertex>,
     pub batches: Vec<Batch>,
     pub tiles: Vec<TileInstance>,
@@ -795,6 +797,9 @@ impl Gpu {
                 })],
                 ..Default::default()
             });
+            if let Some(size) = frame.viewport {
+                pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
+            }
             if !self.quad_as_triangle {
                 pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
             }

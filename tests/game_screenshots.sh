@@ -51,6 +51,14 @@ for attempt in {1..100}; do
 done
 grep -q 'entered the game' "$out/server.log"
 shot hud
+# DDNet caps viewport height at floor(4 * width / 5), anchored at the top.
+xdotool windowsize --sync "$win" 641 780
+shot narrow
+test "$(magick "$out/narrow.png" -crop 641x268+0+512 -format '%[fx:maxima]' info:)" = 0
+test "$(magick "$out/narrow.png" -crop 641x1+0+511 -format '%[fx:maxima>0]' info:)" = 1
+xdotool windowsize --sync "$win" 1280 800
+shot restored
+test "$(magick "$out/restored.png" -crop 1280x1+0+799 -format '%[fx:maxima>0]' info:)" = 1
 # DDNet's race defaults use equals for spectate_next.
 press F1
 xdotool type --delay 25 "bind equals +statboard"

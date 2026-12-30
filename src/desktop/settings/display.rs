@@ -574,7 +574,7 @@ impl App {
             .display
             .exclusive_hz
             .unwrap_or_else(|| self.display.desktop.as_ref().map_or(60, |d| d.2));
-        let size = self.keys.size;
+        let size = self.keys.drawable;
         let title = format!(
             "{}: {}",
             tr("Current", "Текущий"),

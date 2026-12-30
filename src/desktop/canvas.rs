@@ -220,6 +220,7 @@ impl Canvas {
         self.size = size.max(Vec2::ONE);
         self.screen_layout();
         let frame = self.frame.get_mut();
+        frame.viewport = Some(self.size);
         frame.vertices.clear();
         frame.batches.clear();
         frame.tiles.clear();

@@ -1293,6 +1293,8 @@ impl Renderer {
     }
 
     fn draw_cursor(&self, weapon: i32, position: Vec2, alpha: f32) {
+        // CHud::RenderCursor uses a 64-unit diagonal at zoom 1.
+        let scale = View::new(Vec2::ZERO, 1., self.canvas.size).scale;
         let row = match weapon {
             0 => 0,
             2 => 6,
@@ -1305,7 +1307,7 @@ impl Renderer {
             &self.game,
             game_rect(0, row, 2, 2),
             position,
-            Vec2::splat(34.),
+            Vec2::splat(64. * std::f32::consts::FRAC_1_SQRT_2 * scale),
             0.,
             false,
             WHITE.with_alpha(alpha),

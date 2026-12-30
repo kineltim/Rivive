@@ -175,7 +175,7 @@ impl Panel {
         f
     }
     fn event(&mut self, keys: &mut Keys, id: u64, phase: TouchPhase, p: Vec2) {
-        if !p.is_finite() {
+        if !p.is_finite() || (phase == TouchPhase::Started && p.y >= keys.size.y) {
             return;
         }
         let Some(ctx) = self.context else {
