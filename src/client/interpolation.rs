@@ -81,6 +81,44 @@ enum Motion {
     SmoothRemote,
 }
 
+// A new snapshot can arrive halfway through easing out a hammer correction.
+// Continue the previous speed on each axis only while it closes the new gap.
+#[derive(Clone, Copy)]
+struct FlightBlend {
+    error: [f32; 2],
+    tangent: [f32; 2],
+    since: Instant,
+    span: f32,
+}
+impl FlightBlend {
+    fn new(error: [f32; 2], velocity: [f32; 2], since: Instant) -> Self {
+        let span = (error[0].hypot(error[1]) / 420.).clamp(0.080, 0.180);
+        // Cubic Hermite with zero terminal speed. Limit the initial slope
+        // so a reversal or a smaller correction cannot overshoot the target.
+        let tangent = std::array::from_fn(|i| {
+            let limit = -2. * error[i];
+            (velocity[i] * span).clamp(limit.min(0.), limit.max(0.))
+        });
+        Self {
+            error,
+            tangent,
+            since,
+            span,
+        }
+    }
+
+    fn sample(self, now: Instant) -> ([f32; 2], [f32; 2]) {
+        let t = (now.saturating_duration_since(self.since).as_secs_f32() / self.span).min(1.);
+        let u = 1. - t;
+        let offset =
+            std::array::from_fn(|i| u * u * (self.error[i] * (1. + 2. * t) + self.tangent[i] * t));
+        let velocity = std::array::from_fn(|i| {
+            u * (self.tangent[i] * (1. - 3. * t) - 6. * t * self.error[i]) / self.span
+        });
+        (offset, velocity)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Correction {
     tick: i32,
@@ -91,6 +129,7 @@ pub(super) struct Correction {
     span: f32,
     segment: Segment,
     linked: Option<Instant>,
+    flight: Option<FlightBlend>,
 }
 impl Correction {
     fn remaining(&self, now: Instant) -> [f32; 2] {
@@ -115,6 +154,7 @@ impl Correction {
             span: 0.08,
             segment,
             linked: linked.then_some(now),
+            flight: None,
         };
         let Some(old) = previous else {
             return next;
@@ -138,8 +178,20 @@ impl Correction {
                 .filter(|at| now.saturating_duration_since(*at) < Duration::from_millis(160))
         });
         let linked = next.linked.is_some();
-        if (linked || !matches!(motion, Motion::Local)) && distance > 1. {
-            let residual = old.remaining(now);
+        let adjust = (linked || !matches!(motion, Motion::Local)) && distance > 1.;
+        if adjust {
+            let mut residual = old.remaining(now);
+            if linked {
+                let (offset, velocity) = old.flight.map_or((residual, [0.; 2]), |b| b.sample(now));
+                next.flight = Some(FlightBlend::new(
+                    std::array::from_fn(|i| offset[i] + delta[i]),
+                    velocity,
+                    now,
+                ));
+            } else if let Some(blend) = old.flight {
+                residual = blend.sample(now).0;
+            }
+            // Preserve the original aim timeline used by the dummy hammer.
             next.error = std::array::from_fn(|i| residual[i] + delta[i]);
             let magnitude = next.error[0].hypot(next.error[1]);
             next.span = if linked {
@@ -152,11 +204,14 @@ impl Correction {
                 (magnitude / 900.).clamp(0.020, 0.12)
             };
         } else {
+            next.flight = old.flight;
             next.error = old.error;
             next.since = old.since;
             next.span = old.span;
         }
-        let offset = next.remaining(now);
+        let offset = next
+            .flight
+            .map_or_else(|| next.remaining(now), |b| b.sample(now).0);
         next.shown = std::array::from_fn(|i| raw[i] + offset[i]);
         next
     }
@@ -397,8 +452,11 @@ impl Client {
                 );
                 if commit {
                     slot.set(Some(corrected));
+                    out.position = corrected.shown;
+                } else {
+                    let offset = corrected.remaining(now);
+                    out.position = std::array::from_fn(|i| out.position[i] + offset[i]);
                 }
-                out.position = corrected.shown;
             }
             out
         };
@@ -608,6 +666,49 @@ mod tests {
         assert!(sample(Some(large), 64., 21, Motion::Remote).shown[0] < 32.);
         assert_eq!(sample(Some(large), 64., 61, Motion::Remote).shown[0], 64.);
         assert_eq!(sample(Some(b), 500., 12, Motion::Remote).shown, [500., 30.]);
+    }
+    #[test]
+    fn flight_retarget_keeps_speed_without_overshooting_or_delaying_aim() {
+        let t = Instant::now();
+        let sample = |prev, ms, y, linked| {
+            let raw = [10., y];
+            Correction::sample(
+                prev,
+                raw,
+                10,
+                t + Duration::from_millis(ms),
+                Segment {
+                    tick: 12,
+                    start: raw,
+                    end: raw,
+                    fraction: 0.,
+                },
+                linked,
+                Motion::Local,
+            )
+        };
+        let first = sample(None, 0, 500., true);
+        let hit = sample(Some(first), 0, 480., true);
+        let mid = sample(Some(hit), 40, 480., false);
+        assert_eq!(mid.shown, [10., 490.]);
+        assert!(mid.remaining(mid.at)[1] < 4.);
+        let next = sample(Some(mid), 40, 470., false);
+        assert_eq!(next.shown, mid.shown);
+        assert_eq!(
+            mid.flight.unwrap().sample(mid.at).1,
+            next.flight.unwrap().sample(mid.at).1
+        );
+        for target in [489., 505.] {
+            let turn = sample(Some(next), 40, target, true);
+            let mut y = turn.shown[1];
+            for ms in 41..=121 {
+                let p = turn.flight.unwrap().sample(t + Duration::from_millis(ms)).0[1] + target;
+                assert!((y.min(target)..=y.max(target)).contains(&p));
+                y = p;
+            }
+            assert_eq!(y, target);
+        }
+        assert_eq!(sample(Some(next), 41, 950., true).shown, [10., 950.]);
     }
     #[test]
     fn flight_correction_survives_a_skipped_render_tick() {
