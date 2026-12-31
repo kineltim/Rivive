@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Rendering in 0.10.86|
+Rivive skips empty areas of tile layers and reuses graphics commands and upload buffers. Drawing players and scores takes less CPU time on busy servers.
+
 |Performance in 0.10.85|
 On Linux with VSync off, Rivive can prepare the next frame while the driver presents the previous one. Backgrounds, text and hook chains render faster with your existing settings.
 

@@ -43,6 +43,8 @@ impl Presenter {
             vertices,
             indices,
             tile_instances: tile_buffer(&source.device),
+            uploads: gpu::util::StagingBelt::new(source.device.clone(), prepare::CHUNK_SIZE),
+            draws: DrawCache::default(),
         };
         let (sender, jobs) = mpsc::channel::<(Frame, Vec2, bool)>();
         let (done, results) = mpsc::channel();

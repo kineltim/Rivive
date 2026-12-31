@@ -39,34 +39,13 @@ fn team_name(s: &Snapshot, team: i32, fallback: &str) -> String {
     }
     fallback.to_owned()
 }
-pub(super) fn rows(s: &Snapshot) -> Vec<(i32, &[i32], Option<i64>)> {
-    let timed = s.time_score();
-    let teams = !timed && s.round_info().is_some_and(|g| g.teams);
-    let mut list: Vec<_> = s
-        .objects(PLAYER_INFO)
-        .map(|(id, p)| (id, p, s.player_time(id)))
-        .collect();
-    // DDNet sorts equal scores by case-insensitive name, then client ID.
-    list.sort_by_cached_key(|&(id, p, time)| {
-        (
-            p[2] < 0,
-            if teams { p[2] } else { 0 },
-            s.match7().is_some_and(|m| m.eliminated(id)),
-            if timed {
-                time.unwrap_or(i64::MAX)
-            } else {
-                -i64::from(p[3])
-            },
-            s.name(id).to_ascii_lowercase(),
-            id,
-        )
-    });
-    list
-}
-
 // Keep the small HUD score ranking independent of the team ordering in Tab.
 fn board_rows<'a>(c: &Client, s: &'a Snapshot) -> Vec<(i32, &'a [i32], Option<i64>)> {
-    let mut list = rows(s);
+    let mut list: Vec<_> = s
+        .ranked_players()
+        .iter()
+        .map(|&(id, time)| (id, s.get(PLAYER_INFO, id).unwrap(), time))
+        .collect();
     let teams = !s.time_score() && s.round_info().is_some_and(|g| g.teams);
     list.sort_by_key(|&(id, p, _)| {
         let spectator = p[2] < 0;
@@ -1227,7 +1206,7 @@ mod tests {
         let list = board_rows(a.active_client(), s);
         assert_eq!(team_limits(a.active_client(), s).0, 12);
         assert_eq!(list[1].0, local);
-        assert_eq!(rows(s)[0].0, local);
+        assert_eq!(s.ranked_players()[0].0, local);
         let i = list
             .iter()
             .position(|(id, _, _)| s.name(*id) == "Ice Runner")

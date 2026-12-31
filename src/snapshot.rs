@@ -197,6 +197,7 @@ pub struct Snapshot {
     pub(crate) spectator_flag7: Option<Flag>,
     pub(crate) match7: Option<Match7>,
     local: OnceLock<Option<i32>>,
+    ranking: OnceLock<Vec<(i32, Option<i64>)>>,
     skins7: OnceLock<BTreeMap<i32, (Arc<Skin7>, i32)>>,
     character_kind: OnceLock<Option<i32>>,
     player_kind: OnceLock<Option<i32>>,
@@ -434,6 +435,37 @@ impl Snapshot {
         }
         (score != -9999 && score <= 0 && self.time_score()).then_some(-i64::from(score) * 1000)
     }
+    /// Player IDs and race times in score order, with spectators last.
+    /// Only snapshot data belongs here: race team grouping can change
+    /// independently and is applied by the scoreboard after this sort.
+    pub fn ranked_players(&self) -> &[(i32, Option<i64>)] {
+        self.ranking.get_or_init(|| {
+            let timed = self.time_score();
+            let teams = !timed && self.round_info().is_some_and(|g| g.teams);
+            let mut list: Vec<_> = self
+                .objects(PLAYER_INFO)
+                .map(|(id, _)| (id, self.player_time(id)))
+                .collect();
+            list.sort_by_cached_key(|&(id, time)| {
+                let info = self.get(PLAYER_INFO, id).unwrap();
+                let mut name = self.name(id);
+                name.make_ascii_lowercase();
+                (
+                    info[2] < 0,
+                    if teams { info[2] } else { 0 },
+                    self.match7().is_some_and(|m| m.eliminated(id)),
+                    if timed {
+                        time.unwrap_or(i64::MAX)
+                    } else {
+                        -i64::from(info[3])
+                    },
+                    name,
+                    id,
+                )
+            });
+            list
+        })
+    }
     pub fn local_id(&self) -> Option<i32> {
         *self.local.get_or_init(|| {
             self.objects(PLAYER_INFO)
@@ -556,14 +588,21 @@ impl Snapshot {
         Self::text(&info[..4])
     }
     pub(crate) fn text(words: &[i32]) -> String {
-        let bytes: Vec<_> = words
-            .iter()
-            .flat_map(|x| x.to_be_bytes())
-            .map(|b| b.wrapping_sub(128))
-            .take_while(|&b| b != 0)
-            .take(words.len() * 4 - 1)
-            .collect();
-        String::from_utf8_lossy(&bytes).into_owned()
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for &word in words {
+            let chunk = word.to_be_bytes().map(|b| b.wrapping_sub(128));
+            if let Some(end) = chunk.iter().position(|&b| b == 0) {
+                bytes.extend_from_slice(&chunk[..end]);
+                return Self::decode_text(bytes);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        bytes.pop(); // The last byte is reserved for the terminator.
+        Self::decode_text(bytes)
+    }
+    fn decode_text(bytes: Vec<u8>) -> String {
+        String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
     #[cfg(test)]
     pub(crate) fn delta(&self, tick: i32, data: &[u8], crc: Option<i32>) -> Result<Self> {
@@ -896,6 +935,45 @@ mod tests {
         s.tick = 42;
         pre.advance(&s, None);
         assert!(pre.get(42, 1).is_none());
+    }
+    #[test]
+    fn ranking_is_stable_until_the_next_snapshot() {
+        let mut s = Snapshot::default();
+        for (id, team, score, first) in [
+            (1, 0, 10, b'Z'),
+            (3, 0, 10, b'a'),
+            (5, 0, 10, b'A'),
+            (7, -1, 40, b'B'),
+        ] {
+            s.items
+                .insert((PLAYER_INFO << 16) | id, vec![0, id, team, score, 0]);
+            let mut info = vec![0; 17];
+            info[0] = i32::from_be_bytes([first + 128, 128, 128, 128]);
+            s.items.insert((CLIENT_INFO << 16) | id, info);
+        }
+        let ids = |s: &Snapshot| {
+            s.ranked_players()
+                .iter()
+                .map(|row| row.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&s), [3, 5, 1, 7]);
+        let next = s
+            .delta(2, &ints(&[0, 1, 0, PLAYER_INFO, 1, 0, 0, 0, 1, 0]), None)
+            .unwrap();
+        assert_eq!(ids(&next), [1, 3, 5, 7]);
+        assert_eq!(ids(&s), [3, 5, 1, 7]);
+    }
+    #[test]
+    fn packed_text_keeps_terminator_and_lossy_utf8_rules() {
+        let pack = |bytes: [u8; 4]| i32::from_be_bytes(bytes.map(|b| b.wrapping_add(128)));
+        assert_eq!(Snapshot::text(&[pack(*b"abcd")]), "abc");
+        assert_eq!(Snapshot::text(&[pack([0xd0, 0xaf, 0, 0xff])]), "Я");
+        assert_eq!(Snapshot::text(&[pack([b'x', 0xff, b'y', 0])]), "x�y");
+        assert_eq!(
+            Snapshot::text(&[pack(*b"abcd"), pack([0, b'e', b'f', b'g'])]),
+            "abcd"
+        );
     }
     #[test]
     fn extended_ids_follow_snapshot_registration() {

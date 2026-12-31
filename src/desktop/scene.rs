@@ -1,6 +1,8 @@
 //! Teeworlds map layers. Coordinates in quads and envelopes use 22.10
 //! fixed point. Tile and group offsets are already in world units.
 mod clips;
+mod coverage;
+pub(super) use coverage::Coverage;
 mod sounds;
 use super::{
     assets::MAPRES,
@@ -121,7 +123,7 @@ enum Layer {
         size: UVec2,
         tiles: Vec<[u8; 2]>,
         grid: Option<wgpu::BindGroup>,
-        occupied: [i32; 4],
+        occupied: Coverage,
         color: Vec4,
         env: [i32; 2],
         image: i32,
@@ -387,16 +389,9 @@ impl Scene {
                                 tiles.extend(std::iter::repeat_n([t[0], t[1]], count));
                             }
                             ensure!(tiles.len() == n, "missing decorative tiles");
-                            let mut occupied = [size.x as i32, size.y as i32, -1, -1];
+                            let mut occupied = Coverage::new(size);
                             for (i, _) in tiles.iter().enumerate().filter(|(_, t)| t[0] != 0) {
-                                let x = (i % size.x as usize) as i32;
-                                let y = (i / size.x as usize) as i32;
-                                occupied = [
-                                    occupied[0].min(x),
-                                    occupied[1].min(y),
-                                    occupied[2].max(x),
-                                    occupied[3].max(y),
-                                ];
+                                occupied.add(i % size.x as usize, i / size.x as usize);
                             }
                             Layer::Tiles {
                                 grid: None,
@@ -500,7 +495,7 @@ impl Scene {
                 occupied,
                 ..
             } = l
-                && occupied[2] >= 0
+                && !occupied.is_empty()
             {
                 let atlas = if *image < 0 {
                     &canvas.white
@@ -619,7 +614,11 @@ impl Scene {
                         if tint.0[3] <= 0. {
                             continue;
                         }
-                        let Some(rect) = camera.tile_rect(*size, *occupied) else {
+                        let Some(rect) = (if grid.is_some() && !debug.tiles {
+                            occupied.visible(camera, *size)
+                        } else {
+                            camera.tile_rect(*size, occupied.bounds)
+                        }) else {
                             continue;
                         };
                         if grid
@@ -645,7 +644,7 @@ impl Scene {
                             });
                         }
                         if debug.tiles {
-                            let [x, y, r, b] = *occupied;
+                            let [x, y, r, b] = occupied.bounds;
                             clips::draw(
                                 canvas,
                                 camera,

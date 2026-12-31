@@ -135,11 +135,19 @@ pub struct TileInstance {
     pub ndc: [f32; 4],
     pub color: [f32; 4],
 }
+#[derive(Clone, PartialEq)]
 pub struct Batch {
     pub tile: Option<u32>,
     pub binding: gpu::BindGroup,
     pub clip: [u32; 4],
     pub indices: Range<u32>,
+}
+#[derive(Default)]
+struct DrawCache {
+    first_index: u32,
+    triangles: bool,
+    batches: Vec<Batch>,
+    bundle: Option<gpu::RenderBundle>,
 }
 #[derive(Default)]
 pub struct Frame {
@@ -188,6 +196,8 @@ pub struct Gpu {
     pipeline: gpu::RenderPipeline,
     tile_pipeline: gpu::RenderPipeline,
     tile_instances: gpu::Buffer,
+    uploads: gpu::util::StagingBelt,
+    draws: DrawCache,
     layout: gpu::BindGroupLayout,
     sampler: gpu::Sampler,
     repeat: gpu::Sampler,
@@ -558,6 +568,8 @@ impl Gpu {
             samples,
             multisampled: None,
             adapters,
+            uploads: gpu::util::StagingBelt::new(device.clone(), prepare::CHUNK_SIZE),
+            draws: DrawCache::default(),
             device,
             queue,
             submit_lock: Default::default(),
@@ -809,15 +821,28 @@ impl Gpu {
         let quads = frame.vertices.len() / 4;
         if self.quad_as_triangle {
             if prepare::bytes(quads, true) > self.vertices.size() {
+                self.draws = DrawCache::default();
                 self.vertices = vertex_buffer(
                     &self.device,
                     prepare::bytes(quads.next_power_of_two(), true),
                 );
             }
         } else if quads as u64 * 6 * size_of::<u32>() as u64 > self.indices.size() {
+            self.draws = DrawCache::default();
             (self.vertices, self.indices) = buffers(&self.device, quads.next_power_of_two() as u32);
         }
-        if quads != 0 {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        if quads != 0
+            && !self.quad_as_triangle
+            && prepare::bytes(quads, false) <= prepare::CHUNK_SIZE
+        {
+            prepare::stage(
+                &mut self.uploads,
+                &mut encoder,
+                &self.vertices,
+                bytemuck::cast_slice(&frame.vertices),
+            );
+        } else if quads != 0 {
             prepare::upload(
                 &self.queue,
                 &self.vertices,
@@ -827,11 +852,16 @@ impl Gpu {
             );
         }
         if !frame.tiles.is_empty() {
-            self.queue
-                .write_buffer(&self.tile_instances, 0, bytemuck::cast_slice(&frame.tiles));
+            prepare::stage(
+                &mut self.uploads,
+                &mut encoder,
+                &self.tile_instances,
+                bytemuck::cast_slice(&frame.tiles),
+            );
         }
+        self.uploads.finish_and_recall_on_submit(&encoder);
         let (clear, first_index) = frame.background(view.texture());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.cache_draws(&frame.batches, first_index);
         {
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
                 color_attachments: &[Some(gpu::RenderPassColorAttachment {
@@ -852,57 +882,105 @@ impl Gpu {
             if let Some(size) = frame.viewport {
                 pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
             }
-            if !self.quad_as_triangle {
-                pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
+            let mut remaining = frame.batches.as_slice();
+            if let Some(bundle) = &self.draws.bundle {
+                let [x, y, w, h] = remaining[0].clip;
+                pass.set_scissor_rect(x, y, w, h);
+                pass.execute_bundles([bundle]);
+                remaining = &remaining[self.draws.batches.len()..];
             }
-            let mut pipeline = None;
-            let mut bound = None;
-            let mut clip = None;
-            for b in &frame.batches {
-                let tile = b.tile.is_some();
-                let mut indices = b.indices.clone();
-                if !tile {
-                    indices.start = indices.start.max(first_index);
-                    if indices.is_empty() {
-                        continue;
-                    }
-                }
-                if pipeline != Some(tile) {
-                    pass.set_pipeline(if tile {
-                        &self.tile_pipeline
-                    } else {
-                        &self.pipeline
-                    });
-                    pass.set_vertex_buffer(
-                        0,
-                        if tile {
-                            self.tile_instances.slice(..)
-                        } else {
-                            self.vertices.slice(..)
-                        },
-                    );
-                    pipeline = Some(tile);
-                    bound = None;
-                }
-                if clip != Some(b.clip) {
-                    let [x, y, w, h] = b.clip;
-                    pass.set_scissor_rect(x, y, w, h);
-                    clip = Some(b.clip);
-                }
-                if bound != Some(&b.binding) {
-                    pass.set_bind_group(0, &b.binding, &[]);
-                    bound = Some(&b.binding);
-                }
-                if let Some(i) = b.tile {
-                    pass.draw(indices, i..i + 1);
-                } else if self.quad_as_triangle {
-                    pass.draw(indices, 0..1);
-                } else {
-                    pass.draw_indexed(indices, 0, 0..1);
-                }
+            for run in remaining.chunk_by(|a, b| a.clip == b.clip) {
+                let [x, y, w, h] = run[0].clip;
+                pass.set_scissor_rect(x, y, w, h);
+                self.draw_batches(&mut pass, run, first_index);
             }
         }
         self.submit(encoder.finish());
+    }
+    // Reuse commands, never pixels: all transforms, positions, text and
+    // colors still come from the newly uploaded vertex and instance buffers.
+    fn cache_draws(&mut self, batches: &[Batch], first_index: u32) {
+        let run = batches
+            .chunk_by(|a, b| a.clip == b.clip)
+            .next()
+            .unwrap_or_default();
+        if !(16..=1024).contains(&run.len()) {
+            self.draws = DrawCache::default();
+            return;
+        }
+        let cache = &mut self.draws;
+        if cache.first_index != first_index
+            || cache.triangles != self.quad_as_triangle
+            || cache.batches != run
+        {
+            cache.bundle = None;
+            cache.first_index = first_index;
+            cache.triangles = self.quad_as_triangle;
+            cache.batches.clear();
+            cache.batches.extend_from_slice(run);
+        } else if cache.bundle.is_none() {
+            let mut encoder =
+                self.device
+                    .create_render_bundle_encoder(&gpu::RenderBundleEncoderDescriptor {
+                        label: Some("Repeated 2D draws"),
+                        color_formats: &[Some(self.format)],
+                        depth_stencil: None,
+                        sample_count: self.samples,
+                        multiview: None,
+                    });
+            self.draw_batches(&mut encoder, run, first_index);
+            self.draws.bundle = Some(encoder.finish(&Default::default()));
+        }
+    }
+    fn draw_batches<'a>(
+        &'a self,
+        pass: &mut impl gpu::util::RenderEncoder<'a>,
+        batches: &'a [Batch],
+        first_index: u32,
+    ) {
+        if !self.quad_as_triangle {
+            pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
+        }
+        let mut pipeline = None;
+        let mut bound = None;
+        for b in batches {
+            let tile = b.tile.is_some();
+            let mut indices = b.indices.clone();
+            if !tile {
+                indices.start = indices.start.max(first_index);
+                if indices.is_empty() {
+                    continue;
+                }
+            }
+            if pipeline != Some(tile) {
+                pass.set_pipeline(if tile {
+                    &self.tile_pipeline
+                } else {
+                    &self.pipeline
+                });
+                pass.set_vertex_buffer(
+                    0,
+                    Some(if tile {
+                        self.tile_instances.slice(..)
+                    } else {
+                        self.vertices.slice(..)
+                    }),
+                );
+                pipeline = Some(tile);
+                bound = None;
+            }
+            if bound != Some(&b.binding) {
+                pass.set_bind_group(0, Some(&b.binding), &[]);
+                bound = Some(&b.binding);
+            }
+            if let Some(i) = b.tile {
+                pass.draw(indices, i..i + 1);
+            } else if self.quad_as_triangle {
+                pass.draw(indices, 0..1);
+            } else {
+                pass.draw_indexed(indices, 0, 0..1);
+            }
+        }
     }
     fn submit(&self, commands: gpu::CommandBuffer) {
         let _guard = self.submit_lock.lock().unwrap();
@@ -1105,6 +1183,46 @@ fn background_clear_matches_drawn_quads() -> Result<()> {
         assert_eq!(actual, reference);
         frame.background_quads = 2;
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn repeated_draws_use_new_vertices_and_respect_clip_changes() -> Result<()> {
+    use super::{Canvas, canvas::Color};
+    let size = Vec2::new(32., 24.);
+    let mut c = Canvas::new(Gpu::new(None)?, size)?;
+    let target = Capture::new(&c.gpu, 32, 24)?;
+    c.begin(size);
+    c.draw_rectangle(0., 0., 32., 24., Color::from_hex(0xff0000));
+    let frame = c.frame.get_mut();
+    // The test clips every quad, including the initial canvas background.
+    frame.background_quads = 0;
+    frame.batches[0].clip = [0, 0, 16, 24];
+    frame.batches.resize(17, frame.batches[0].clone());
+    frame.batches[16].clip = [24, 0, 8, 24];
+    let mut out = Vec::new();
+    target.render(&mut c.gpu, frame, &mut out)?;
+    assert!(c.gpu.draws.bundle.is_none());
+    assert_eq!(&out[..4], &[255, 0, 0, 255]);
+    for vertex in &mut frame.vertices {
+        vertex.color = [0, 255, 0, 255];
+    }
+    out.clear();
+    target.render(&mut c.gpu, frame, &mut out)?;
+    assert!(c.gpu.draws.bundle.is_some());
+    assert_eq!(&out[..4], &[0, 255, 0, 255]);
+    assert_eq!(out[20 * 4 + 1], 0);
+    assert_eq!(out[28 * 4 + 1], 255);
+    for batch in &mut frame.batches[..16] {
+        batch.clip = [16, 0, 8, 24];
+    }
+    out.clear();
+    target.render(&mut c.gpu, frame, &mut out)?;
+    assert!(c.gpu.draws.bundle.is_none());
+    assert_eq!(out[1], 0);
+    assert_eq!(out[20 * 4 + 1], 255);
     Ok(())
 }
 

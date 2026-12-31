@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 
 struct Layer {
     binding: wgpu::BindGroup,
-    occupied: [i32; 4],
+    occupied: scene::Coverage,
 }
 
 #[derive(Default)]
@@ -116,26 +116,21 @@ impl Grid {
             if len == 0 {
                 continue;
             }
-            let mut occupied = [width as i32, height as i32, -1, -1];
+            let mut occupied = scene::Coverage::new(dims);
             for y in 0..height {
                 let row = y * width;
                 for x in 0..width {
                     let i = row + x;
                     let [id, flags] = layer_cell(map, layer, i);
                     if (1..190).contains(&id) {
-                        occupied = [
-                            occupied[0].min(x as i32),
-                            occupied[1].min(y as i32),
-                            occupied[2].max(x as i32),
-                            occupied[3].max(y as i32),
-                        ];
+                        occupied.add(x, y);
                         data[i] = [id, flags];
                     } else {
                         data[i] = [0, 0];
                     }
                 }
             }
-            if occupied[2] >= 0 {
+            if !occupied.is_empty() {
                 let Some(binding) = canvas.gpu.tile_map(texture, dims, &data) else {
                     return Self {
                         map: Arc::downgrade(map),
@@ -252,7 +247,7 @@ impl Renderer {
         let mut visible = [(0usize, [0i32; 4]); 5];
         let mut count = 0;
         for (index, layer) in layers.iter().enumerate() {
-            if let Some(bounds) = view.tile_rect(dims, layer.occupied) {
+            if let Some(bounds) = layer.occupied.visible(view, dims) {
                 visible[count] = (index, bounds);
                 count += 1;
             }

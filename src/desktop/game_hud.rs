@@ -497,15 +497,16 @@ impl Renderer {
                 return bottom;
             }
             let local = s.local_id();
-            let mut rows = scoreboard::rows(s);
-            rows.retain(|(_, info, _)| info[2] >= 0);
-            let second = rows
-                .iter()
-                .position(|&(id, _, _)| Some(id) == local)
+            let rows = s.ranked_players();
+            let second = local
+                .filter(|&id| s.get(PLAYER_INFO, id).is_some_and(|p| p[2] >= 0))
+                .and_then(|id| rows.iter().position(|row| row.0 == id))
                 .unwrap_or(1)
                 .max(1);
             let scores = [0, second].map(|rank| {
-                rows.get(rank).map(|&(id, info, _)| {
+                let &(id, _) = rows.get(rank)?;
+                let info = s.get(PLAYER_INFO, id)?;
+                (info[2] >= 0).then(|| {
                     (
                         rank,
                         id,

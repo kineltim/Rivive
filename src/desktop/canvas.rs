@@ -230,6 +230,7 @@ pub struct Canvas {
     pub start: Instant,
     pub fps: u32,
     pub frame: RefCell<Frame>,
+    pixel_to_ndc: Vec2,
     scale: Cell<f32>,
     offset: Cell<Vec2>,
     menu_clip: Cell<Option<[u32; 4]>>,
@@ -252,6 +253,7 @@ impl Canvas {
             start: Instant::now(),
             fps: 0,
             frame: RefCell::default(),
+            pixel_to_ndc: vec2(2., -2.) / size,
             scale: Cell::new(1.),
             offset: Cell::default(),
             menu_clip: Cell::default(),
@@ -261,6 +263,7 @@ impl Canvas {
     pub fn begin(&mut self, size: Vec2) {
         self.menu_clip.set(None);
         self.size = size.max(Vec2::ONE);
+        self.pixel_to_ndc = vec2(2., -2.) / self.size;
         self.screen_layout();
         let frame = self.frame.get_mut();
         frame.viewport = Some(self.size);
@@ -342,7 +345,7 @@ impl Canvas {
         if extent.min_element() <= 0. {
             return true;
         }
-        let mul = vec2(2., -2.) / self.size;
+        let mul = self.pixel_to_ndc;
         let scale = self.scale.get() * mul;
         let offset = (view.half * self.scale.get() + self.offset.get()) * mul + vec2(-1., 1.);
         let i = f.tiles.len() as u32;
@@ -390,6 +393,16 @@ impl Canvas {
         tint: [Color; 4],
         clip: Option<Vec4>,
     ) {
+        self.packed_quad(texture, points, uv, tint.map(Color::rgba8), clip);
+    }
+    fn packed_quad(
+        &self,
+        texture: Option<&Texture>,
+        points: [Vec2; 4],
+        uv: [Vec2; 4],
+        colors: [[u8; 4]; 4],
+        clip: Option<Vec4>,
+    ) {
         let size = self.size;
         let clip = if let Some(c) = clip {
             let min = vec2(c.x, c.y).round().clamp(Vec2::ZERO, size);
@@ -406,9 +419,12 @@ impl Canvas {
         };
         let texture = texture.unwrap_or(&self.white);
         // Both triangles include the diagonal from corner 0 to corner 3.
-        // A wrapping map quad already uses hardware filtering in quad_color.
+        // Full images and wrapping quads already use hardware filtering
+        // in quad_color. Keep subregions on the guarded atlas path.
         let binding = if let Some(repeating) = &texture.repeating
-            && (uv[0].min(uv[3]).min_element() < -0.0001 || uv[0].max(uv[3]).max_element() > 1.0001)
+            && (uv[0].min(uv[3]).min_element() < -0.0001
+                || uv[0].max(uv[3]).max_element() > 1.0001
+                || (uv[3] - uv[0]).abs().min_element() >= 1.)
         {
             repeating
         } else {
@@ -430,16 +446,16 @@ impl Canvas {
                 indices: first..first + 6,
             });
         }
-        let mul = vec2(2., -2.) / size;
+        let mul = self.pixel_to_ndc;
         let offset = self.offset.get() * mul + vec2(-1., 1.);
         let scale = mul * self.scale.get();
-        for k in 0..4 {
-            frame.vertices.push(Vertex {
+        frame
+            .vertices
+            .extend_from_slice(&[0, 1, 2, 3].map(|k| Vertex {
                 position: (points[k] * scale + offset).to_array(),
                 uv: uv[k].to_array(),
-                color: tint[k].rgba8(),
-            });
-        }
+                color: colors[k],
+            }));
     }
     #[allow(clippy::too_many_arguments)]
     pub fn sprite(
@@ -467,10 +483,10 @@ impl Canvas {
             let other = rot.rotate(vec2(half.x, -half.y));
             [p - d, p + other, p - other, p + d]
         };
-        self.quad(Some(sheet), points, uv, [color; 4], None);
+        self.packed_quad(Some(sheet), points, uv, [color.rgba8(); 4], None);
     }
     fn solid(&self, p: [Vec2; 4], color: Color) {
-        self.quad(None, p, [Vec2::ZERO; 4], [color; 4], None);
+        self.packed_quad(None, p, [Vec2::ZERO; 4], [color.rgba8(); 4], None);
     }
     pub fn draw_rectangle(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         self.solid(Rect::new(x, y, w, h).corners(), c);
@@ -627,7 +643,7 @@ impl Canvas {
             .menu_clip
             .get()
             .unwrap_or([0, 0, self.size.x as u32, self.size.y as u32]);
-        let mul = vec2(2., -2.) / self.size;
+        let mul = self.pixel_to_ndc;
         let offset = self.offset.get() * mul + vec2(-1., 1.);
         let inv_atlas = Vec2::splat(1. / Atlas::DIM as f32);
         let color = c.rgba8();
@@ -728,6 +744,13 @@ mod tests {
                 Some(&atlas),
                 Rect::new(0., 0., 64., 32.).corners(),
                 Rect::new(-1., 0., 3., 1.).corners(),
+                [WHITE; 4],
+                None,
+            );
+            c.quad(
+                Some(&atlas),
+                Rect::new(36., 2., 24., 24.).corners(),
+                Rect::new(1., 0., -1., 1.).corners(),
                 [WHITE; 4],
                 None,
             );

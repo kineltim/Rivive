@@ -184,6 +184,23 @@ impl Body {
     }
 }
 
+// Bodies and all pose samples retain the same dense storage order for
+// the lifetime of a prediction. Strong/weak order only affects simulation.
+struct BodySlots([u8; 128]);
+
+impl Default for BodySlots {
+    fn default() -> Self {
+        Self([u8::MAX; 128])
+    }
+}
+
+impl BodySlots {
+    fn get(&self, id: i32) -> Option<usize> {
+        let &slot = self.0.get(id as usize)?;
+        (slot != u8::MAX).then_some(usize::from(slot))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Prediction {
     pub(super) weapon: projectile::LocalWeapon,
@@ -192,12 +209,13 @@ pub(crate) struct Prediction {
     weapons_enabled: bool,
     peer_weapons: std::collections::BTreeMap<i32, projectile::LocalWeapon>,
     bodies: Vec<Body>,
+    slots: BodySlots,
     order: Vec<usize>,
     deferred: bool,
-    previous: Vec<(i32, Pose)>,
-    authoritative: Vec<(i32, Pose)>,
-    peer_previous: Vec<(i32, Pose)>,
-    peer_current: Vec<(i32, Pose)>,
+    previous: Vec<Pose>,
+    authoritative: Vec<Pose>,
+    peer_previous: Vec<Pose>,
+    peer_current: Vec<Pose>,
     pub(super) contacts: Contacts,
     local: Option<i32>,
     partner: Option<i32>,
@@ -349,7 +367,7 @@ impl Prediction {
                 b.freeze_end = 0;
                 b.flags &= !LIVE_FREEZE;
             }
-            result.bodies.push(b);
+            result.push_body(b);
         }
         result.order = (0..result.bodies.len()).collect();
         result.order.sort_by_key(|&i| {
@@ -396,12 +414,9 @@ impl Prediction {
                 }
                 if options.cl_predict_freeze == 2
                     && tick >= s.tick + steps - 1 - (s.tick + steps) % 2
-                    && let Some(local) = result
-                        .bodies
-                        .iter_mut()
-                        .find(|b| Some(b.id) == result.local)
+                    && let Some(i) = result.local.and_then(|id| result.slots.get(id))
                 {
-                    local.move_in_freeze = true;
+                    result.bodies[i].move_in_freeze = true;
                 }
                 let local = result.local;
                 result.simulate(map, tune, tick, |id| {
@@ -418,15 +433,21 @@ impl Prediction {
         }
         result
     }
+    fn push_body(&mut self, body: Body) {
+        let slot = &mut self.slots.0[body.id as usize];
+        debug_assert_eq!(*slot, u8::MAX);
+        *slot = self.bodies.len() as u8;
+        self.bodies.push(body);
+    }
+    fn body(&self, id: i32) -> Option<&Body> {
+        self.bodies.get(self.slots.get(id)?)
+    }
     pub(super) fn wall_jump(&self, id: i32) -> Option<(WallJump, i32)> {
-        let b = self.bodies.iter().find(|b| b.id == id)?;
+        let b = self.body(id)?;
         Some((b.wall_jump, b.x as i32))
     }
-    fn poses(&self) -> Vec<(i32, Pose)> {
-        self.bodies
-            .iter()
-            .filter_map(|b| self.pose(b.id).map(|p| (b.id, p)))
-            .collect()
+    fn poses(&self) -> Vec<Pose> {
+        self.bodies.iter().map(|b| self.body_pose(b)).collect()
     }
     pub fn interacts(&self, id: i32) -> bool {
         self.contacts.predicts(id)
@@ -435,14 +456,11 @@ impl Prediction {
         if self.authoritative.is_empty() {
             self.pose(id)
         } else {
-            Self::find_pose(&self.authoritative, id)
+            self.authoritative.get(self.slots.get(id)?).copied()
         }
     }
-    fn find_pose(list: &[(i32, Pose)], id: i32) -> Option<Pose> {
-        list.iter().find(|(i, _)| *i == id).map(|&(_, p)| p)
-    }
     pub fn hooked_player(&self, id: i32) -> Option<i32> {
-        let b = self.bodies.iter().find(|b| b.id == id)?;
+        let b = self.body(id)?;
         (b.hook.state == ATTACHED && b.hook.player >= 0).then_some(b.hook.player)
     }
     pub fn linked_to_local(&self, id: i32) -> bool {
@@ -457,7 +475,7 @@ impl Prediction {
     }
     pub fn visual(&self, id: i32) -> Option<Pose> {
         if Some(id) != self.local && Some(id) != self.partner && !self.peer_current.is_empty() {
-            Self::find_pose(&self.peer_current, id)
+            self.peer_current.get(self.slots.get(id)?).copied()
         } else {
             self.pose(id)
         }
@@ -711,12 +729,12 @@ impl Prediction {
         if !self.weapons_enabled || self.authoritative.is_empty() {
             return None;
         }
-        let b = self.bodies.iter().find(|b| Some(b.id) == self.local)?;
+        let b = self.body(self.local?)?;
         let owned = ((b.flags >> 14) & 63) as u8;
         (owned != 0 && (0..=5).contains(&b.weapon)).then_some((b.weapon, owned))
     }
     pub fn local_freeze(&self) -> Option<(i32, i32, i32)> {
-        let b = self.bodies.iter().find(|b| Some(b.id) == self.local)?;
+        let b = self.body(self.local?)?;
         (b.predict_freeze && !self.authoritative.is_empty()).then_some((
             b.freeze_start,
             b.freeze_end,
@@ -749,14 +767,18 @@ impl Prediction {
         self.peers.extend(self.bodies.iter().map(Body::peer));
     }
     pub fn previous(&self, id: i32) -> Option<Pose> {
-        if Some(id) != self.local && Some(id) != self.partner && !self.peer_current.is_empty() {
-            Self::find_pose(&self.peer_previous, id)
+        let poses = if Some(id) != self.local
+            && Some(id) != self.partner
+            && !self.peer_current.is_empty()
+        {
+            &self.peer_previous
         } else {
-            Self::find_pose(&self.previous, id)
-        }
+            &self.previous
+        };
+        poses.get(self.slots.get(id)?).copied()
     }
     pub(crate) fn jumps(&self, id: i32, map: &Map, extended: bool) -> Option<(u8, u8)> {
-        let body = self.bodies.iter().find(|b| b.id == id)?;
+        let body = self.body(id)?;
         let grounded =
             solid(map, body.x - 14., body.y + 19.) || solid(map, body.x + 14., body.y + 19.);
         Some(jump_counts(
@@ -769,14 +791,17 @@ impl Prediction {
         ))
     }
     pub fn pose(&self, id: i32) -> Option<Pose> {
-        let b = self.bodies.iter().find(|b| b.id == id)?;
+        Some(self.body_pose(self.body(id)?))
+    }
+    fn body_pose(&self, b: &Body) -> Pose {
         let mut pose = b.pose();
         if b.hook.state == ATTACHED
-            && let Some(p) = self.peers.iter().find(|p| p.id == b.hook.player)
+            && let Some(i) = self.slots.get(b.hook.player)
+            && let Some(p) = self.peers.get(i)
         {
             pose.hook = Some(p.pos);
         }
-        Some(pose)
+        pose
     }
     pub fn preview(
         &self,
@@ -786,8 +811,9 @@ impl Prediction {
         origin: [i32; 2],
         target: [i32; 2],
     ) -> Option<HookPath> {
-        let me = self.peers.iter().find(|p| p.id == id)?;
-        let zone = self.bodies.iter().find(|b| b.id == me.id)?.zone(map);
+        let i = self.slots.get(id)?;
+        let me = self.peers.get(i)?;
+        let zone = self.bodies[i].zone(map);
         let tuning = if zone == self.live_zone {
             tune
         } else {
@@ -813,6 +839,53 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn sparse_slots_preserve_hook_targets_and_pose_samples() {
+        let mut world = Prediction {
+            local: Some(3),
+            partner: Some(64),
+            order: vec![2, 0, 1],
+            ..Default::default()
+        };
+        for (id, target) in [(3, 127), (64, 42), (127, 3)] {
+            let mut body = Body::read(&[0; 22]);
+            body.id = id;
+            body.x = id as f32;
+            body.hook.state = ATTACHED;
+            body.hook.player = target;
+            world.push_body(body);
+        }
+        world.refresh();
+        world.authoritative = world.poses();
+        assert_eq!(world.pose(3).unwrap().hook, Some([127., 0.]));
+        assert_eq!(world.pose(127).unwrap().hook, Some([3., 0.]));
+        assert_eq!(world.pose(64).unwrap().hook, Some([0., 0.]));
+        assert!(world.previous(127).is_none());
+        world.peer_previous = world.poses();
+        for body in &mut world.bodies {
+            body.x += 10.;
+        }
+        world.refresh();
+        world.peer_current = world.poses();
+        world.previous = world.poses();
+        for body in &mut world.bodies {
+            body.x += 10.;
+        }
+        world.refresh();
+        assert_eq!(world.visual(3).unwrap().position[0], 23);
+        assert_eq!(world.visual(64).unwrap().position[0], 84);
+        assert_eq!(world.visual(127).unwrap().position[0], 137);
+        assert_eq!(world.previous(64).unwrap().position[0], 74);
+        assert_eq!(world.previous(127).unwrap().position[0], 127);
+        assert_eq!(world.authoritative(3).unwrap().hook, Some([127., 0.]));
+        for id in [-1, 0, 42, 128, i32::MAX] {
+            assert!(world.pose(id).is_none());
+            assert!(world.previous(id).is_none());
+            assert!(world.visual(id).is_none());
+            assert!(world.authoritative(id).is_none());
+        }
+    }
+
     #[test]
     fn two_players_in_both_hook_modes() {
         let mut map = Map {
@@ -850,7 +923,7 @@ mod tests {
                     start[8] = -1;
                     let mut b = Body::read(&start);
                     b.id = id;
-                    world.bodies.push(b);
+                    world.push_body(b);
                 }
                 world.refresh();
             }

@@ -5,6 +5,19 @@ use std::cell::RefCell;
 // Batch ranges always count six corners, including in the non-indexed path.
 pub(super) const CORNERS: [usize; 6] = [0, 1, 3, 0, 3, 2];
 const MIN_QUADS_PER_THREAD: usize = 4096;
+pub(super) const CHUNK_SIZE: u64 = 128 * 1024;
+
+pub(super) fn stage(
+    uploads: &mut gpu::util::StagingBelt,
+    encoder: &mut gpu::CommandEncoder,
+    target: &gpu::Buffer,
+    data: &[u8],
+) {
+    let size = gpu::BufferSize::new(data.len() as u64).unwrap();
+    uploads
+        .write_buffer(encoder, target, 0, size)
+        .copy_from_slice(data);
+}
 
 pub(super) fn bytes(quads: usize, triangles: bool) -> u64 {
     let stride = if triangles { 6 } else { 4 };
