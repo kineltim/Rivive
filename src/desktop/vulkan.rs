@@ -1009,7 +1009,9 @@ fn windows_direct3d_frame() -> Result<()> {
             &mut Default::default(),
         )?;
         let mut canvas = Canvas::new(gpu, size)?;
+        canvas.begin(size);
         canvas.clear_background(Color::from_hex(0xff0000));
+        canvas.draw_rectangle(0., 0., 32., 32., Color::from_hex(0x00ff00));
         let frame = canvas.frame.borrow();
         for vsync in [true, false] {
             canvas.gpu.set_vsync(vsync);
@@ -1018,6 +1020,7 @@ fn windows_direct3d_frame() -> Result<()> {
         let mut pixels = Vec::new();
         Capture::new(&canvas.gpu, 320, 200)?.render(&mut canvas.gpu, &frame, &mut pixels)?;
         assert_eq!(pixels.len(), 320 * 200 * 4);
+        assert_eq!(&pixels[..4], &[0, 255, 0, 255], "{api}");
         let center = (100 * 320 + 160) * 4;
         assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255], "{api}");
     }
@@ -1040,6 +1043,9 @@ fn background_clear_matches_drawn_quads() -> Result<()> {
     use super::{Canvas, canvas::Color};
     let size = Vec2::new(32., 24.);
     let mut c = Canvas::new(Gpu::new(None)?, size)?;
+    c.begin(size);
+    c.clear_background(Color::from_hex(0xff0000).with_alpha(0.35));
+    assert_eq!(c.frame.get_mut().background_quads, 1);
     c.begin(size);
     c.clear_background(Color::from_hex(0x24ad63));
     c.draw_rectangle(2., 2., 5., 7., Color::from_hex(0x202020));
@@ -1131,8 +1137,9 @@ fn benchmark_demo_frames() -> Result<()> {
         path::Path,
         time::{Duration, Instant},
     };
-    let path = std::env::var_os("RIVIVE_BENCH_DEMO")
-        .unwrap_or_else(|| "tests/fixtures/ddnet7_81a2cb137.demo".into());
+    let custom = std::env::var_os("RIVIVE_BENCH_DEMO");
+    let tutorial = custom.is_none();
+    let path = custom.unwrap_or_else(|| "tests/fixtures/ddnet7_81a2cb137.demo".into());
     let size = Vec2::new(1280., 800.);
     let captures = std::env::var_os("RIVIVE_BENCH_CAPTURE");
     // The bundled 0.7 recording references the adjacent Tutorial.map.
@@ -1206,6 +1213,12 @@ fn benchmark_demo_frames() -> Result<()> {
                     )?;
                 }
                 let f = renderer.canvas.frame.borrow();
+                if tutorial {
+                    assert!(
+                        app.map.is_some() && !f.tiles.is_empty(),
+                        "missing Tutorial layers"
+                    );
+                }
                 println!(
                     "zoom {actual}x, {} dynamic quads, {} batches, {} tile layers, CPU {:.1} µs (p95 {:.1} µs), GPU completed {:.0} frames/s",
                     f.vertices.len() / 4,
