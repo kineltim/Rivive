@@ -98,6 +98,7 @@ pub struct Vertex {
 pub struct Texture {
     texture: gpu::Texture,
     pub binding: gpu::BindGroup,
+    pub(super) repeating: Option<gpu::BindGroup>,
     pub size: Vec2,
 }
 impl Texture {
@@ -573,6 +574,19 @@ impl Gpu {
     }
 
     pub fn texture(&self, width: u32, height: u32, data: Option<&[u8]>, repeat: bool) -> Texture {
+        self.make_texture(width, height, data, repeat, false)
+    }
+    pub(super) fn white(&self) -> Texture {
+        self.make_texture(1, 1, Some(&[255; 4]), false, true)
+    }
+    fn make_texture(
+        &self,
+        width: u32,
+        height: u32,
+        data: Option<&[u8]>,
+        repeat: bool,
+        solid: bool,
+    ) -> Texture {
         // Incremental glyph uploads only update level zero.
         let mip_level_count = if data.is_some() {
             width.max(height).ilog2() + 1
@@ -594,38 +608,48 @@ impl Gpu {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        let mipmapped = self
-            .device
-            .create_buffer_init(&gpu::util::BufferInitDescriptor {
-                label: Some("Canvas mipmap flag"),
-                contents: bytemuck::bytes_of(&u32::from(mip_level_count > 1)),
-                usage: gpu::BufferUsages::UNIFORM,
-            });
-        let binding = self.device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                gpu::BindGroupEntry {
-                    binding: 0,
-                    resource: gpu::BindingResource::TextureView(&view),
-                },
-                gpu::BindGroupEntry {
-                    binding: 1,
-                    resource: gpu::BindingResource::Sampler(if repeat {
-                        &self.repeat
-                    } else {
-                        &self.sampler
-                    }),
-                },
-                gpu::BindGroupEntry {
-                    binding: 3,
-                    resource: mipmapped.as_entire_binding(),
-                },
-            ],
+        let bind = |mode: u32| {
+            let sampling = self
+                .device
+                .create_buffer_init(&gpu::util::BufferInitDescriptor {
+                    label: Some("Canvas sampling mode"),
+                    contents: bytemuck::bytes_of(&mode),
+                    usage: gpu::BufferUsages::UNIFORM,
+                });
+            self.device.create_bind_group(&gpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.layout,
+                entries: &[
+                    gpu::BindGroupEntry {
+                        binding: 0,
+                        resource: gpu::BindingResource::TextureView(&view),
+                    },
+                    gpu::BindGroupEntry {
+                        binding: 1,
+                        resource: gpu::BindingResource::Sampler(if repeat {
+                            &self.repeat
+                        } else {
+                            &self.sampler
+                        }),
+                    },
+                    gpu::BindGroupEntry {
+                        binding: 3,
+                        resource: sampling.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        // See quad_color: hardware filtering, atlas filtering, solid color.
+        let binding = bind(if solid {
+            2
+        } else {
+            u32::from(mip_level_count > 1)
         });
+        let repeating = (repeat && mip_level_count > 1).then(|| bind(0));
         let t = Texture {
             texture,
             binding,
+            repeating,
             size: Vec2::new(width as f32, height as f32),
         };
         if let Some(bytes) = data {
@@ -703,6 +727,14 @@ impl Gpu {
         }
     }
     pub(super) fn present(&mut self, frame: &Frame, size: Vec2) -> Result<bool> {
+        self.present_with(frame, size, || {})
+    }
+    fn present_with(
+        &mut self,
+        frame: &Frame,
+        size: Vec2,
+        submitted: impl FnOnce(),
+    ) -> Result<bool> {
         use gpu::CurrentSurfaceTexture as Status;
         let surface = self.surface.as_mut().context("missing window")?;
         let (width, height) = (size.x as u32, size.y as u32);
@@ -740,8 +772,14 @@ impl Gpu {
         let view = target.texture.create_view(&Default::default());
         let notify = surface.config.present_mode == gpu::PresentMode::Fifo;
         self.render(&view, frame);
-        if notify && let Some(surface) = &self.surface {
-            surface.window.pre_present_notify();
+        if notify {
+            if let Some(surface) = &self.surface {
+                surface.window.pre_present_notify();
+            }
+        } else {
+            // The command buffer is on the GPU queue. Allow CPU preparation
+            // to overlap the driver's present call, never a FIFO wait.
+            submitted();
         }
         self.queue.present(target);
         Ok(true)

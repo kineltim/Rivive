@@ -11,7 +11,7 @@ override triangles: bool = false;
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var filtering: sampler;
 // GLES lacks textureNumLevels. Glyph atlases are updated only at level zero.
-@group(0) @binding(3) var<uniform> mipmapped: u32;
+@group(0) @binding(3) var<uniform> sampling_mode: u32;
 
 @vertex
 fn vertex(@builtin(vertex_index) id: u32, @location(0) position: vec2f, @location(1) uv: vec2f,
@@ -45,7 +45,9 @@ fn atlas_sample(uv: vec2f, lo: vec2f, hi: vec2f, footprint: f32) -> vec4f {
 }
 
 fn quad_color(v: VertexOutput) -> vec4f {
+    if sampling_mode == 2u { return v.tint; }
     let sampled = textureSampleBias(image, filtering, v.uv, lod_bias);
+    if sampling_mode == 0u { return sampled * v.tint; }
     // Both indexed triangles contain corners (0,0) and (1,1). Recover
     // their UVs even for rotated and flipped sprites, without extra vertex data.
     let dx = dpdx(v.corner);
@@ -53,7 +55,7 @@ fn quad_color(v: VertexOutput) -> vec4f {
     let du = dpdx(v.uv);
     let dv = dpdy(v.uv);
     let det = dx.x * dy.y - dx.y * dy.x;
-    if mipmapped == 0u || det == 0. { return sampled * v.tint; }
+    if det == 0. { return sampled * v.tint; }
     let u = (dy.y * du - dx.y * dv) / det;
     let w = (dx.x * dv - dy.x * du) / det;
     let a = v.uv - v.corner.x * u - v.corner.y * w;

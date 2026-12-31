@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Performance in 0.10.85|
+On Linux with VSync off, Rivive can prepare the next frame while the driver presents the previous one. Backgrounds, text and hook chains render faster with your existing settings.
+
 |Map rendering in 0.10.84|
 Rivive skips redundant background fills and selects tile detail levels faster. Your existing graphics settings still apply.
 

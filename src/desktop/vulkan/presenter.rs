@@ -1,13 +1,19 @@
 use super::*;
 use std::sync::mpsc;
 
+enum Event {
+    Submitted,
+    Finished(Result<(Frame, bool)>),
+}
+
 // The worker owns the swapchain, including blocking FIFO acquire/present.
 // Share immutable pipelines, but keep separate upload buffers for captures.
 pub(in crate::desktop) struct Presenter {
     sender: Option<mpsc::Sender<(Frame, Vec2, bool)>>,
-    results: mpsc::Receiver<Result<(Frame, bool)>>,
+    results: mpsc::Receiver<Event>,
     worker: Option<std::thread::JoinHandle<()>>,
     pending: usize,
+    submitted: bool,
     spare: Vec<Frame>,
 }
 
@@ -45,8 +51,12 @@ impl Presenter {
             .spawn(move || {
                 for (frame, size, vsync) in jobs {
                     gpu.set_vsync(vsync);
-                    let result = gpu.present(&frame, size).map(|shown| (frame, shown));
-                    if done.send(result).is_err() {
+                    let result = gpu
+                        .present_with(&frame, size, || {
+                            let _ = done.send(Event::Submitted);
+                        })
+                        .map(|shown| (frame, shown));
+                    if done.send(Event::Finished(result)).is_err() {
                         break;
                     }
                 }
@@ -56,6 +66,7 @@ impl Presenter {
             results,
             worker: Some(worker),
             pending: 0,
+            submitted: false,
             spare: Vec::new(),
         })
     }
@@ -63,7 +74,9 @@ impl Presenter {
         let mut count = 0;
         while self.pending != 0 {
             match self.results.try_recv() {
-                Ok(result) => {
+                Ok(Event::Submitted) => self.submitted = true,
+                Ok(Event::Finished(result)) => {
+                    self.submitted = false;
                     let (frame, shown) = result?;
                     self.spare.push(frame);
                     self.pending -= 1;
@@ -76,8 +89,9 @@ impl Presenter {
         Ok(count)
     }
     pub fn ready(&self, asynchronous: bool) -> bool {
-        // In normal mode allow one prepared frame behind the one in progress.
-        self.pending == 0 || (!asynchronous && self.pending == 1)
+        // The worker is serial: Submitted always belongs to the oldest job.
+        // Never allow two frames to queue behind a blocked present.
+        self.pending == 0 || (self.pending == 1 && (!asynchronous || self.submitted))
     }
     pub fn submit(&mut self, frame: &mut Frame, size: Vec2, vsync: bool) -> Result<()> {
         debug_assert!(self.pending < 2);
@@ -109,6 +123,7 @@ fn presenter_skips_busy_worker_and_counts_only_shown_frames() -> Result<()> {
         results,
         worker: None,
         pending: 0,
+        submitted: false,
         spare: Vec::new(),
     };
     let mut frame = Frame::default();
@@ -121,9 +136,20 @@ fn presenter_skips_busy_worker_and_counts_only_shown_frames() -> Result<()> {
     for vsync in [true, false] {
         let (frame, _, mode) = jobs.try_recv()?;
         assert_eq!(mode, vsync);
-        assert!(done.send(Ok((frame, vsync))).is_ok());
+        assert!(done.send(Event::Finished(Ok((frame, vsync)))).is_ok());
     }
     assert_eq!(presenter.completed()?, 1);
     assert!(presenter.ready(true));
+    presenter.submit(&mut frame, Vec2::ONE, false)?;
+    let (first, _, _) = jobs.try_recv()?;
+    assert!(done.send(Event::Submitted).is_ok());
+    assert_eq!(presenter.completed()?, 0);
+    assert!(presenter.ready(true));
+    presenter.submit(&mut frame, Vec2::ONE, true)?;
+    assert!(!presenter.ready(true));
+    assert!(!presenter.ready(false));
+    assert!(done.send(Event::Finished(Ok((first, true)))).is_ok());
+    assert_eq!(presenter.completed()?, 1);
+    assert!(!presenter.ready(true));
     Ok(())
 }

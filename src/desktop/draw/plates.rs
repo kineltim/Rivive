@@ -221,8 +221,13 @@ impl Renderer {
         };
         if show_name {
             let mut name = s.name(id);
-            let marked = opt.cl_nameplates_friendmark != 0
-                && app.browser.friends.contains(&name, &s.clan(id));
+            let clan = if opt.cl_nameplates_friendmark != 0 || opt.cl_nameplates_clan != 0 {
+                s.clan(id)
+            } else {
+                String::new()
+            };
+            let marked =
+                opt.cl_nameplates_friendmark != 0 && app.browser.friends.contains(&name, &clan);
             if ids && style.cl_nameplates_ids_seperate_line == 0 {
                 name = format!("[{id}] {name}");
             }
@@ -245,11 +250,8 @@ impl Renderer {
                 y -= f32::from(size) * 1.12;
             };
             line(&name, style.cl_nameplates_size, marked);
-            if opt.cl_nameplates_clan != 0 {
-                let clan = s.clan(id);
-                if !clan.is_empty() {
-                    line(&clan, style.cl_nameplates_clan_size, false);
-                }
+            if opt.cl_nameplates_clan != 0 && !clan.is_empty() {
+                line(&clan, style.cl_nameplates_clan_size, false);
             }
             if ids && style.cl_nameplates_ids_seperate_line != 0 {
                 line(&id.to_string(), style.cl_nameplates_ids_size, false);

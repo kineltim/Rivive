@@ -268,19 +268,35 @@ impl Renderer {
         let z = view.scale;
         if let Some(endpoint) = endpoint {
             let hook = view.screen(endpoint.into());
+            // A rotated 24x16 link fits inside a radius of 15. Both ends
+            // can be off screen while the chain itself crosses the view.
+            let margin = Vec2::splat(z * 15. + 1.);
+            let lo = -margin;
+            let hi = view.half * 2. + margin;
+            if hook.max(p).cmplt(lo).any() || hook.min(p).cmpgt(hi).any() {
+                return;
+            }
+            let visible = |at: Vec2| at.cmpge(lo).all() && at.cmple(hi).all();
             let dir = (hook - p).normalize_or_zero();
             let len = (hook - p).length() / z;
             let angle = dir.to_angle();
             for i in 1..((len / 24.).ceil() as i32).min(1025) {
+                let at = hook - dir * i as f32 * 24. * z;
+                if !visible(at) {
+                    continue;
+                }
                 self.canvas.sprite(
                     &self.game,
                     game_rect(2, 0, 1, 1),
-                    hook - dir * i as f32 * 24. * z,
+                    at,
                     vec2(24., 16.) * z,
                     angle,
                     false,
                     tint,
                 );
+            }
+            if !visible(hook) {
+                return;
             }
             self.canvas.sprite(
                 &self.game,
@@ -1386,6 +1402,31 @@ fn overhead_emote(p: Vec2, z: f32, t: f32, alpha: f32) -> Option<([Vec2; 4], f32
 #[cfg(test)]
 mod hud_tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn hook_culling_keeps_links_crossing_the_screen() -> Result<()> {
+        let size = Vec2::splat(128.);
+        let r = Renderer::new(Canvas::new(vulkan::Gpu::new(None)?, size)?)?;
+        let view = View {
+            center: size * 0.5,
+            half: size * 0.5,
+            scale: 1.,
+        };
+        let start = vec2(-100., 64.);
+        r.player_hook(view, start, Some([-30., 64.]), WHITE);
+        assert!(r.canvas.frame.borrow().vertices.is_empty());
+        r.player_hook(view, start, Some([222., 64.]), WHITE);
+        // The visible centers are 126, 102, 78, 54, 30 and 6. Clipping
+        // must not restart the chain at the edge or move its spacing.
+        let frame = r.canvas.frame.borrow();
+        assert_eq!(frame.vertices.len(), 6 * 4);
+        for (i, quad) in frame.vertices.as_chunks::<4>().0.iter().enumerate() {
+            let x = (quad[0].position[0] + quad[3].position[0]) * 0.5;
+            assert!((x - (62. - i as f32 * 24.) / 64.).abs() < 0.0001);
+        }
+        Ok(())
+    }
+
     #[test]
     fn overhead_emote_grows_vertically_and_swings_for_ten_ticks() {
         let p = vec2(80., 200.);

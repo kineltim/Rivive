@@ -136,6 +136,9 @@ impl Line {
                     style.font,
                     tint.with_alpha(tint.0[3] * style.alpha),
                 );
+                if stop == part.len() {
+                    break;
+                }
                 x += c.width(run, style.font);
                 start = stop;
             }

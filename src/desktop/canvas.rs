@@ -93,14 +93,23 @@ fn outlined_glyph(alpha: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
     rgba
 }
 
+#[derive(Clone, Copy)]
+struct Glyph {
+    rect: Rect,
+    offset: Vec2,
+    advance: f32,
+}
+type AsciiPage = Box<[Option<Glyph>; 95]>;
+
 struct Atlas {
     texture: Texture,
     generation: u64,
     x: u32,
     y: u32,
     row: u32,
-    glyphs: HashMap<(char, u16, bool), (fontdue::Metrics, Rect)>,
-    ascii_advances: HashMap<u16, [f32; 95]>,
+    glyphs: HashMap<(char, u16, bool), Glyph>,
+    ascii_glyphs: Vec<Option<AsciiPage>>,
+    ascii_advances: Vec<Option<Box<[f32; 95]>>>,
     advances: HashMap<(char, u16), f32>,
 }
 impl Atlas {
@@ -113,13 +122,20 @@ impl Atlas {
             y: 1,
             row: 0,
             glyphs: HashMap::new(),
-            ascii_advances: HashMap::new(),
+            ascii_glyphs: Vec::new(),
+            ascii_advances: Vec::new(),
             advances: HashMap::new(),
         }
     }
     fn ascii_table(&mut self, font: &fontdue::Font, size: u16) -> &[f32; 95] {
-        self.ascii_advances.entry(size).or_insert_with(|| {
-            std::array::from_fn(|i| fallback::advance(font, (32 + i as u8) as char, size))
+        let index = usize::from(size);
+        if self.ascii_advances.len() <= index {
+            self.ascii_advances.resize_with(index + 1, || None);
+        }
+        self.ascii_advances[index].get_or_insert_with(|| {
+            Box::new(std::array::from_fn(|i| {
+                fallback::advance(font, (32 + i as u8) as char, size)
+            }))
         })
     }
     fn advance(&mut self, font: &fontdue::Font, c: char, size: u16) -> f32 {
@@ -131,18 +147,41 @@ impl Atlas {
             .entry((c, size))
             .or_insert_with(|| fallback::advance(font, c, size))
     }
-    fn glyph(
+    fn glyph(&mut self, gpu: &Gpu, font: &fontdue::Font, c: char, px: u16, outline: bool) -> Glyph {
+        // Physical font size is clamped by the canvas. Keep only the pages
+        // actually used, with distinct entries for outlined text.
+        let page = usize::from(px) * 2 + usize::from(outline);
+        let slot = (c as usize).wrapping_sub(32);
+        if slot < 95 {
+            if let Some(Some(glyphs)) = self.ascii_glyphs.get(page)
+                && let Some(glyph) = glyphs[slot]
+            {
+                return glyph;
+            }
+        } else if let Some(&v) = self.glyphs.get(&(c, px, outline)) {
+            return v;
+        }
+        let glyph = self.rasterize(gpu, font, c, px, outline);
+        // Rasterizing can replace the atlas, so resolve the slot again.
+        if slot < 95 {
+            if self.ascii_glyphs.len() <= page {
+                self.ascii_glyphs.resize_with(page + 1, || None);
+            }
+            self.ascii_glyphs[page].get_or_insert_with(|| Box::new([None; 95]))[slot] = Some(glyph);
+        } else {
+            self.glyphs.insert((c, px, outline), glyph);
+        }
+        glyph
+    }
+    #[cold]
+    fn rasterize(
         &mut self,
         gpu: &Gpu,
         font: &fontdue::Font,
         c: char,
         px: u16,
         outline: bool,
-    ) -> (fontdue::Metrics, Rect) {
-        let key = (c, px, outline);
-        if let Some(&v) = self.glyphs.get(&key) {
-            return v;
-        }
+    ) -> Glyph {
         let (mut m, alpha) = fallback::rasterize(font, c, px);
         let rgba = if outline && m.width > 0 && m.height > 0 {
             let radius = (px as usize).div_ceil(16).min(5);
@@ -169,6 +208,7 @@ impl Atlas {
             self.y = 1;
             self.row = 0;
             self.glyphs.clear();
+            self.ascii_glyphs.clear();
         }
         let rect = Rect::new(self.x as f32, self.y as f32, w as f32, h as f32);
         if w > 0 && h > 0 {
@@ -176,8 +216,11 @@ impl Atlas {
             self.x += w + 2;
             self.row = self.row.max(h);
         }
-        self.glyphs.insert(key, (m, rect));
-        (m, rect)
+        Glyph {
+            rect,
+            offset: vec2(m.xmin as f32, -m.ymin as f32 - rect.h),
+            advance: m.advance_width,
+        }
     }
 }
 
@@ -202,7 +245,7 @@ impl Canvas {
         )
         .map_err(Error::msg)?;
         Ok(Self {
-            white: gpu.texture(1, 1, Some(&[255; 4]), false),
+            white: gpu.white(),
             atlas: RefCell::new(Atlas::new(&gpu)),
             gpu,
             size,
@@ -361,7 +404,16 @@ impl Canvas {
                 .get()
                 .unwrap_or([0, 0, size.x as u32, size.y as u32])
         };
-        let binding = &texture.unwrap_or(&self.white).binding;
+        let texture = texture.unwrap_or(&self.white);
+        // Both triangles include the diagonal from corner 0 to corner 3.
+        // A wrapping map quad already uses hardware filtering in quad_color.
+        let binding = if let Some(repeating) = &texture.repeating
+            && (uv[0].min(uv[3]).min_element() < -0.0001 || uv[0].max(uv[3]).max_element() > 1.0001)
+        {
+            repeating
+        } else {
+            &texture.binding
+        };
         let mut frame = self.frame.borrow_mut();
         let first = frame.vertices.len() as u32 / 4 * 6;
         if let Some(last) = frame.batches.last_mut()
@@ -471,8 +523,11 @@ impl Canvas {
         let n = (r * 0.65).clamp(16., 96.) as usize;
         let point =
             |i: usize| p + Vec2::from_angle(std::f32::consts::TAU * i as f32 / n as f32) * r;
-        for i in 0..n {
-            self.draw_triangle(p, point(i), point(i + 1), c);
+        let mut previous = point(0);
+        for i in 1..=n {
+            let next = point(i);
+            self.draw_triangle(p, previous, next, c);
+            previous = next;
         }
     }
     pub(super) fn ime_area(&self, x: f32, baseline: f32, font: u16) -> (i32, i32, u32) {
@@ -580,8 +635,9 @@ impl Canvas {
         let mut frame = self.frame.borrow_mut();
         let mut batch_gen = None;
         for ch in s.chars() {
-            let (m, src) = atlas.glyph(&self.gpu, &self.font, ch, px, outline);
-            if m.width != 0 && m.height != 0 {
+            let glyph = atlas.glyph(&self.gpu, &self.font, ch, px, outline);
+            let src = glyph.rect;
+            if src.w != 0. && src.h != 0. {
                 if batch_gen != Some(atlas.generation) {
                     let matches = frame.batches.last().is_some_and(|last| {
                         last.tile.is_none()
@@ -600,8 +656,7 @@ impl Canvas {
                     batch_gen = Some(atlas.generation);
                 }
                 frame.batches.last_mut().unwrap().indices.end += 6;
-                let origin =
-                    (vec2(x, y) * scale).round() + vec2(m.xmin as f32, -m.ymin as f32 - src.h);
+                let origin = (vec2(x, y) * scale).round() + glyph.offset;
                 let x0 = origin.x * mul.x + offset.x;
                 let y0 = origin.y * mul.y + offset.y;
                 let x1 = (origin.x + src.w) * mul.x + offset.x;
@@ -634,7 +689,7 @@ impl Canvas {
                 ]);
             }
             x += if size == px {
-                m.advance_width
+                glyph.advance
             } else {
                 atlas.advance(&self.font, ch, size)
             };
@@ -645,6 +700,87 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn quad_sampling_matches_regular_texture() -> Result<()> {
+        use super::super::vulkan::Capture;
+        let size = Vec2::new(64., 32.);
+        let mut c = Canvas::new(Gpu::new(None)?, size)?;
+        let target = Capture::new(&c.gpu, 64, 32)?;
+        let mut pixels = [0; 32 * 32 * 4];
+        for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            pixel.copy_from_slice(if i % 32 < 16 {
+                &[255, 0, 0, 255]
+            } else {
+                &[0, 255, 0, 255]
+            });
+        }
+        let mut atlas = c.gpu.texture(32, 32, Some(&pixels), true);
+        let white = c.gpu.texture(1, 1, Some(&[255; 4]), false);
+        let mut reference = Vec::new();
+        for fast in [false, true] {
+            c.begin(size);
+            let repeating = atlas.repeating.take();
+            if fast {
+                atlas.repeating = repeating.clone();
+            }
+            c.quad(
+                Some(&atlas),
+                Rect::new(0., 0., 64., 32.).corners(),
+                Rect::new(-1., 0., 3., 1.).corners(),
+                [WHITE; 4],
+                None,
+            );
+            c.quad(
+                Some(&atlas),
+                Rect::new(8., 8., 8., 8.).corners(),
+                Rect::new(0., 0., 0.5, 1.).corners(),
+                [WHITE; 4],
+                None,
+            );
+            c.quad(
+                (!fast).then_some(&white),
+                Rect::new(20., 2., 14., 24.).corners(),
+                [Vec2::ZERO; 4],
+                [WHITE, BLUE, SKYBLUE, PINK.with_alpha(0.3)],
+                None,
+            );
+            atlas.repeating = repeating;
+            let mut out = Vec::new();
+            target.render(&mut c.gpu, c.frame.get_mut(), &mut out)?;
+            if fast {
+                assert_eq!(out, reference);
+            } else {
+                reference = out;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn glyph_cache_survives_atlas_rollover() -> Result<()> {
+        let c = Canvas::new(Gpu::new(None)?, Vec2::splat(128.))?;
+        let mut atlas = c.atlas.borrow_mut();
+        let glyph = |a: &mut Atlas, ch, size, outline| a.glyph(&c.gpu, &c.font, ch, size, outline);
+        let plain = glyph(&mut atlas, 'A', 16, false);
+        let outlined = glyph(&mut atlas, 'A', 16, true);
+        assert!(outlined.rect.w > plain.rect.w);
+        assert_eq!(glyph(&mut atlas, 'A', 16, false).rect.x, plain.rect.x);
+        let large = glyph(&mut atlas, 'A', 32, false);
+        assert!(large.rect.w > plain.rect.w);
+        let other = glyph(&mut atlas, 'Я', 16, false);
+        assert_eq!(other.advance, atlas.advance(&c.font, 'Я', 16));
+        atlas.y = Atlas::DIM;
+        glyph(&mut atlas, 'B', 16, false);
+        assert_eq!(atlas.generation, 1);
+        assert!(atlas.glyphs.is_empty());
+        let refreshed = glyph(&mut atlas, 'A', 16, false);
+        assert_ne!(refreshed.rect.x, plain.rect.x);
+        assert_eq!(refreshed.advance, plain.advance);
+        Ok(())
+    }
+
     #[test]
     fn hud_stroke_extends_on_all_sides_without_filling_corners() {
         let rgba = outlined_glyph(&[255], 1, 1, 1);
