@@ -221,6 +221,7 @@ impl Canvas {
         self.screen_layout();
         let frame = self.frame.get_mut();
         frame.viewport = Some(self.size);
+        frame.background_quads = 0;
         frame.vertices.clear();
         frame.batches.clear();
         frame.tiles.clear();
@@ -260,6 +261,18 @@ impl Canvas {
     }
     pub fn clear_background(&self, c: Color) {
         self.draw_rectangle(0., 0., self.size.x, self.size.y, c);
+        // Keep the geometry for letterboxed targets. Only leading, opaque,
+        // unclipped screen fills can replace the render pass clear.
+        let mut frame = self.frame.borrow_mut();
+        if self.scale.get() == 1.
+            && self.offset.get() == Vec2::ZERO
+            && self.menu_clip.get().is_none()
+            && c.0[3] == 1.
+            && frame.tiles.is_empty()
+            && frame.vertices.len() == (frame.background_quads + 1) * 4
+        {
+            frame.background_quads += 1;
+        }
     }
     pub fn png(&self, data: &[u8]) -> Result<Texture> {
         let decoded =

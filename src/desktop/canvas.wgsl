@@ -147,6 +147,17 @@ fn tile_color(v: TileOutput) -> vec4f {
         uv = atlas_uv(cell, fract(uv));
     }
     let lo = floor(uv * 16.) / 16.;
+    // On power-of-two atlases all cell boundaries stay aligned down to
+    // one texel per cell. Clamp to half a texel of the coarser trilinear tap
+    // directly, without searching for a usable mip level per fragment.
+    let dim = textureDimensions(image);
+    if all(dim >= vec2u(16u)) && all((dim & (dim - vec2u(1u))) == vec2u(0u)) {
+        let limit = floor(log2(min(size.x, size.y) / 16.));
+        let lod = clamp(log2(max(footprint, 0.000001)) + lod_bias, 0., limit);
+        let inset = 0.5 * exp2(ceil(lod)) / size;
+        let safe = clamp(uv, lo + inset, lo + vec2f(1. / 16.) - inset);
+        return textureSampleLevel(image, filtering, safe, lod) * v.tint;
+    }
     return atlas_sample(uv, lo, lo + vec2f(1. / 16.), footprint) * v.tint;
 }
 

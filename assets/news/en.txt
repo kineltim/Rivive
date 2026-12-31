@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Map rendering in 0.10.84|
+Rivive skips redundant background fills and selects tile detail levels faster. Your existing graphics settings still apply.
+
 |Teams in Tab and Discord skins in 0.10.68|
 Tab groups DDRace teammates by color and number and shows up to 128 players at once. For community and recolored skins, Discord requests a badge from skinapi.ddfight.net using the skin name and colors. You can turn off Rich Presence in General settings.
 

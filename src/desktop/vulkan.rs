@@ -144,9 +144,22 @@ pub struct Batch {
 pub struct Frame {
     // Travel with the queued geometry, even if the window resizes again.
     pub viewport: Option<Vec2>,
+    pub background_quads: usize,
     pub vertices: Vec<Vertex>,
     pub batches: Vec<Batch>,
     pub tiles: Vec<TileInstance>,
+}
+impl Frame {
+    fn background(&self, target: &gpu::Texture) -> (gpu::Color, u32) {
+        let size = Vec2::new(target.width() as f32, target.height() as f32);
+        if self.background_quads == 0 || target.format().is_srgb() || self.viewport != Some(size) {
+            return (gpu::Color::BLACK, 0);
+        }
+        let [r, g, b, a] = self.vertices[self.background_quads * 4 - 1]
+            .color
+            .map(|v| f64::from(v) / 255.);
+        (gpu::Color { r, g, b, a }, self.background_quads as u32 * 6)
+    }
 }
 struct Swapchain {
     instance: gpu::Instance,
@@ -779,6 +792,7 @@ impl Gpu {
             self.queue
                 .write_buffer(&self.tile_instances, 0, bytemuck::cast_slice(&frame.tiles));
         }
+        let (clear, first_index) = frame.background(view.texture());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
@@ -787,7 +801,7 @@ impl Gpu {
                     resolve_target: self.multisampled.as_ref().map(|_| view),
                     depth_slice: None,
                     ops: gpu::Operations {
-                        load: gpu::LoadOp::Clear(gpu::Color::BLACK),
+                        load: gpu::LoadOp::Clear(clear),
                         store: if self.multisampled.is_some() {
                             gpu::StoreOp::Discard
                         } else {
@@ -808,6 +822,13 @@ impl Gpu {
             let mut clip = None;
             for b in &frame.batches {
                 let tile = b.tile.is_some();
+                let mut indices = b.indices.clone();
+                if !tile {
+                    indices.start = indices.start.max(first_index);
+                    if indices.is_empty() {
+                        continue;
+                    }
+                }
                 if pipeline != Some(tile) {
                     pass.set_pipeline(if tile {
                         &self.tile_pipeline
@@ -835,11 +856,11 @@ impl Gpu {
                     bound = Some(&b.binding);
                 }
                 if let Some(i) = b.tile {
-                    pass.draw(b.indices.clone(), i..i + 1);
+                    pass.draw(indices, i..i + 1);
                 } else if self.quad_as_triangle {
-                    pass.draw(b.indices.clone(), 0..1);
+                    pass.draw(indices, 0..1);
                 } else {
-                    pass.draw_indexed(b.indices.clone(), 0, 0..1);
+                    pass.draw_indexed(indices, 0, 0..1);
                 }
             }
         }
@@ -1015,6 +1036,37 @@ fn driver_versions_and_cache_keys() {
 #[cfg(test)]
 #[test]
 #[ignore = "requires a graphics adapter"]
+fn background_clear_matches_drawn_quads() -> Result<()> {
+    use super::{Canvas, canvas::Color};
+    let size = Vec2::new(32., 24.);
+    let mut c = Canvas::new(Gpu::new(None)?, size)?;
+    c.begin(size);
+    c.clear_background(Color::from_hex(0x24ad63));
+    c.draw_rectangle(2., 2., 5., 7., Color::from_hex(0x202020));
+    c.clear_background(Color::from_hex(0xff0000).with_alpha(0.35));
+    let frame = c.frame.get_mut();
+    assert_eq!(frame.background_quads, 2);
+    assert_eq!(frame.batches.len(), 1);
+    for w in [32, 48] {
+        let target = Capture::new(&c.gpu, w, 24)?;
+        assert_eq!(
+            frame.background(&target.target).1,
+            if w == 32 { 12 } else { 0 }
+        );
+        let mut actual = Vec::new();
+        target.render(&mut c.gpu, frame, &mut actual)?;
+        frame.background_quads = 0;
+        let mut reference = Vec::new();
+        target.render(&mut c.gpu, frame, &mut reference)?;
+        assert_eq!(actual, reference);
+        frame.background_quads = 2;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a graphics adapter"]
 fn render_options_pixels() -> Result<()> {
     let mut cache = Default::default();
     let mut draw = |bias, triangles, threads| -> Result<Vec<u8>> {
@@ -1082,6 +1134,7 @@ fn benchmark_demo_frames() -> Result<()> {
     let path = std::env::var_os("RIVIVE_BENCH_DEMO")
         .unwrap_or_else(|| "tests/fixtures/ddnet7_81a2cb137.demo".into());
     let size = Vec2::new(1280., 800.);
+    let captures = std::env::var_os("RIVIVE_BENCH_CAPTURE");
     // The bundled 0.7 recording references the adjacent Tutorial.map.
     let config = Config {
         maps: Path::new(&path).parent().map(Path::to_owned),
@@ -1097,17 +1150,24 @@ fn benchmark_demo_frames() -> Result<()> {
     let c = app.client.as_mut().unwrap();
     c.pause_demo(true)?;
     c.seek_demo(1.)?;
+    // Loading the map resets Controls, including the manual zoom override.
+    renderer.canvas.begin(size);
+    app.play(&mut renderer, None, Some(Duration::ZERO))?;
     app.keys.camera.cl_smooth_zoom_time = 0;
+    app.controls.manual_zoom = true;
     for zoom in [1., 2., 4.] {
         app.zoom = zoom;
         for count in [32, 600] {
+            let mut timings = Vec::with_capacity(count);
             let start = Instant::now();
             let mut cpu = Duration::ZERO;
             for _ in 0..count {
                 let t = Instant::now();
                 renderer.canvas.begin(size);
                 app.play(&mut renderer, None, Some(Duration::ZERO))?;
-                cpu += t.elapsed();
+                let elapsed = t.elapsed();
+                cpu += elapsed;
+                timings.push(elapsed);
                 let c = &mut renderer.canvas;
                 c.gpu.render(&target.view, c.frame.get_mut());
             }
@@ -1130,12 +1190,29 @@ fn benchmark_demo_frames() -> Result<()> {
             }
             if count > 32 {
                 let elapsed = start.elapsed().as_secs_f64();
+                timings.sort_unstable();
+                let actual = app.view_zoom();
+                assert_eq!(actual, zoom);
+                let c = &mut renderer.canvas;
+                if let Some(dir) = &captures {
+                    let mut pixels = Vec::new();
+                    target.render(&mut c.gpu, c.frame.get_mut(), &mut pixels)?;
+                    image::save_buffer(
+                        Path::new(dir).join(format!("zoom-{zoom}.png")),
+                        &pixels,
+                        1280,
+                        800,
+                        image::ColorType::Rgba8,
+                    )?;
+                }
                 let f = renderer.canvas.frame.borrow();
                 println!(
-                    "zoom {zoom}x, {} dynamic quads, {} batches, CPU {:.1} µs, GPU completed {:.0} frames/s",
+                    "zoom {actual}x, {} dynamic quads, {} batches, {} tile layers, CPU {:.1} µs (p95 {:.1} µs), GPU completed {:.0} frames/s",
                     f.vertices.len() / 4,
                     f.batches.len(),
+                    f.tiles.len(),
                     cpu.as_secs_f64() * 1e6 / count as f64,
+                    timings[count * 95 / 100].as_secs_f64() * 1e6,
                     count as f64 / elapsed
                 );
             }
