@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Performance in 0.10.87|
+Rivive sends fewer commands to the GPU before presenting each Vulkan frame. The map renderer skips fully transparent tiles and empty parts of backgrounds. Resolution, detail and filtering stay the same.
+
 |Rendering in 0.10.86|
 Rivive skips empty areas of tile layers and reuses graphics commands and upload buffers. Drawing players and scores takes less CPU time on busy servers.
 

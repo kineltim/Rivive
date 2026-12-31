@@ -1,12 +1,12 @@
 [package]
 name = "rivive"
-version = "0.10.86"
+version = "0.10.87"
 edition = "2024"
 license = "Zlib"
 description = "Independent Rust port of the DDNet client"
 
 [patch.crates-io]
-# Linux EGL swap interval and explicit GLES contexts. See vendor/wgpu-hal/RIVIVE.md.
+# Vulkan presentation, EGL swap interval and GLES contexts. See vendor/wgpu-hal/RIVIVE.md.
 wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [features]

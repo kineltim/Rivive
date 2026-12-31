@@ -8,6 +8,7 @@ use winit::window::Window;
 mod analysis;
 mod gl;
 mod mipmap;
+pub(super) mod transparent;
 
 fn gl_version(driver: &str) -> Option<[i32; 3]> {
     let mut parts = driver
@@ -99,6 +100,8 @@ pub struct Texture {
     texture: gpu::Texture,
     pub binding: gpu::BindGroup,
     pub(super) repeating: Option<gpu::BindGroup>,
+    pub(super) empty_rows: u32,
+    empty_cells: [u64; 4],
     pub size: Vec2,
 }
 impl Texture {
@@ -159,6 +162,8 @@ pub struct Frame {
     pub tiles: Vec<TileInstance>,
 }
 impl Frame {
+    pub(super) const MAX_TILE_LAYERS: usize = 8192;
+
     fn background(&self, target: &gpu::Texture) -> (gpu::Color, u32) {
         let size = Vec2::new(target.width() as f32, target.height() as f32);
         if self.background_quads == 0 || target.format().is_srgb() || self.viewport != Some(size) {
@@ -192,10 +197,11 @@ pub struct Gpu {
     submit_lock: Arc<std::sync::Mutex<()>>,
     surface: Option<Swapchain>,
     pub samples: u32,
+    base_level_magnification: bool,
     multisampled: Option<gpu::TextureView>,
     pipeline: gpu::RenderPipeline,
     tile_pipeline: gpu::RenderPipeline,
-    tile_instances: gpu::Buffer,
+    quad_offset: u64,
     uploads: gpu::util::StagingBelt,
     draws: DrawCache,
     layout: gpu::BindGroupLayout,
@@ -210,19 +216,10 @@ mod prepare;
 mod presenter;
 pub(super) use presenter::Presenter;
 
-fn tile_buffer(device: &gpu::Device) -> gpu::Buffer {
-    device.create_buffer(&gpu::BufferDescriptor {
-        label: Some("Tile layer transforms"),
-        size: (8192 * size_of::<TileInstance>()) as u64,
-        usage: gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
 fn vertex_buffer(device: &gpu::Device, size: u64) -> gpu::Buffer {
     device.create_buffer(&gpu::BufferDescriptor {
-        label: Some("quad vertices"),
-        size,
+        label: Some("Tile transforms and quad vertices"),
+        size: size + (Frame::MAX_TILE_LAYERS * size_of::<TileInstance>()) as u64,
         usage: gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -539,7 +536,6 @@ impl Gpu {
         if let Some(error) = internal.or(pollster::block_on(validation.pop())) {
             bail!("2D pipeline unavailable: {error}");
         }
-        let tile_instances = tile_buffer(&device);
         let layout = pipeline.get_bind_group_layout(0);
         let sampler = |mode| {
             device.create_sampler(&gpu::SamplerDescriptor {
@@ -566,6 +562,7 @@ impl Gpu {
             backend,
             adapter_name: info.name,
             samples,
+            base_level_magnification: samples == 1 && lod_bias <= 0,
             multisampled: None,
             adapters,
             uploads: gpu::util::StagingBelt::new(device.clone(), prepare::CHUNK_SIZE),
@@ -576,7 +573,7 @@ impl Gpu {
             surface,
             pipeline,
             tile_pipeline,
-            tile_instances,
+            quad_offset: 0,
             layout,
             sampler,
             repeat,
@@ -662,6 +659,18 @@ impl Gpu {
             texture,
             binding,
             repeating,
+            empty_rows: if repeat && height >= 64 && self.base_level_magnification {
+                data.map_or(0, |bytes| transparent::empty_rows(width, bytes))
+            } else {
+                0
+            },
+            empty_cells: if repeat && self.samples == 1 {
+                data.map_or([0; 4], |bytes| {
+                    transparent::empty_cells(width, height, bytes)
+                })
+            } else {
+                [0; 4]
+            },
             size: Vec2::new(width as f32, height as f32),
         };
         if let Some(bytes) = data {
@@ -679,6 +688,8 @@ impl Gpu {
         if size.max_element() > self.device.limits().max_texture_dimension_2d {
             return None;
         }
+        // Preserve the original IDs for editor, debug, and CPU drawing.
+        let visible = transparent::without_empty_cells(tiles, atlas.empty_cells);
         let grid = self.device.create_texture_with_data(
             &self.queue,
             &gpu::TextureDescriptor {
@@ -696,7 +707,7 @@ impl Gpu {
                 view_formats: &[],
             },
             gpu::util::TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(tiles),
+            bytemuck::cast_slice(&visible),
         );
         let view = grid.create_view(&Default::default());
         let image = atlas.texture.create_view(&Default::default());
@@ -818,9 +829,18 @@ impl Gpu {
                 self.multisampled = Some(target.create_view(&Default::default()));
             }
         }
+        // Put transforms first: the number of tile layers usually stays
+        // constant as the HUD and other dynamic geometry grow and shrink.
+        // Render bundles capture vertex buffer offsets, too.
+        let tiles: &[u8] = bytemuck::cast_slice(&frame.tiles);
+        if self.quad_offset != tiles.len() as u64 {
+            self.quad_offset = tiles.len() as u64;
+            self.draws = DrawCache::default();
+        }
         let quads = frame.vertices.len() / 4;
+        let size = self.quad_offset + prepare::bytes(quads, self.quad_as_triangle);
         if self.quad_as_triangle {
-            if prepare::bytes(quads, true) > self.vertices.size() {
+            if size > self.vertices.size() {
                 self.draws = DrawCache::default();
                 self.vertices = vertex_buffer(
                     &self.device,
@@ -832,36 +852,34 @@ impl Gpu {
             (self.vertices, self.indices) = buffers(&self.device, quads.next_power_of_two() as u32);
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if quads != 0
-            && !self.quad_as_triangle
-            && prepare::bytes(quads, false) <= prepare::CHUNK_SIZE
-        {
-            prepare::stage(
-                &mut self.uploads,
-                &mut encoder,
-                &self.vertices,
-                bytemuck::cast_slice(&frame.vertices),
-            );
-        } else if quads != 0 {
+        let vertices = if self.quad_as_triangle || size > prepare::CHUNK_SIZE {
             prepare::upload(
                 &self.queue,
                 &self.vertices,
+                self.quad_offset,
                 &frame.vertices,
                 self.quad_as_triangle,
                 self.render_threads,
             );
-        }
-        if !frame.tiles.is_empty() {
-            prepare::stage(
-                &mut self.uploads,
-                &mut encoder,
-                &self.tile_instances,
-                bytemuck::cast_slice(&frame.tiles),
-            );
-        }
+            &[][..]
+        } else {
+            bytemuck::cast_slice(&frame.vertices)
+        };
+        prepare::stage(
+            &mut self.uploads,
+            &mut encoder,
+            &self.vertices,
+            tiles,
+            vertices,
+        );
         self.uploads.finish_and_recall_on_submit(&encoder);
         let (clear, first_index) = frame.background(view.texture());
-        self.cache_draws(&frame.batches, first_index);
+        let cached = frame
+            .batches
+            .chunk_by(|a, b| a.clip == b.clip)
+            .max_by_key(|run| run.len())
+            .unwrap_or_default();
+        self.cache_draws(cached, first_index);
         {
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
                 color_attachments: &[Some(gpu::RenderPassColorAttachment {
@@ -882,28 +900,23 @@ impl Gpu {
             if let Some(size) = frame.viewport {
                 pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
             }
-            let mut remaining = frame.batches.as_slice();
-            if let Some(bundle) = &self.draws.bundle {
-                let [x, y, w, h] = remaining[0].clip;
-                pass.set_scissor_rect(x, y, w, h);
-                pass.execute_bundles([bundle]);
-                remaining = &remaining[self.draws.batches.len()..];
-            }
-            for run in remaining.chunk_by(|a, b| a.clip == b.clip) {
+            for run in frame.batches.chunk_by(|a, b| a.clip == b.clip) {
                 let [x, y, w, h] = run[0].clip;
                 pass.set_scissor_rect(x, y, w, h);
-                self.draw_batches(&mut pass, run, first_index);
+                if std::ptr::eq(run, cached)
+                    && let Some(bundle) = &self.draws.bundle
+                {
+                    pass.execute_bundles([bundle]);
+                } else {
+                    self.draw_batches(&mut pass, run, first_index);
+                }
             }
         }
         self.submit(encoder.finish());
     }
     // Reuse commands, never pixels: all transforms, positions, text and
     // colors still come from the newly uploaded vertex and instance buffers.
-    fn cache_draws(&mut self, batches: &[Batch], first_index: u32) {
-        let run = batches
-            .chunk_by(|a, b| a.clip == b.clip)
-            .next()
-            .unwrap_or_default();
+    fn cache_draws(&mut self, run: &[Batch], first_index: u32) {
         if !(16..=1024).contains(&run.len()) {
             self.draws = DrawCache::default();
             return;
@@ -961,9 +974,9 @@ impl Gpu {
                 pass.set_vertex_buffer(
                     0,
                     Some(if tile {
-                        self.tile_instances.slice(..)
+                        self.vertices.slice(..self.quad_offset)
                     } else {
-                        self.vertices.slice(..)
+                        self.vertices.slice(self.quad_offset..)
                     }),
                 );
                 pipeline = Some(tile);
@@ -1102,7 +1115,11 @@ impl Capture {
 #[test]
 #[ignore = "requires Windows Direct3D and packaged ANGLE"]
 fn windows_direct3d_frame() -> Result<()> {
-    use super::{Canvas, canvas::Color};
+    use super::{
+        Canvas,
+        canvas::{Color, WHITE},
+        scene::View,
+    };
     use winit::{event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows};
     let events = EventLoop::builder().with_any_thread(true).build()?;
     let size = Vec2::new(320., 200.);
@@ -1127,6 +1144,28 @@ fn windows_direct3d_frame() -> Result<()> {
         let mut canvas = Canvas::new(gpu, size)?;
         canvas.begin(size);
         canvas.clear_background(Color::from_hex(0xff0000));
+        // Draw two cells between the clear and the HUD. Only the first
+        // contains blue texels. The second must show the red background.
+        let mut atlas = [[0, 0, 255, 0]; 16 * 16];
+        atlas[1][3] = 255;
+        let texture = canvas.gpu.texture(16, 16, Some(atlas.as_flattened()), true);
+        let grid = canvas
+            .gpu
+            .tile_map(&texture, glam::uvec2(2, 1), &[[1, 8], [2, 0]])
+            .unwrap();
+        let view = View {
+            center: size * 0.5 - Vec2::new(48., 16.),
+            half: size * 0.5,
+            scale: 1.,
+        };
+        assert!(canvas.tile_layer(
+            &grid,
+            view,
+            glam::vec4(0., 0., size.x, size.y),
+            WHITE,
+            [0, 0, 2, 1]
+        ));
+        canvas.text("HUD", 4., 80., 16, WHITE);
         canvas.draw_rectangle(0., 0., 32., 32., Color::from_hex(0x00ff00));
         let frame = canvas.frame.borrow();
         for vsync in [true, false] {
@@ -1137,6 +1176,10 @@ fn windows_direct3d_frame() -> Result<()> {
         Capture::new(&canvas.gpu, 320, 200)?.render(&mut canvas.gpu, &frame, &mut pixels)?;
         assert_eq!(pixels.len(), 320 * 200 * 4);
         assert_eq!(&pixels[..4], &[0, 255, 0, 255], "{api}");
+        let tile = (32 * 320 + 64) * 4;
+        assert_eq!(&pixels[tile..tile + 4], &[0, 0, 255, 255], "{api}");
+        let empty = tile + 32 * 4;
+        assert_eq!(&pixels[empty..empty + 4], &[255, 0, 0, 255], "{api}");
         let center = (100 * 320 + 160) * 4;
         assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255], "{api}");
     }
@@ -1223,6 +1266,32 @@ fn repeated_draws_use_new_vertices_and_respect_clip_changes() -> Result<()> {
     assert!(c.gpu.draws.bundle.is_none());
     assert_eq!(out[1], 0);
     assert_eq!(out[20 * 4 + 1], 255);
+    // Narrow background scissors can leave the reusable run in the middle.
+    // The first and last draw must retain their own scissors and order.
+    frame.batches.insert(0, frame.batches[16].clone());
+    frame.batches[0].clip = [0, 0, 8, 24];
+    for channel in [0, 2] {
+        for vertex in &mut frame.vertices {
+            vertex.color = [0, 0, 0, 255];
+            vertex.color[channel] = 255;
+        }
+        out.clear();
+        target.render(&mut c.gpu, frame, &mut out)?;
+        assert!(c.gpu.draws.bundle.is_some());
+        for x in 0..32 {
+            assert_eq!(
+                out[x * 4 + channel],
+                if (8..16).contains(&x) { 0 } else { 255 }
+            );
+        }
+    }
+    // Same batches, different vertex offset. Replaying a stale bundle
+    // would read a transform as the first vertices.
+    frame.tiles.push(bytemuck::Zeroable::zeroed());
+    let mut shifted = Vec::new();
+    target.render(&mut c.gpu, frame, &mut shifted)?;
+    assert!(c.gpu.draws.bundle.is_none());
+    assert_eq!(shifted, out);
     Ok(())
 }
 

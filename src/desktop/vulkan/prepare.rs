@@ -11,12 +11,15 @@ pub(super) fn stage(
     uploads: &mut gpu::util::StagingBelt,
     encoder: &mut gpu::CommandEncoder,
     target: &gpu::Buffer,
-    data: &[u8],
+    tiles: &[u8],
+    vertices: &[u8],
 ) {
-    let size = gpu::BufferSize::new(data.len() as u64).unwrap();
-    uploads
-        .write_buffer(encoder, target, 0, size)
-        .copy_from_slice(data);
+    let Some(size) = gpu::BufferSize::new((tiles.len() + vertices.len()) as u64) else {
+        return;
+    };
+    let mut dst = uploads.write_buffer(encoder, target, 0, size);
+    dst.slice(..tiles.len()).copy_from_slice(tiles);
+    dst.slice(tiles.len()..).copy_from_slice(vertices);
 }
 
 pub(super) fn bytes(quads: usize, triangles: bool) -> u64 {
@@ -73,13 +76,17 @@ fn chunks(src: &[Vertex], threads: usize, write: impl Fn(usize, &[Vertex]) + Syn
 pub(super) fn upload(
     queue: &gpu::Queue,
     buffer: &gpu::Buffer,
+    base: u64,
     src: &[Vertex],
     triangles: bool,
     threads: usize,
 ) {
+    if src.is_empty() {
+        return;
+    }
     debug_assert!(src.len().is_multiple_of(4));
     chunks(src, threads, |start, chunk| {
-        let offset = bytes(start, triangles);
+        let offset = base + bytes(start, triangles);
         if triangles {
             let size = gpu::BufferSize::new(bytes(chunk.len() / 4, true)).unwrap();
             let mut view = queue
@@ -100,8 +107,9 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn offscreen_upload_modes_match() -> anyhow::Result<()> {
-        use super::super::{Capture, Gpu};
+        use super::super::{Capture, Frame, Gpu, TileInstance};
         use crate::desktop::{Canvas, canvas::Color};
+        use bytemuck::Zeroable;
         let mut canvas = Canvas::new(Gpu::new(None)?, glam::Vec2::splat(128.))?;
         for i in 0..128 * 128 {
             canvas.draw_rectangle(
@@ -114,7 +122,19 @@ mod tests {
         }
         let target = Capture::new(&canvas.gpu, 128, 128)?;
         let mut reference = Vec::new();
-        for (triangles, threads) in [(true, 1), (false, 3), (true, 3), (false, 1)] {
+        for (triangles, threads, layers) in [
+            (true, 1, 0),
+            (false, 3, 5),
+            (true, 3, Frame::MAX_TILE_LAYERS),
+            (false, 1, 0),
+        ] {
+            // Pad the buffer with transforms without drawing additional
+            // layers. The first quad must still follow the last transform.
+            canvas
+                .frame
+                .get_mut()
+                .tiles
+                .resize(layers, TileInstance::zeroed());
             canvas.gpu.quad_as_triangle = triangles;
             canvas.gpu.render_threads = threads;
             let mut out = Vec::new();

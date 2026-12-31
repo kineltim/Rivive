@@ -114,12 +114,19 @@ struct Atlas {
 }
 impl Atlas {
     const DIM: u32 = 2048;
+    fn new_texture(gpu: &Gpu) -> Texture {
+        let texture = gpu.texture(Self::DIM, Self::DIM, None, false);
+        // Clamp-to-edge at (0, 0) produces solid white. Leave the next row
+        // empty so bilinear filtering of the first glyph can't reach it.
+        texture.upload(&gpu.queue, 0, 0, 1, 1, &[255; 4]);
+        texture
+    }
     fn new(gpu: &Gpu) -> Self {
         Self {
-            texture: gpu.texture(Self::DIM, Self::DIM, None, false),
+            texture: Self::new_texture(gpu),
             generation: 0,
             x: 1,
-            y: 1,
+            y: 2,
             row: 0,
             glyphs: HashMap::new(),
             ascii_glyphs: Vec::new(),
@@ -202,10 +209,10 @@ impl Atlas {
         }
         // Old batches keep their bindings until this frame has been submitted.
         if self.y + h + 1 > Self::DIM {
-            self.texture = gpu.texture(Self::DIM, Self::DIM, None, false);
+            self.texture = Self::new_texture(gpu);
             self.generation += 1;
             self.x = 1;
-            self.y = 1;
+            self.y = 2;
             self.row = 0;
             self.glyphs.clear();
             self.ascii_glyphs.clear();
@@ -336,7 +343,7 @@ impl Canvas {
         rect: [i32; 4],
     ) -> bool {
         let mut f = self.frame.borrow_mut();
-        if f.tiles.len() >= 8192 {
+        if f.tiles.len() >= Frame::MAX_TILE_LAYERS {
             return false;
         }
         let lo = vec2(clip.x, clip.y).round().clamp(Vec2::ZERO, self.size);
@@ -405,6 +412,15 @@ impl Canvas {
     ) {
         let size = self.size;
         let clip = if let Some(c) = clip {
+            let c = if let Some(t) = texture
+                && t.empty_rows >= 8
+                && self.scale.get() == 1.
+                && self.offset.get() == Vec2::ZERO
+            {
+                super::vulkan::transparent::trim(c, points, uv, t.size, t.empty_rows)
+            } else {
+                c
+            };
             let min = vec2(c.x, c.y).round().clamp(Vec2::ZERO, size);
             let max = vec2(c.z, c.w).round().clamp(Vec2::ZERO, size);
             let d = max - min;
@@ -486,7 +502,22 @@ impl Canvas {
         self.packed_quad(Some(sheet), points, uv, [color.rgba8(); 4], None);
     }
     fn solid(&self, p: [Vec2; 4], color: Color) {
-        self.packed_quad(None, p, [Vec2::ZERO; 4], [color.rgba8(); 4], None);
+        // Continue a text batch across solid HUD geometry, without changing
+        // the order of translucent quads or switching large backgrounds.
+        let atlas = self.atlas.borrow();
+        let glyphs = self
+            .frame
+            .borrow()
+            .batches
+            .last()
+            .is_some_and(|b| b.tile.is_none() && b.binding == atlas.texture.binding);
+        self.packed_quad(
+            glyphs.then_some(&atlas.texture),
+            p,
+            [Vec2::ZERO; 4],
+            [color.rgba8(); 4],
+            None,
+        );
     }
     pub fn draw_rectangle(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         self.solid(Rect::new(x, y, w, h).corners(), c);
@@ -772,6 +803,46 @@ mod tests {
             let mut out = Vec::new();
             target.render(&mut c.gpu, c.frame.get_mut(), &mut out)?;
             if fast {
+                assert_eq!(out, reference);
+            } else {
+                reference = out;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn text_and_solids_share_draws_across_atlas_rollover() -> Result<()> {
+        use super::super::vulkan::Capture;
+        let size = Vec2::new(192., 96.);
+        let mut c = Canvas::new(Gpu::new(None)?, size)?;
+        let target = Capture::new(&c.gpu, 192, 96)?;
+        let mut reference = Vec::new();
+        for batched in [false, true] {
+            c.begin(size);
+            for (i, label) in ["A", "B"].into_iter().enumerate() {
+                if i == 1 {
+                    let atlas = c.atlas.get_mut();
+                    atlas.ascii_glyphs.clear();
+                    atlas.y = Atlas::DIM;
+                }
+                let y = 33. + i as f32 * 36.;
+                c.text(label, 6., y, 22, WHITE);
+                let points = Rect::new(4., y - 14., 144., 20.).corners();
+                let tint = BLUE.with_alpha(0.35);
+                if batched {
+                    c.solid(points, tint);
+                } else {
+                    c.quad(None, points, [Vec2::ZERO; 4], [tint; 4], None);
+                }
+                c.outlined("x", 26., y, 17, PINK);
+            }
+            let frame = c.frame.get_mut();
+            assert_eq!(frame.batches.len(), if batched { 3 } else { 7 });
+            let mut out = Vec::new();
+            target.render(&mut c.gpu, frame, &mut out)?;
+            if batched {
                 assert_eq!(out, reference);
             } else {
                 reference = out;

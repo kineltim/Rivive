@@ -13,12 +13,20 @@ override triangles: bool = false;
 // GLES lacks textureNumLevels. Glyph atlases are updated only at level zero.
 @group(0) @binding(3) var<uniform> sampling_mode: u32;
 
+// Two triangles: top-left, top-right, bottom-right, top-left, bottom-right,
+// bottom-left. Avoid dynamically indexing a function-local array in SPIR-V.
+fn triangle_corner(id: u32) -> vec2f {
+    let i = id % 6u;
+    let right = i == 1u || i == 2u || i == 4u;
+    let bottom = i == 2u || i >= 4u;
+    return select(vec2f(0.), vec2f(1.), vec2<bool>(right, bottom));
+}
+
 @vertex
 fn vertex(@builtin(vertex_index) id: u32, @location(0) position: vec2f, @location(1) uv: vec2f,
           @location(2) tint: vec4f) -> VertexOutput {
-    let order = array<u32, 6>(0u, 1u, 3u, 0u, 3u, 2u);
-    let index = select(id, order[id % 6u], triangles);
-    let corner = vec2f(f32(index & 1u), f32((index >> 1u) & 1u));
+    let indexed = vec2f(f32(id & 1u), f32((id >> 1u) & 1u));
+    let corner = select(indexed, triangle_corner(id), triangles);
     return VertexOutput(vec4f(position, 0.0, 1.0), uv, tint, corner);
 }
 
@@ -119,9 +127,7 @@ fn atlas_uv(cell: vec2u, corner: vec2f) -> vec2f {
 fn tile_vertex(@builtin(vertex_index) vertex_id: u32,
                @location(0) bounds: vec4i, @location(1) camera: vec4f,
                @location(2) ndc: vec4f, @location(3) color: vec4f) -> TileOutput {
-    let corners = array<vec2f, 6>(vec2f(0.,0.),vec2f(1.,0.),vec2f(1.,1.),
-                                  vec2f(0.,0.),vec2f(1.,1.),vec2f(0.,1.));
-    let corner = corners[vertex_id % 6u];
+    let corner = triangle_corner(vertex_id);
     if camera.w == 0. {
         let coord = vec2f(bounds.xy) + corner * vec2f(bounds.zw);
         let pos = (coord * 32. - camera.xy) * camera.z;

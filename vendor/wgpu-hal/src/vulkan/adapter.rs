@@ -3242,10 +3242,13 @@ impl crate::Adapter for super::Adapter {
 
     // Vulkan makes very few execution ordering guarantees
     // see https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#synchronization-implicit
-    // We just don't want to insert barriers between inclusive uses
-    // See https://github.com/gfx-rs/wgpu/issues/8853
+    // See https://github.com/gfx-rs/wgpu/issues/8853 for inclusive uses.
+    // Rivive: submit already transitions surface images to PRESENT_SRC_KHR
+    // and signals the semaphore waited on by vkQueuePresentKHR. A second
+    // PRESENT use has no memory access or layout change to synchronize.
+    // This only elides equal states, never the transition from a write.
     fn get_ordered_texture_usages(&self) -> wgt::TextureUses {
-        wgt::TextureUses::INCLUSIVE
+        wgt::TextureUses::INCLUSIVE | wgt::TextureUses::PRESENT
     }
 }
 

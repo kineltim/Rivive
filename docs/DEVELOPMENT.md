@@ -146,6 +146,16 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release stall
 
 **WebSocket.** Для прямой проверки WS соберите оригинальный сервер с `-DWEBSOCKETS=ON` и libwebsockets. Укажите путь к этому `DDNet-Server` в `DDNET_SERVER` и выполните `cargo test --locked --features websockets --test websockets -- --ignored --nocapture`. Тест проверяет подключения игрока и Dummy через TCP на локальной машине, совместное использование карты и получение сообщения. Возможность `websockets` включает `desktop`. Обычные архивы используют UDP.
 
+### Замер FPS в игре
+
+**Linux.** Для сравнения двух готовых клиентов нужны Gamescope, `xdotool`, Python 3, Vulkan и локальный `DDNet-Server` с картой Tutorial. Можно передать один исполняемый файл. Фоновая нагрузка на видеокарту влияет на результат.
+
+```sh
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server bash tests/gameplay_benchmark.sh ./previous/rivive ./rivive
+```
+
+**Методика.** Скрипт запускает каждый клиент шесть раз, чередуя порядок версий. В отдельном окне 1920x1080 игрок меняет направление и прыгает. VSync и лимиты FPS выключены. Первые две секунды отводятся на прогрев, следующие 16 секунд на замер. Скрипт выводит медианы FPS и времени кадра p95 и p99 по журналам `benchmark_quit`. Сверяйте названия адаптеров и режимы презентации. Счётчик измеряет подготовку кадров в игре. Вывод на физический монитор в этом тесте не измеряется.
+
 ### Оконные сценарии `tests/*_gui.sh`
 
 Оконные сценарии запускают собранный `./rivive` в изолированном профиле под Xvfb с драйвером Vulkan и `xdotool`. Части сценариев нужны ImageMagick, Pillow, FFmpeg, `ffprobe`, `cpp`, `dbus-run-session` и `DDNet-Server`.

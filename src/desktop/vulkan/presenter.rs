@@ -30,6 +30,7 @@ impl Presenter {
             mode: source.mode,
             backend: source.backend,
             samples: source.samples,
+            base_level_magnification: source.base_level_magnification,
             render_threads: source.render_threads,
             quad_as_triangle: source.quad_as_triangle,
             adapter_name: String::new(),
@@ -42,7 +43,7 @@ impl Presenter {
             multisampled: None,
             vertices,
             indices,
-            tile_instances: tile_buffer(&source.device),
+            quad_offset: 0,
             uploads: gpu::util::StagingBelt::new(source.device.clone(), prepare::CHUNK_SIZE),
             draws: DrawCache::default(),
         };
