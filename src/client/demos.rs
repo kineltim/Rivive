@@ -133,18 +133,28 @@ impl Client {
         if demo.map.is_empty() {
             ensure!(
                 !demo.map_name.is_empty()
-                    && !demo.map_name.contains(['/', '\\'])
+                    && !demo.map_name.contains(['/', '\\', ':'])
                     && demo.map_name != ".."
                     && demo.map_name != ".",
                 "invalid demo map name"
             );
-            let local = config.map_files(&demo.map_name, demo.net_version.starts_with("0.7"));
+            let seven = demo.net_version.starts_with("0.7");
+            let local = config.map_files(&demo.map_name, seven, demo.crc, demo.sha);
             let cache = config
                 .cache
                 .as_ref()
                 .zip(demo.sha)
                 .map(|(dir, sha)| dir.join(format!("{}.map", download::digest_hex(&sha))));
-            for file in local.chain(cache) {
+            // A new DDNet recording can depend on a map downloaded after
+            // the one-time import. Open that map in place as a last resort.
+            let external = config
+                .cache
+                .as_ref()
+                .and_then(|_| crate::storage::ddnet_dir())
+                .map(|root| {
+                    crate::storage::profile_maps(&root, &demo.map_name, seven, demo.crc, demo.sha)
+                });
+            for file in local.chain(cache).chain(external.into_iter().flatten()) {
                 if file
                     .metadata()
                     .is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE as u64)

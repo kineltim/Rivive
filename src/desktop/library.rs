@@ -33,6 +33,9 @@ impl Info {
 struct Entry {
     folder: bool,
     path: PathBuf,
+    // DDNet entries keep the real read path and a second path in the
+    // merged tree for navigation. Only Rivive entries can be edited.
+    ddnet: Option<PathBuf>,
     name: String,
     auto: bool,
     race: bool,
@@ -44,6 +47,43 @@ struct Entry {
     date: String,
     size: u64,
 }
+impl Entry {
+    fn location(&self) -> &Path {
+        self.ddnet.as_deref().unwrap_or(&self.path)
+    }
+}
+
+fn combined(root: &Path, other: Option<&Path>) -> Result<Vec<Entry>> {
+    let mut entries = list(root)?;
+    let Some(other) = other else {
+        return Ok(entries);
+    };
+    let folders: std::collections::HashSet<_> = entries
+        .iter()
+        .filter(|e| e.folder)
+        .map(|e| e.path.as_path())
+        .collect();
+    let mut external = match list(other) {
+        Ok(items) => items,
+        Err(e) => {
+            eprintln!("DDNet demos: {e:#}");
+            return Ok(entries);
+        }
+    };
+    external.retain_mut(|e| {
+        let location = root.join(e.path.strip_prefix(other).unwrap());
+        if e.folder && folders.contains(location.as_path()) {
+            return false;
+        }
+        e.ddnet = Some(location);
+        e.name.insert_str(0, "[DDNet] ");
+        e.search.push_str(" ddnet");
+        true
+    });
+    entries.extend(external);
+    Ok(entries)
+}
+
 fn list(root: &Path) -> Result<Vec<Entry>> {
     let mut list = Vec::new();
     let mut pending = vec![root.to_owned()];
@@ -52,7 +92,7 @@ fn list(root: &Path) -> Result<Vec<Entry>> {
         let relative = dir.strip_prefix(root)?;
         let auto = relative.starts_with("auto");
         let race = relative.starts_with("auto/race");
-        if !dir.is_dir() || dir.is_symlink() {
+        if !ddnet::is_directory(&dir) {
             continue;
         }
         let items = match fs::read_dir(&dir) {
@@ -75,6 +115,9 @@ fn list(root: &Path) -> Result<Vec<Entry>> {
             let Ok(metadata) = item.metadata() else {
                 continue;
             };
+            if !ddnet::ordinary(&metadata) {
+                continue;
+            }
             let filename = item.file_name().to_string_lossy().into_owned();
             let name = if folder {
                 pending.push(path.clone());
@@ -93,6 +136,7 @@ fn list(root: &Path) -> Result<Vec<Entry>> {
             list.push(Entry {
                 folder,
                 path,
+                ddnet: None,
                 name,
                 auto,
                 race,
@@ -154,13 +198,31 @@ impl Library {
         if self.job.is_none() {
             self.error.clear();
             self.reading = None;
-            self.job = Some(std::thread::spawn(|| list(&demos::directory()?)));
+            self.job = Some(std::thread::spawn(|| {
+                combined(&demos::directory()?, ddnet::demos().as_deref())
+            }));
         }
     }
     fn selected_path(&self) -> Option<PathBuf> {
         self.indices
             .get(self.row)
             .map(|&i| self.entries[i].path.clone())
+    }
+    fn open_folder(&self) -> Result<()> {
+        let folder = self
+            .selected_path()
+            .and_then(|path| path.parent().map(Path::to_owned))
+            .or_else(|| {
+                let dir = self.directory.as_deref()?;
+                self.entries
+                    .iter()
+                    .find(|e| e.folder && e.location() == dir)
+                    .map(|e| e.path.clone())
+            })
+            .or_else(|| self.directory.clone())
+            .context("missing demo folder")?;
+        anyhow::ensure!(ddnet::is_directory(&folder), "missing demo folder");
+        settings::open_link(folder)
     }
     fn filter(&mut self, keep: Option<&Path>) {
         let query = self.query.to_lowercase();
@@ -172,7 +234,7 @@ impl Library {
                 if self.auto_only || !query.is_empty() || self.directory.is_none() {
                     !e.folder && (!self.auto_only || e.auto) && e.search.contains(&query)
                 } else {
-                    e.path.parent() == self.directory.as_deref()
+                    e.location().parent() == self.directory.as_deref()
                 }
             })
             .map(|(i, _)| i)
@@ -185,9 +247,10 @@ impl Library {
         });
         self.row = keep
             .and_then(|path| {
-                self.indices
-                    .iter()
-                    .position(|&i| self.entries[i].path == path)
+                self.indices.iter().position(|&i| {
+                    let entry = &self.entries[i];
+                    entry.path == path || entry.folder && entry.location() == path
+                })
             })
             .unwrap_or(0);
         self.offset = self
@@ -478,7 +541,7 @@ impl Library {
             }
             let name = if e.folder {
                 format!("{}/", e.name)
-            } else if e.path.parent() == self.directory.as_deref()
+            } else if e.location().parent() == self.directory.as_deref()
                 && !self.auto_only
                 && self.query.is_empty()
             {
@@ -607,7 +670,7 @@ impl Library {
             );
             if play {
                 if e.folder {
-                    self.directory = Some(e.path.clone());
+                    self.directory = Some(e.location().to_owned());
                     self.filter(None);
                     return true;
                 }
@@ -620,6 +683,7 @@ impl Library {
         }
         if let Some(&index) = self.indices.get(self.row)
             && self.job.is_none()
+            && self.entries[index].ddnet.is_none()
         {
             let rename = action(Rect::new(right - 158., 672., 70., 24.), "\u{f303}")
                 || k.pressed(KeyCode::F2);
@@ -632,16 +696,9 @@ impl Library {
         if action(
             Rect::new(left + 278., 672., 214., 24.),
             tr("Demos directory", "Папка демо"),
-        ) {
-            let folder = self
-                .selected_path()
-                .and_then(|path| path.parent().map(Path::to_owned))
-                .or_else(|| self.directory.clone())
-                .map(Ok)
-                .unwrap_or_else(demos::directory);
-            if let Err(e) = folder.and_then(settings::open_directory) {
-                self.error = e.to_string();
-            }
+        ) && let Err(e) = self.open_folder()
+        {
+            self.error = e.to_string();
         }
         if self
             .indices
@@ -719,6 +776,73 @@ mod tests {
         assert_eq!(f.position(), 484);
         assert!(DemoMetadata::read(&mut Cursor::new(header(5, 65, 1))).is_err());
         assert!(DemoMetadata::read(&mut Cursor::new(&header(4, 3, 1)[..201])).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn both_demo_roots_share_folders_and_keep_identical_filenames_distinct() -> Result<()> {
+        let temp = std::env::temp_dir().join(format!("rivive-both-{}", uuid::Uuid::new_v4()));
+        let local = temp.join("rivive/demos");
+        let external = temp.join("ddnet/demos");
+        for dir in [&local, &external] {
+            fs::create_dir_all(dir.join("auto/race"))?;
+            fs::write(dir.join("auto/race/Same.demo"), header(4, 0, 25))?;
+        }
+        fs::create_dir_all(external.join("season/final"))?;
+        fs::write(external.join("season/final/Time.DEMO"), header(4, 0, 11))?;
+        fs::write(external.join("Run10.demo"), header(4, 0, 42))?;
+        fs::write(local.join("Run2.demo"), header(4, 0, 10))?;
+        let mut lib = Library {
+            directory: Some(local.clone()),
+            entries: combined(&local, Some(&external))?,
+            ..Default::default()
+        };
+        lib.filter(None);
+        let rows: Vec<_> = lib
+            .indices
+            .iter()
+            .map(|&i| lib.entries[i].name.as_str())
+            .collect();
+        assert_eq!(rows, ["auto", "[DDNet] season", "Run2", "[DDNet] Run10"]);
+        lib.directory = Some(local.join("auto/race"));
+        let target = external.join("auto/race/Same.demo");
+        lib.filter(Some(&target));
+        assert_eq!(lib.indices.len(), 2);
+        assert_eq!(lib.selected_path().as_deref(), Some(target.as_path()));
+        assert!(lib.entries[lib.indices[lib.row]].ddnet.is_some());
+        lib.auto_only = true;
+        lib.filter(None);
+        assert_eq!(lib.indices.len(), 2);
+        assert!(lib.indices.iter().all(|&i| lib.entries[i].race));
+        lib.auto_only = false;
+        lib.query = "sAmE".into();
+        lib.filter(Some(&target));
+        assert_eq!(lib.indices.len(), 2);
+        assert_eq!(lib.selected_path().as_deref(), Some(target.as_path()));
+        lib.query.clear();
+        lib.directory = Some(local.join("season"));
+        lib.filter(Some(&local.join("season/final")));
+        let folder = &lib.entries[lib.indices[lib.row]];
+        assert_eq!(folder.path, external.join("season/final"));
+        lib.directory = Some(folder.location().to_owned());
+        lib.filter(None);
+        assert_eq!(
+            lib.selected_path(),
+            Some(external.join("season/final/Time.DEMO"))
+        );
+        assert!(!local.join("season").exists());
+        fs::write(external.join("New.demo"), b"new")?;
+        assert!(
+            combined(&local, Some(&external))?
+                .iter()
+                .any(|e| e.name == "[DDNet] New")
+        );
+        fs::remove_dir_all(&external)?;
+        assert_eq!(
+            combined(&local, Some(&external))?.len(),
+            list(&local)?.len()
+        );
+        fs::remove_dir_all(temp)?;
         Ok(())
     }
 

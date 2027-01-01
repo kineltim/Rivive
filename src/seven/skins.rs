@@ -57,6 +57,8 @@ impl Skin7 {
     pub const TEXTURES: [&'static [&'static str]; 6] = PARTS;
     pub const DEFAULTS: [&'static str; 6] =
         ["standard", "", "", "standard", "standard", "standard"];
+    /// Packed DDNet 20.4 configuration defaults, including the marking alpha.
+    pub const DEFAULT_COLORS: [u32; 6] = [0x1b6f74, 0xff0000ff, 0x1b6f74, 0x1b759e, 0x1c873e, 0xff];
 
     pub fn from_legacy(name: &str, colors: TeeColors) -> Self {
         let skin = SKINS.iter().find(|s| s.name == name).unwrap_or(&SKINS[0]);

@@ -3,27 +3,15 @@
 use anyhow::{Context, Result, ensure};
 use rivive::Skin7;
 use std::{
-    env, fs,
+    fs,
     io::Read,
     path::{Path, PathBuf},
 };
 
 pub fn directory() -> Result<PathBuf> {
-    let home = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            if cfg!(windows) {
-                std::env::var_os("APPDATA")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-            } else {
-                None
-            }
-        })
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
-        .context("missing user data directory")?;
-    Ok(home.join("rivive/skins7"))
+    Ok(rivive::storage::data_dir()
+        .context("missing user data directory")?
+        .join("skins7"))
 }
 
 fn local_path(dir: &Path, name: &str) -> Result<PathBuf> {
@@ -136,6 +124,7 @@ fn remove_from(dir: &Path, name: &str, expected: &Skin7) -> Result<()> {
 #[cfg(all(feature = "desktop", test))]
 mod tests {
     use super::*;
+    use std::env;
     #[test]
     fn personal_sets_roundtrip_without_clobbering() -> Result<()> {
         let dir = env::temp_dir().join(format!("rivive-preset-{}", uuid::Uuid::new_v4()));

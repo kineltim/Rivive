@@ -16,6 +16,9 @@ export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 mkdir -p cfg/rivive/presets data/ddnet
+# A saved Rivive layout must keep its occupied keys during the first import
+# and the subsequent manual sync. Only `replace` overrides those keys.
+printf '{"binds":{}}\n' >cfg/rivive/settings.json
 cat >data/ddnet/settings_ddnet.cfg <<'PROFILE'
 bind shift+ctrl+j "+jump"
 bind j "+show_chat; chat all /c "

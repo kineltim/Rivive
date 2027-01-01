@@ -79,8 +79,8 @@ impl Session {
         let window = Arc::new(event_loop.create_window(attrs.with_window_icon(Some(icon)))?);
         let size = window.inner_size();
         let size = vec2(size.width as f32, size.height as f32).max(Vec2::ONE);
-        let prefs = prefs::Preferences::load();
         let mut app = App::new(size, config, server.as_deref(), muted);
+        let prefs = prefs::Preferences::startup(&mut app, server.is_none() && demo.is_none());
         prefs.apply(&mut app);
         let gpu = vulkan::Gpu::with_adapter(
             Some(window.clone()),
@@ -376,7 +376,7 @@ impl Session {
                     .unwrap_or_else(|e| e.to_string());
                 app.notice = Some((message, now));
             }
-            if app.keys.pressed(KeyCode::F10) || (app.keys.released && app.keys.clicked()) {
+            if app.keys.mouse_capture_pressed() || (app.keys.released && app.keys.clicked()) {
                 app.keys.released = !app.keys.released;
                 app.keys.reset();
             }
@@ -723,6 +723,9 @@ pub fn run(
 ) -> Result<()> {
     config.visuals = true;
     diagnostics::install_logger();
+    if let Err(e) = ddnet::copy_profile() {
+        eprintln!("DDNet profile: {e:#}");
+    }
     let mut runtime = Runtime {
         startup: Some((config, server, muted, demo)),
         session: None,

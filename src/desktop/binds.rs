@@ -5,9 +5,8 @@ use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
-    env, fs,
+    fs,
     io::Read,
-    path::PathBuf,
 };
 use winit::{event::MouseButton, keyboard::KeyCode};
 
@@ -71,9 +70,26 @@ const KEYS: &[(&str, Button)] = &[
     ("f5", Key(F5)),
     ("f6", Key(F6)),
     ("f7", Key(F7)),
+    ("f8", Key(F8)),
     ("f9", Key(F9)),
+    ("f10", Key(F10)),
     ("f12", Key(F12)),
+    ("f13", Key(F13)),
+    ("f14", Key(F14)),
+    ("f15", Key(F15)),
+    ("f16", Key(F16)),
+    ("f17", Key(F17)),
+    ("f18", Key(F18)),
+    ("f19", Key(F19)),
+    ("f20", Key(F20)),
+    ("f21", Key(F21)),
+    ("f22", Key(F22)),
+    ("f23", Key(F23)),
+    ("f24", Key(F24)),
     ("printscreen", Key(PrintScreen)),
+    ("scrolllock", Key(ScrollLock)),
+    ("numlockclear", Key(NumLock)),
+    ("application", Key(ContextMenu)),
     ("left", Key(ArrowLeft)),
     ("right", Key(ArrowRight)),
     ("up", Key(ArrowUp)),
@@ -85,6 +101,7 @@ const KEYS: &[(&str, Button)] = &[
     ("rightbracket", Key(BracketRight)),
     ("slash", Key(Slash)),
     ("backslash", Key(Backslash)),
+    ("nonusbackslash", Key(IntlBackslash)),
     ("comma", Key(Comma)),
     ("period", Key(Period)),
     ("semicolon", Key(Semicolon)),
@@ -99,6 +116,8 @@ const KEYS: &[(&str, Button)] = &[
     ("rgui", Key(SuperRight)),
     ("home", Key(Home)),
     ("end", Key(End)),
+    ("pageup", Key(PageUp)),
+    ("pagedown", Key(PageDown)),
     ("delete", Key(Delete)),
     ("insert", Key(Insert)),
     ("kp_0", Key(Numpad0)),
@@ -117,6 +136,8 @@ const KEYS: &[(&str, Button)] = &[
     ("kp_multiply", Key(NumpadMultiply)),
     ("kp_divide", Key(NumpadDivide)),
     ("kp_period", Key(NumpadDecimal)),
+    ("kp_comma", Key(NumpadComma)),
+    ("kp_equals", Key(NumpadEqual)),
     ("lalt", Key(AltLeft)),
     ("ralt", Key(AltRight)),
     ("mouse1", Mouse(MouseButton::Left)),
@@ -552,6 +573,10 @@ impl Chord {
             !(key == Key(F9) && mask & 2 != 0),
             "Ctrl+F9 opens HUD settings"
         );
+        ensure!(
+            !(key == Key(F10) && mask & 2 != 0),
+            "Ctrl+F10 toggles mouse capture"
+        );
         Ok(Self(key, mask))
     }
     fn name(self) -> String {
@@ -617,26 +642,6 @@ fn contains_action(actions: &[Action], action: &Action) -> bool {
 
 pub struct Bindings(HashMap<Chord, Vec<Action>>);
 
-fn ddnet_config() -> Result<PathBuf> {
-    let dir = |name| {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let root = if cfg!(windows) {
-        dir("APPDATA").map(|p| p.join("DDNet"))
-    } else if cfg!(target_os = "macos") {
-        dir("HOME").map(|p| p.join("Library/Application Support/DDNet"))
-    } else {
-        dir("XDG_DATA_HOME")
-            .or_else(|| dir("HOME").map(|p| p.join(".local/share")))
-            .map(|p| p.join("ddnet"))
-    };
-    Ok(root
-        .context("Missing DDNet data directory")?
-        .join("settings_ddnet.cfg"))
-}
-
 // DDNet's ConfigSaveCallback writes one quoted, escaped argument per bind.
 // Reject trailing console commands and never dispatch the file as a script.
 fn ddnet_bind(args: &str) -> Result<(Chord, Vec<Action>)> {
@@ -644,7 +649,7 @@ fn ddnet_bind(args: &str) -> Result<(Chord, Vec<Action>)> {
     let (key, value) = args
         .split_once(char::is_whitespace)
         .context("missing action")?;
-    let chord = Chord::parse(key)?;
+    let chord = Chord::parse(unquote(key))?;
     let mut chars = value
         .trim()
         .strip_prefix('"')
@@ -694,14 +699,20 @@ impl Default for Bindings {
     }
 }
 pub(super) fn ddnet_settings() -> Result<String> {
-    let path = ddnet_config()?;
+    let path = super::ddnet::directory()
+        .context("Missing DDNet data directory")?
+        .join("settings_ddnet.cfg");
     let read = || -> Result<_> {
-        ensure!(fs::metadata(&path)?.is_file(), "expected regular file");
+        let meta = path.symlink_metadata()?;
+        ensure!(
+            meta.is_file() && super::ddnet::ordinary(&meta),
+            "expected regular file"
+        );
         read_settings(fs::File::open(&path)?)
     };
     read().with_context(|| format!("Cannot import {}", path.display()))
 }
-fn read_settings(source: impl Read) -> Result<String> {
+pub(super) fn read_settings(source: impl Read) -> Result<String> {
     const LIMIT: u64 = 4 * 1024 * 1024;
     let mut text = String::new();
     source.take(LIMIT + 1).read_to_string(&mut text)?;
@@ -712,6 +723,38 @@ fn read_settings(source: impl Read) -> Result<String> {
     Ok(text)
 }
 impl Bindings {
+    // Unlike the manual, additive sync, a saved DDNet profile is a complete
+    // key map. Apply only binding declarations in their original order.
+    pub(super) fn profile_binding(&mut self, cmd: &str, args: &str) -> Result<()> {
+        match cmd {
+            "unbindall" if args.is_empty() => self.clear(),
+            "unbind" => self.bind(unquote(args), "")?,
+            "bind" => {
+                let (key, value) = super::console::split(args);
+                ensure!(!value.is_empty() && value.len() <= 2200, "invalid binding");
+                if value == "\"\"" {
+                    return self.bind(unquote(key), "");
+                }
+                let (chord, actions) = if value.starts_with('"') {
+                    ddnet_bind(args)?
+                } else {
+                    (Chord::parse(unquote(key))?, sequence(value)?)
+                };
+                for action in &actions {
+                    let text = match action {
+                        Say(s, _) | Echo(s) => s.as_str(),
+                        ChatDraft(s, _) => s.as_ref(),
+                        _ => continue,
+                    };
+                    ensure!(!super::console::private_command(text), "private command");
+                }
+                self.0.insert(chord, actions);
+            }
+            _ => bail!("invalid binding"),
+        }
+        Ok(())
+    }
+
     pub(super) fn sync_ddnet(&mut self, preview: bool, replace: bool) -> Result<BindSync> {
         Ok(self.import_ddnet(&ddnet_settings()?, preview, replace))
     }
@@ -780,7 +823,10 @@ impl Bindings {
     pub fn resolve(&self, key: Button, mask: u8) -> u8 {
         let mask = mask & !modifier(key);
         // As in CBinds, Ctrl+Shift and GUI+Shift have no implicit fallback.
-        if self.0.contains_key(&Chord(key, mask)) || matches!(mask, 3 | 9) {
+        if self.0.contains_key(&Chord(key, mask))
+            || matches!(mask, 3 | 9)
+            || key == Key(F10) && mask & 2 != 0
+        {
             mask
         } else {
             0

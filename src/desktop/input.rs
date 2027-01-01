@@ -268,6 +268,12 @@ impl Keys {
     pub fn hit(&self, action: Action) -> bool {
         self.actions().any(|a| a == &action)
     }
+    pub(super) fn mouse_capture_pressed(&self) -> bool {
+        // DDNet binds F10 to screenshot. Keep the existing shortcut on
+        // unbound layouts and reserve Ctrl+F10 on every layout.
+        self.pressed(KeyCode::F10)
+            && (self.released || self.bound(Button::Key(KeyCode::F10)).is_empty())
+    }
     pub(super) fn remote_console_pressed(&self) -> bool {
         if !self.console_open {
             return self.hit(Action::RemoteConsole);
@@ -275,7 +281,7 @@ impl Keys {
         // A printable binding must remain ordinary text in a command or password.
         use KeyCode::*;
         self.pressed.iter().any(|&key| {
-            matches!(key, F2 | F3 | F4 | F5 | F6 | F7 | F9 | F12)
+            (F2..=F24).contains(&key)
                 && self
                     .bound(Button::Key(key))
                     .contains(&Action::RemoteConsole)
@@ -549,7 +555,7 @@ impl Keys {
                 }
             }
             eprintln!(
-                "Mouse grab unavailable, using absolute pointer position. Press F10 twice to retry."
+                "Mouse grab unavailable, using absolute pointer position. Press Ctrl+F10 twice to retry."
             );
             self.failed = true;
         }
@@ -893,6 +899,25 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ddnet_screenshot_and_mouse_capture_are_independent() {
+        let mut keys = Keys::new(Vec2::ONE);
+        keys.press(KeyCode::F10, false, None);
+        assert!(keys.mouse_capture_pressed());
+        keys.reset();
+        keys.bindings.bind("f10", "screenshot").unwrap();
+        assert!(keys.bindings.bind("ctrl+f10", "+jump").is_err());
+        keys.press(KeyCode::F10, false, None);
+        assert!(!keys.mouse_capture_pressed());
+        assert!(keys.hit(Action::Screenshot));
+        keys.reset();
+        keys.press(KeyCode::ControlLeft, false, None);
+        keys.press(KeyCode::F10, false, None);
+        keys.release_key(KeyCode::ControlLeft);
+        assert!(keys.mouse_capture_pressed());
+        assert!(!keys.hit(Action::Screenshot));
+    }
+
     #[test]
     fn narrow_window_uses_ddnet_viewport_after_resize() {
         let mut keys = Keys::new(vec2(1280., 800.));

@@ -11,7 +11,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_COMMANDS: usize = 4096;
 const MAX_DEPTH: usize = 8;
 
-fn statements(line: &str) -> Result<Vec<&str>> {
+pub(in crate::desktop) fn statements(line: &str) -> Result<Vec<&str>> {
     ensure!(
         line.len() <= 4096 && !line.contains('\0'),
         "invalid console line"

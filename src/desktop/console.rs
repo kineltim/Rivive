@@ -11,6 +11,7 @@ mod fifo;
 mod logging;
 mod remote;
 mod script;
+pub(super) use script::statements;
 
 pub(super) const COMMANDS: &[&str] = &[
     #[cfg(target_os = "linux")]
@@ -351,10 +352,20 @@ pub(super) struct Console {
     selected: bool,
 }
 
-fn split(line: &str) -> (&str, &str) {
+pub(super) fn split(line: &str) -> (&str, &str) {
     line.trim()
         .split_once(char::is_whitespace)
         .map_or((line.trim(), ""), |(cmd, rest)| (cmd, rest.trim()))
+}
+
+// On join, DDNet appends server commands to /mc without leading slashes.
+// Never carry credentials from another client's profile into a new session.
+pub(super) fn private_command(line: &str) -> bool {
+    remote::sensitive(line)
+        || line.split(';').any(|part| {
+            let (name, args) = split(part);
+            !args.is_empty() && chat::contains_code(&format!("/{}", name.trim_start_matches('/')))
+        })
 }
 
 fn rows(height: f32) -> usize {

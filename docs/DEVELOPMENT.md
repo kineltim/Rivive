@@ -109,6 +109,8 @@ cargo test --locked --no-default-features
 cargo test --locked --release --bin rivive original_console_inventory -- --ignored
 ```
 
+Команда `cargo test --locked --bin rivive original_profile_inventory -- --ignored` проверяет перенос сохраняемых параметров из `config_variables.h` и стандартной раскладки из `binds.cpp` закреплённой версии DDNet. Нужен `cpp`.
+
 ### Сквозные тесты с локальным `DDNet-Server`
 
 Соберите `DDNet-Server` и утилиту `demo_extract_chat` из соседнего дерева `../ddnet`. Для тестов 0.7 сервер должен видеть каталог `data/maps7`:
@@ -128,6 +130,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --test server -
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test sixup -- --ignored --nocapture
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::dummy -- --include-ignored --nocapture
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --bin rivive console_on_original_server -- --ignored --nocapture
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --bin rivive imported_controls_on_original_server -- --ignored
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::network -- --include-ignored --test-threads=1
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test live_demo -- --ignored
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server DDNET_DEMO_EXTRACT_CHAT=/tmp/rv-demo-tools/demo_extract_chat cargo test --locked --release --test demo -- --ignored --nocapture
@@ -171,6 +174,7 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server bash tests/gameplay_benchmark.sh ./
 | `bash tests/gl_versions_gui.sh ./rivive` | Запросы контекстов GL и GLES, откат и восстановление |
 | `bash tests/community_gui.sh ./rivive` | Вкладки сообществ, страны, команды `F1` и сохранение настроек |
 | `bash tests/library_gui.sh ./rivive` | Библиотека демо в отдельном профиле |
+| `DDNET_VIDEO_CHECK=1 bash tests/ddnet_profile_gui.sh ./rivive` | Перенос профиля и раскладки DDNet, две папки демо, клип и экспорт MP4, повторный запуск |
 | `bash tests/audio_recovery_gui.sh ./rivive` | Linux: имитация постоянного `POLLERR` на первом потоке ALSA, проверка одного предупреждения и записи звука после переоткрытия устройства |
 | `bash tests/video_recorder_gui.sh ./rivive` | Запись видео из проигрывателя с помощью FFmpeg и `ffprobe` |
 | `bash tests/demo_gui.sh ./rivive` | Клипы, клавиши и перемотка на записи 0.7 |
