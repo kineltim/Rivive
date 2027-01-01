@@ -275,6 +275,7 @@ impl Canvas {
         let frame = self.frame.get_mut();
         frame.viewport = Some(self.size);
         frame.background_quads = 0;
+        frame.cover = None;
         frame.vertices.clear();
         frame.batches.clear();
         frame.tiles.clear();
@@ -362,6 +363,7 @@ impl Canvas {
         let overview = cells > 65_536;
         let edge = if overview { 0. } else { view.scale * 32. };
         f.tiles.push(super::vulkan::TileInstance {
+            fill: 0,
             bounds: rect,
             camera: [view.center.x, view.center.y, view.scale, edge],
             ndc: [scale.x, scale.y, offset.x, offset.y],

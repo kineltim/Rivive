@@ -97,6 +97,7 @@ pub struct Vertex {
 }
 
 pub struct Texture {
+    pub(super) solids: Option<Box<occlusion::Atlas>>,
     texture: gpu::Texture,
     pub binding: gpu::BindGroup,
     pub(super) repeating: Option<gpu::BindGroup>,
@@ -133,6 +134,7 @@ impl Texture {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct TileInstance {
+    pub fill: u32,
     pub bounds: [i32; 4],
     pub camera: [f32; 4],
     pub ndc: [f32; 4],
@@ -154,6 +156,7 @@ struct DrawCache {
 }
 #[derive(Default)]
 pub struct Frame {
+    pub(super) cover: Option<occlusion::Cover>,
     // Travel with the queued geometry, even if the window resizes again.
     pub viewport: Option<Vec2>,
     pub background_quads: usize,
@@ -169,8 +172,13 @@ impl Frame {
         if self.background_quads == 0 || target.format().is_srgb() || self.viewport != Some(size) {
             return (gpu::Color::BLACK, 0);
         }
-        let [r, g, b, a] = self.vertices[self.background_quads * 4 - 1]
-            .color
+        let [r, g, b, a] = self
+            .cover
+            .as_ref()
+            .map_or_else(
+                || self.vertices[self.background_quads * 4 - 1].color,
+                |cover| cover.color,
+            )
             .map(|v| f64::from(v) / 255.);
         (gpu::Color { r, g, b, a }, self.background_quads as u32 * 6)
     }
@@ -201,6 +209,8 @@ pub struct Gpu {
     multisampled: Option<gpu::TextureView>,
     pipeline: gpu::RenderPipeline,
     tile_pipeline: gpu::RenderPipeline,
+    mask: Option<occlusion::Pipelines>,
+    depth: Option<gpu::TextureView>,
     quad_offset: u64,
     uploads: gpu::util::StagingBelt,
     draws: DrawCache,
@@ -211,6 +221,7 @@ pub struct Gpu {
     indices: gpu::Buffer,
 }
 
+pub(super) mod occlusion;
 mod prepare;
 
 mod presenter;
@@ -475,17 +486,41 @@ impl Gpu {
         let lod_bias = options.gfx_gl_texture_lod_bias.clamp(-15000, 15000);
         let triangles = options.gfx_quad_as_triangle != 0;
         let tile_attrs =
-            gpu::vertex_attr_array![0=>Sint32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
+            gpu::vertex_attr_array![4=>Uint32,0=>Sint32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
         let quad_attrs = gpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4];
-        let make_pipeline = |tiles: bool| {
+        // Software rasterizers can change derivative rounding with early
+        // depth tests. Keep their original color-only pass.
+        let depth = samples == 1
+            && api == gpu::Backends::VULKAN
+            && info.device_type != gpu::DeviceType::Cpu
+            && matches!(
+                format,
+                gpu::TextureFormat::Rgba8Unorm | gpu::TextureFormat::Bgra8Unorm
+            );
+        let tile_layout = depth.then(|| occlusion::layout(&device, true));
+        let quad_layout = depth.then(|| occlusion::layout(&device, false));
+        let make_pipeline = |tiles: bool, with_depth: bool, mask: bool| {
             device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
                 label: Some("Rivive 2D"),
-                layout: None,
+                layout: if tiles {
+                    tile_layout.as_ref()
+                } else {
+                    quad_layout.as_ref()
+                },
                 vertex: gpu::VertexState {
                     module: &shader,
-                    entry_point: Some(if tiles { "tile_vertex" } else { "vertex" }),
+                    entry_point: Some(if mask {
+                        "mask_vertex"
+                    } else if tiles {
+                        "tile_vertex"
+                    } else {
+                        "vertex"
+                    }),
                     compilation_options: gpu::PipelineCompilationOptions {
-                        constants: &[("triangles", f64::from(triangles))],
+                        constants: &[
+                            ("triangles", f64::from(triangles)),
+                            ("masked", f64::from(with_depth)),
+                        ],
                         ..Default::default()
                     },
                     buffers: &[Some(if tiles {
@@ -504,11 +539,15 @@ impl Gpu {
                 },
                 fragment: Some(gpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(match (tiles, format.is_srgb()) {
-                        (true, true) => "tile_fragment_srgb",
-                        (true, false) => "tile_fragment",
-                        (false, true) => "fragment_srgb",
-                        (false, false) => "fragment",
+                    entry_point: Some(if mask {
+                        "mask_fragment"
+                    } else {
+                        match (tiles, format.is_srgb()) {
+                            (true, true) => "tile_fragment_srgb",
+                            (true, false) => "tile_fragment",
+                            (false, true) => "fragment_srgb",
+                            (false, false) => "fragment",
+                        }
                     }),
                     compilation_options: gpu::PipelineCompilationOptions {
                         constants: &[("lod_bias", f64::from(lod_bias) / 1000.)],
@@ -517,11 +556,21 @@ impl Gpu {
                     targets: &[Some(gpu::ColorTargetState {
                         format,
                         blend: Some(gpu::BlendState::ALPHA_BLENDING),
-                        write_mask: gpu::ColorWrites::ALL,
+                        write_mask: if mask {
+                            gpu::ColorWrites::empty()
+                        } else {
+                            gpu::ColorWrites::ALL
+                        },
                     })],
                 }),
                 primitive: Default::default(),
-                depth_stencil: None,
+                depth_stencil: with_depth.then(|| gpu::DepthStencilState {
+                    format: gpu::TextureFormat::Depth16Unorm,
+                    depth_write_enabled: Some(mask),
+                    depth_compare: Some(gpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
                 multisample: gpu::MultisampleState {
                     count: samples,
                     ..Default::default()
@@ -530,8 +579,13 @@ impl Gpu {
                 cache: None,
             })
         };
-        let pipeline = make_pipeline(false);
-        let tile_pipeline = make_pipeline(true);
+        let pipeline = make_pipeline(false, false, false);
+        let tile_pipeline = make_pipeline(true, false, false);
+        let mask = depth.then(|| occlusion::Pipelines {
+            mask: make_pipeline(true, true, true),
+            quads: make_pipeline(false, true, false),
+            tiles: make_pipeline(true, true, false),
+        });
         let internal = pollster::block_on(compiler.pop());
         if let Some(error) = internal.or(pollster::block_on(validation.pop())) {
             bail!("2D pipeline unavailable: {error}");
@@ -573,6 +627,8 @@ impl Gpu {
             surface,
             pipeline,
             tile_pipeline,
+            mask,
+            depth: None,
             quad_offset: 0,
             layout,
             sampler,
@@ -656,6 +712,11 @@ impl Gpu {
         });
         let repeating = (repeat && mip_level_count > 1).then(|| bind(0));
         let t = Texture {
+            solids: if repeat && self.mask.is_some() {
+                data.and_then(|rgba| occlusion::Atlas::new(width, height, rgba))
+            } else {
+                None
+            },
             texture,
             binding,
             repeating,
@@ -808,6 +869,21 @@ impl Gpu {
         Ok(true)
     }
     pub fn render(&mut self, view: &gpu::TextureView, frame: &Frame) {
+        let cover = frame.cover.as_ref().filter(|_| {
+            frame.viewport
+                == Some(Vec2::new(
+                    view.texture().width() as f32,
+                    view.texture().height() as f32,
+                ))
+        });
+        if cover.is_some()
+            && self
+                .depth
+                .as_ref()
+                .is_none_or(|v| v.texture().size() != view.texture().size())
+        {
+            self.depth = Some(occlusion::depth(&self.device, view.texture().size()));
+        }
         if self.samples > 1 {
             let size = view.texture().size();
             if self
@@ -874,14 +950,30 @@ impl Gpu {
         );
         self.uploads.finish_and_recall_on_submit(&encoder);
         let (clear, first_index) = frame.background(view.texture());
-        let cached = frame
-            .batches
-            .chunk_by(|a, b| a.clip == b.clip)
-            .max_by_key(|run| run.len())
-            .unwrap_or_default();
-        self.cache_draws(cached, first_index);
+        let cached = if cover.is_none() {
+            let run = frame
+                .batches
+                .chunk_by(|a, b| a.clip == b.clip)
+                .max_by_key(|run| run.len())
+                .unwrap_or_default();
+            self.cache_draws(run, first_index);
+            run
+        } else {
+            &[]
+        };
+        let pipelines = cover.and(self.mask.as_ref());
         {
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
+                depth_stencil_attachment: pipelines.and(self.depth.as_ref()).map(|view| {
+                    gpu::RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(gpu::Operations {
+                            load: gpu::LoadOp::Clear(1.),
+                            store: gpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }
+                }),
                 color_attachments: &[Some(gpu::RenderPassColorAttachment {
                     view: self.multisampled.as_ref().unwrap_or(view),
                     resolve_target: self.multisampled.as_ref().map(|_| view),
@@ -900,15 +992,39 @@ impl Gpu {
             if let Some(size) = frame.viewport {
                 pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
             }
-            for run in frame.batches.chunk_by(|a, b| a.clip == b.clip) {
+            let mut start = 0;
+            if let Some(cover) = cover
+                && let Some(pipelines) = pipelines
+            {
+                let batch = &frame.batches[cover.batch];
+                let layer = batch.tile.unwrap();
+                let screen = frame.viewport.unwrap();
+                // Write depth only for the solid cells. Earlier layers sit
+                // at depth 1, the selected grid uses tile order, and all
+                // following layers return to depth 0 without depth writes.
+                pass.set_pipeline(&pipelines.mask);
+                pass.set_bind_group(0, Some(&batch.binding), &[]);
+                pass.set_vertex_buffer(0, self.vertices.slice(..self.quad_offset));
+                pass.draw(batch.indices.clone(), layer..layer + 1);
+                pass.set_viewport(0., 0., screen.x, screen.y, 1., 1.);
+                start = cover.batch;
+                for run in frame.batches[..start].chunk_by(|a, b| a.clip == b.clip) {
+                    let [x, y, w, h] = run[0].clip;
+                    pass.set_scissor_rect(x, y, w, h);
+                    self.draw_batches(&mut pass, run, first_index, Some(pipelines));
+                }
+                pass.set_viewport(0., 0., screen.x, screen.y, 0., 1.);
+            }
+            for run in frame.batches[start..].chunk_by(|a, b| a.clip == b.clip) {
                 let [x, y, w, h] = run[0].clip;
                 pass.set_scissor_rect(x, y, w, h);
-                if std::ptr::eq(run, cached)
+                if pipelines.is_none()
+                    && std::ptr::eq(run, cached)
                     && let Some(bundle) = &self.draws.bundle
                 {
                     pass.execute_bundles([bundle]);
                 } else {
-                    self.draw_batches(&mut pass, run, first_index);
+                    self.draw_batches(&mut pass, run, first_index, pipelines);
                 }
             }
         }
@@ -941,7 +1057,7 @@ impl Gpu {
                         sample_count: self.samples,
                         multiview: None,
                     });
-            self.draw_batches(&mut encoder, run, first_index);
+            self.draw_batches(&mut encoder, run, first_index, None);
             self.draws.bundle = Some(encoder.finish(&Default::default()));
         }
     }
@@ -950,6 +1066,7 @@ impl Gpu {
         pass: &mut impl gpu::util::RenderEncoder<'a>,
         batches: &'a [Batch],
         first_index: u32,
+        pipelines: Option<&'a occlusion::Pipelines>,
     ) {
         if !self.quad_as_triangle {
             pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
@@ -967,9 +1084,9 @@ impl Gpu {
             }
             if pipeline != Some(tile) {
                 pass.set_pipeline(if tile {
-                    &self.tile_pipeline
+                    pipelines.map_or(&self.tile_pipeline, |p| &p.tiles)
                 } else {
-                    &self.pipeline
+                    pipelines.map_or(&self.pipeline, |p| &p.quads)
                 });
                 pass.set_vertex_buffer(
                     0,

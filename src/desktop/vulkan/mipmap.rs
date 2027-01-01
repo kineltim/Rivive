@@ -162,6 +162,7 @@ mod tests {
         for edge in [8., 0.] {
             let mut frame = Frame::default();
             frame.tiles.push(TileInstance {
+                fill: 0,
                 bounds: [0, 0, 1, 1],
                 camera: [0., 0., 0.25, edge],
                 ndc: [0.25, -0.25, -1., 1.],

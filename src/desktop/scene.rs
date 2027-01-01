@@ -625,6 +625,16 @@ impl Scene {
                             .as_ref()
                             .is_some_and(|grid| canvas.tile_layer(grid, camera, clip, tint, rect))
                         {
+                            if clip == vec4(0., 0., canvas.size.x, canvas.size.y)
+                                && let Some(atlas) = texture.and_then(|t| t.solids.as_deref())
+                            {
+                                canvas.frame.borrow_mut().consider_cover(
+                                    atlas,
+                                    *size,
+                                    tiles,
+                                    &canvas.white.binding,
+                                );
+                            }
                             emitted += 1;
                         } else {
                             let cell = 32. * camera.scale;

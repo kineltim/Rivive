@@ -15,19 +15,28 @@ test -x "$server"
 for binary in "${clients[@]}"; do test -x "$binary"; done
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+width=1920 height=1080 rate=3000 fullscreen=0
+if [[ ${RIVIVE_BENCH_ULTRAWIDE:-0} == 1 ]]; then
+    width=3440 height=1440 rate=144 fullscreen=2
+fi
+echo "Gamescope ${width}x${height} ${rate} Hz, gfx_fullscreen $fullscreen"
 
 run() (
     mkdir "$work/$1"
     cd "$work/$1"
     mkdir -p cfg/rivive cache data
     trap 'tail -n 10 display.log server.log game.log >&2 || true' ERR
-    printf '%s\n' '{"gfx_screen_width":1920,"gfx_screen_height":1080,"gfx_fullscreen":0,"gfx_vsync":0,"gfx_refresh_rate":0,"cl_refresh_rate":0}' >cfg/rivive/settings.json
+    if ((fullscreen)); then
+        printf '%s\n' '{"gfx_fullscreen":2,"cl_default_zoom":6,"gfx_high_detail":1,"gfx_gl_texture_lod_bias":-500,"gfx_vsync":0,"gfx_refresh_rate":0,"cl_refresh_rate":0}' >cfg/rivive/settings.json
+    else
+        printf '%s\n' '{"gfx_screen_width":1920,"gfx_screen_height":1080,"gfx_fullscreen":0,"gfx_vsync":0,"gfx_refresh_rate":0,"cl_refresh_rate":0}' >cfg/rivive/settings.json
+    fi
     printf '%s\n' 'gfx_vsync 0; gfx_refresh_rate 0; cl_refresh_rate 0; benchmark_quit 18 timings.txt' >cfg/rivive/go.cfg
     env -i HOME="$PWD" PATH="$PATH" XDG_RUNTIME_DIR="$PWD" XDG_CONFIG_HOME="$PWD/cfg" \
         XDG_DATA_HOME="$PWD/data" XDG_CACHE_HOME="$PWD/cache" LC_ALL=C \
         RIVIVE_BACKEND=Vulkan RIVIVE_REQUIRE_BACKEND=1 \
-        timeout -k 3 55 gamescope --backend headless -W 1920 -H 1080 -w 1920 -h 1080 -r 3000 \
-        -- bash -seu -- "$2" "$server" >display.log 2>&1 <<'GUI'
+        timeout -k 3 55 gamescope --backend headless -W "$width" -H "$height" -w "$width" -h "$height" -r "$rate" \
+        -- bash -seu -- "$2" "$server" "$width" "$height" "$fullscreen" >display.log 2>&1 <<'GUI'
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 test -n "$DISPLAY"
 port=$(python3 -c 'import socket; s=socket.socket(type=socket.SOCK_DGRAM); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -38,7 +47,8 @@ trap 'kill "$srv" ${game:-} 2>/dev/null || true; wait || true' EXIT
 game=$!
 win=$(timeout 15 xdotool search --sync --onlyvisible --pid "$game" --name 'Rivive - DDNet Rust' | head -1)
 test -n "$win"
-xdotool windowfocus "$win" windowsize "$win" 1920 1080
+xdotool windowfocus "$win"
+if (($5 == 0)); then xdotool windowsize "$win" "$3" "$4"; fi
 for _ in {1..120}; do
     if grep -Fq "'Runner' entered" server.log; then break; fi
     sleep .1
@@ -51,7 +61,8 @@ xdotool type --delay 35 'exec go.cfg'
 xdotool key Return
 sleep .25
 xdotool key F1
-xdotool getwindowgeometry "$win" | grep -q 'Geometry: 1920x1080'
+xdotool getwindowgeometry "$win" | grep -Fq "Geometry: ${3}x${4}"
+if (($5)); then xprop -id "$win" _NET_WM_STATE | grep -q _NET_WM_STATE_FULLSCREEN; fi
 xdotool keydown d
 sleep 1.65
 for _ in {1..8}; do

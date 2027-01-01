@@ -7,6 +7,7 @@ struct VertexOutput {
 
 override lod_bias: f32 = -0.5;
 override triangles: bool = false;
+override masked: bool = false;
 
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var filtering: sampler;
@@ -123,8 +124,19 @@ fn atlas_uv(cell: vec2u, corner: vec2f) -> vec2f {
     return (base + uv * 0.98 + vec2f(0.01)) / 16.;
 }
 
+// The mask covers at most 8192 cells. Later cells win even when adjacent
+// edges round to the same sample. Reserve 0 for foreground and 1 for sky.
+fn tile_depth(index: i32) -> f32 {
+    return 0.75 - f32(index) / 16384.;
+}
+
+fn tile_position(tile: vec2i, corner: vec2f, camera: vec4f, ndc: vec4f) -> vec2f {
+    let pos = (vec2f(tile) * 32. - camera.xy) * camera.z + corner * camera.w;
+    return pos * ndc.xy + ndc.zw;
+}
+
 @vertex
-fn tile_vertex(@builtin(vertex_index) vertex_id: u32,
+fn tile_vertex(@builtin(vertex_index) vertex_id: u32, @location(4) solid_id: u32,
                @location(0) bounds: vec4i, @location(1) camera: vec4f,
                @location(2) ndc: vec4f, @location(3) color: vec4f) -> TileOutput {
     let corner = triangle_corner(vertex_id);
@@ -136,12 +148,30 @@ fn tile_vertex(@builtin(vertex_index) vertex_id: u32,
     let index = i32(vertex_id / 6u);
     let tile = bounds.xy + vec2i(index % bounds.z, index / bounds.z);
     let cell = map_cell(tile);
-    if cell.x == 0u {
+    let fill = select(0u, solid_id, masked);
+    if cell.x == 0u || cell.x == fill {
         return TileOutput(vec4f(2.,2.,0.,1.), vec2f(0.), vec4f(0.), 0u);
     }
-    let pos = (vec2f(tile) * 32. - camera.xy) * camera.z + corner * camera.w;
-    return TileOutput(vec4f(pos * ndc.xy + ndc.zw, 0., 1.), atlas_uv(cell, corner), color, 0u);
+    let pos = tile_position(tile, corner, camera, ndc);
+    let depth = select(0., tile_depth(index), fill != 0u);
+    return TileOutput(vec4f(pos, depth, 1.), atlas_uv(cell, corner), color, 0u);
 }
+
+@vertex
+fn mask_vertex(@builtin(vertex_index) vertex_id: u32,
+               @location(4) fill: u32, @location(0) bounds: vec4i,
+               @location(1) camera: vec4f, @location(2) ndc: vec4f) -> @builtin(position) vec4f {
+    let index = i32(vertex_id / 6u);
+    let tile = bounds.xy + vec2i(index % bounds.z, index / bounds.z);
+    if map_cell(tile).x != fill {
+        return vec4f(2.,2.,0.,1.);
+    }
+    let pos = tile_position(tile, triangle_corner(vertex_id), camera, ndc);
+    return vec4f(pos, tile_depth(index), 1.);
+}
+
+@fragment
+fn mask_fragment() -> @location(0) vec4f { return vec4f(0.); }
 
 fn tile_color(v: TileOutput) -> vec4f {
     // Measure the continuous coordinates before the overview cell lookup.

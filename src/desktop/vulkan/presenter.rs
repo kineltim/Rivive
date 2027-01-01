@@ -37,6 +37,8 @@ impl Presenter {
             adapters: vec![],
             pipeline: source.pipeline.clone(),
             tile_pipeline: source.tile_pipeline.clone(),
+            mask: source.mask.clone(),
+            depth: None,
             layout: source.layout.clone(),
             sampler: source.sampler.clone(),
             repeat: source.repeat.clone(),
