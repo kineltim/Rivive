@@ -92,7 +92,7 @@ impl Atlas {
         let stride = w as usize * 4;
         let width = stride / 16;
         let height = h as usize / 16;
-        for id in 1..256 {
+        for (id, solid) in a.solid.iter_mut().enumerate().skip(1) {
             let first = id / 16 * height * stride + id % 16 * width;
             let pixel = &rgba[first..first + 4];
             if pixel[3] == 255
@@ -105,7 +105,7 @@ impl Atlas {
                         .all(|p| p == pixel)
                 })
             {
-                a.solid[id] = Some([pixel[0], pixel[1], pixel[2]]);
+                *solid = Some([pixel[0], pixel[1], pixel[2]]);
             }
         }
         a.solid.iter().any(Option::is_some).then_some(a)
