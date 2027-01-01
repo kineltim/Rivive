@@ -351,7 +351,7 @@ impl Session {
         if std::mem::take(&mut app.console.minimize) {
             self.window.set_minimized(true);
         }
-        if app.keys.pressed(KeyCode::F11) {
+        if app.keys.fullscreen_pressed() {
             app.toggle_fullscreen();
         }
         app.sync_display(&self.window, now);

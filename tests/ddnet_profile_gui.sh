@@ -246,4 +246,45 @@ assert p["cl_antiping"]==0 and p["sensitivity"]==4.32 and p["snd_volume"]==39
 assert p["binds"]["w"]=="+toggle cl_dummy_hammer 1 0" and "ctrl+f8" not in p["binds"]
 assert p["binds"]["f8"]=="+jump" and not p["cl_auto_demo_record"]
 PY
+# Repair an already imported layout without copying files or replacing W.
+cat >data/ddnet/settings_ddnet.cfg <<'PROFILE'
+player_name "Other"
+unbindall
+bind w "+fire"
+bind h "toggle cl_dummy_hook_assets 1 0"
+bind end "toggle_voice_panel"
+bind kp_2 "cl_dummy 2"
+bind f7 "say /login placeholder"
+bind f8 "say /login other-placeholder"
+bind f11 "screenshot"
+PROFILE
+printf 'snd_volume 9; bind lalt "+voicechat"\n' >data/ddnet/autoexec_client.cfg
+printf 'untouched' >data/ddnet/ddnet-saves.txt
+start "$1"
+xdotool windowsize "$win" 1280 800
+sleep .5
+press s
+sleep .5
+menu_click 240 294
+press Return
+press F1
+console binds
+console dump_local_console
+wait_for_log '/dumps/local_'
+grep -hF 'DDNet /login f7' data/rivive/dumps/local_*.txt
+grep -hF '[!] +voicechat' data/rivive/dumps/local_*.txt
+if grep -qF placeholder game.log data/rivive/dumps/local_*.txt; then exit 1; fi
+stop
+test "$(cat data/rivive/ddnet-saves.txt)" = new
+test "$(find data/rivive/profile-backups -name current.json | wc -l)" = 1
+python3 - <<'PY'
+import json
+p=json.load(open("cfg/rivive/settings.json"))
+assert p["name"]=="Forced" and p["snd_volume"]==39
+b=p["binds"]
+assert b["w"]=="+toggle cl_dummy_hammer 1 0" and b["f8"]=="+jump"
+assert b["kp_2"]=="cl_dummy 1" and b["f11"]=="screenshot"
+assert b["h"]=="[!] toggle cl_dummy_hook_assets 1 0" and b["end"]=="[!] toggle_voice_panel"
+assert b["f7"]=="DDNet /login f7" and "placeholder" not in str(p)
+PY
 GUI

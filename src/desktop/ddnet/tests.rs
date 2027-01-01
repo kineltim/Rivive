@@ -482,6 +482,134 @@ unbind "shift+b"
 }
 
 #[test]
+fn extended_layout_survives_import_and_reload_without_exposing_logins() -> Result<()> {
+    let temp = Scratch::new()?;
+    fs::write(
+        temp.0.join("settings_ddnet.cfg"),
+        r#"unbindall
+bind h "toggle cl_dummy_hook_assets 1 0"
+bind apostrophe "BC_deepfly_toggle"
+bind end "toggle_voice_panel"
+bind lalt "+voicechat"
+bind rightbracket "+third_party_toggle"
+bind f7 "say /login sample-secret"
+bind f8 "say \"/login other-secret\""
+bind l "say /login third-secret"
+bind kp_2 "cl_dummy 2"
+bind kp_3 "cl_dummy 3"
+bind w "+toggle cl_dummy_hammer 1 0"
+bind f11 "screenshot"
+bind mouse3 "toggle_scoreboard_cursor; +spectate"
+bind z "+hook; exec bad.cfg"
+"#,
+    )?;
+    let mut profile = json!({});
+    import_settings(&temp.0, &json!({}), &mut profile)?;
+    let (manual, complete) = replacement(&temp.0, &json!({}))?;
+    assert!(complete);
+    assert_eq!(profile, manual);
+    let mut b = crate::desktop::binds::Bindings::default();
+    b.load(&profile["binds"]);
+    assert_eq!(b.save(), profile["binds"]);
+    assert!(!profile.to_string().contains("secret"));
+    assert!(!b.list().any(|line| line.contains("secret")));
+    assert_eq!(b.list().count(), 13);
+    let rows = b.by_command();
+    assert_eq!(rows["cl_dummy 1"], ["kp_2", "kp_3"]);
+    assert_eq!(rows["+toggle cl_dummy_hammer 1 0"], ["w"]);
+    assert_eq!(rows["screenshot"], ["f11"]);
+    assert_eq!(rows["toggle_scoreboard_cursor; +spectate"], ["mouse3"]);
+    for (key, cmd) in [
+        ("h", "toggle cl_dummy_hook_assets 1 0"),
+        ("apostrophe", "BC_deepfly_toggle"),
+        ("end", "toggle_voice_panel"),
+        ("lalt", "+voicechat"),
+        ("rightbracket", "+third_party_toggle"),
+    ] {
+        assert_eq!(rows[&format!("[!] {cmd}")], [key]);
+    }
+    for key in ["f7", "f8", "l"] {
+        assert_eq!(rows[&format!("DDNet /login {key}")], [key]);
+    }
+    Ok(())
+}
+
+#[test]
+fn repair_only_fills_free_keys_after_applying_both_files() -> Result<()> {
+    use crate::desktop::binds::Bindings;
+    let temp = Scratch::new()?;
+    let saved = temp.0.join("settings_ddnet.cfg");
+    let auto = temp.0.join("autoexec_client.cfg");
+    fs::write(
+        &saved,
+        r#"unbindall
+bind f1 "toggle_local_console"
+bind w +jump
+bind h +voicechat
+bind f7 "say /login placeholder"
+bind l +hook
+bind kp_2 "cl_dummy 2"
+bind ctrl+b "say /timeout private""#,
+    )?;
+    fs::write(&auto, "unbind l; bind \"kp_2\" +left; bind f8 +jump")?;
+    let mut local = Bindings::default();
+    local.clear();
+    local.bind("w", "+toggle cl_dummy_hammer 1 0")?;
+    local.bind("r", "kill")?;
+    let report = missing_bindings(&temp.0, &mut local)?;
+    assert_eq!(report.keys, ["f7", "f8", "h", "kp_2"]);
+    assert_eq!(report.unavailable, ["h"]);
+    assert_eq!((report.occupied, report.invalid), (1, 1));
+    let current = local.save();
+    assert_eq!(current["w"], "+toggle cl_dummy_hammer 1 0");
+    assert_eq!(current["kp_2"], "+left");
+    assert_eq!(current["r"], "kill");
+    assert_eq!(local.list().count(), 6);
+    assert!(!current.to_string().contains("placeholder"));
+    assert!(missing_bindings(&temp.0, &mut local)?.keys.is_empty());
+    fs::write(&saved, "bind f9 +fire")?;
+    fs::write(&auto, [0xff])?;
+    assert!(missing_bindings(&temp.0, &mut local).is_err());
+    assert_eq!(local.save(), current);
+    Ok(())
+}
+
+#[test]
+fn ddnet_login_respects_later_bindings_and_never_runs_a_chain() -> Result<()> {
+    use crate::desktop::{
+        Action, KeyCode,
+        binds::{Bindings, Button},
+    };
+    let temp = Scratch::new()?;
+    let source = temp.0.join("settings.cfg");
+    let auto = temp.0.join("autoexec.cfg");
+    fs::write(&source, "bind f8 \"say /login placeholder\"\n")?;
+    let mut profile = json!({});
+    import_settings(&temp.0, &json!({}), &mut profile)?;
+    let mut b = Bindings::default();
+    b.load(&profile["binds"]);
+    let [Action::DdnetLogin(key)] = b.get(Button::Key(KeyCode::F8), 0) else {
+        panic!("no login reference")
+    };
+    assert_eq!(login(&temp.0, *key).as_deref(), Some("/login placeholder"));
+    fs::write(&auto, "unbindall; bind \"F8\" say /login replacement")?;
+    assert_eq!(login(&temp.0, *key).as_deref(), Some("/login replacement"));
+    for line in [
+        "unbindall",
+        "unbind f8",
+        "bind f8 \"\"",
+        "bind f8 +jump",
+        "bind f8 \"say /login test; +hook\"",
+        "bind f8 \"say_team /login test\"",
+        "bind f8 \"say /register test\"",
+    ] {
+        fs::write(&auto, line)?;
+        assert!(login(&temp.0, *key).is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn custom_ddnet_keys_and_multiaction_bindings_survive_reload() -> Result<()> {
     let temp = Scratch::new()?;
     fs::write(
@@ -524,6 +652,9 @@ fn imported_controls_on_original_server() -> Result<()> {
         temp.0.join("settings_ddnet.cfg"),
         r#"unbindall
 bind f7 "dummy_connect"
+bind f8 "say /login placeholder"
+bind kp_2 "cl_dummy 2"
+bind kp_3 "cl_dummy 3"
 bind x "toggle cl_dummy 0 1"
 bind c "toggle cl_dummy_copy_moves 0 1"
 bind w "+toggle cl_dummy_hammer 1 0"
@@ -563,12 +694,28 @@ bind w "+toggle cl_dummy_hammer 1 0"
         step(app)
     };
     wait(&mut app, |a| a.active_client().state() == State::Online)?;
+    tap(&mut app, KeyCode::F8)?;
+    assert!(
+        matches!(app.keys.confirmation, Some(crate::desktop::confirmation::Request::DdnetLogin {endpoint, dummy: false, ..}) if endpoint.address() == addr)
+    );
+    app.keys.press(KeyCode::Enter, false, None);
+    app.confirm_input();
+    assert!(app.keys.confirmation.is_some());
+    app.keys.press(KeyCode::Escape, false, None);
+    app.confirm_input();
+    assert!(app.keys.confirmation.is_none());
     tap(&mut app, KeyCode::F7)?;
     wait(&mut app, |a| {
         a.dummy
             .as_ref()
             .is_some_and(|d| d.client.state() == State::Online)
     })?;
+    for key in [KeyCode::Numpad2, KeyCode::Numpad3] {
+        tap(&mut app, key)?;
+        assert!(app.dummy_setting(Action::Swap, None)?);
+        tap(&mut app, KeyCode::KeyX)?;
+        assert!(!app.dummy_setting(Action::Swap, None)?);
+    }
     tap(&mut app, KeyCode::KeyX)?;
     assert!(app.dummy_setting(Action::Swap, None)?);
     tap(&mut app, KeyCode::KeyC)?;

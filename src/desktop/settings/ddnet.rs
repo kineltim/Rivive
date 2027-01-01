@@ -44,6 +44,18 @@ impl App {
         let w = (area.w - 24.) / 2.;
         let x = left + w + 24.;
         self.import_button(c, m, Rect::new(left, 214. - offset, w, 30.));
+        if small_button(
+            c,
+            Rect::new(left, 250. - offset, w, 30.),
+            tr(
+                "Add missing DDNet bindings",
+                "Добавить недостающие бинды DDNet",
+            ),
+            m,
+        ) && click
+        {
+            self.import_missing_bindings();
+        }
         let join = Rect::new(x, 847. - offset, w, 24.);
         let map = Rect::new(left + 120., 862. - offset, w - 198., 24.);
         for (x, y, label) in [
