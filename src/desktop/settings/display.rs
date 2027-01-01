@@ -51,6 +51,16 @@ impl Wine {
             return;
         }
         let mut wine = std::process::Command::new("wine");
+        // Wine normally maps the Linux filesystem to Z:. Keep Rivive's
+        // Windows profile separate, but let it find the host DDNet library.
+        if let Some(source) = rivive::storage::ddnet_dir()
+            && let Some(path) = source.to_str()
+        {
+            wine.env(
+                "RIVIVE_WINE_DDNET",
+                format!("Z:{}", path.replace('/', "\\")),
+            );
+        }
         if index == 1 && dir.join("d3dcompiler_47.dll").is_file() {
             let mut overrides = std::env::var_os("WINEDLLOVERRIDES").unwrap_or_default();
             if !overrides.is_empty() {

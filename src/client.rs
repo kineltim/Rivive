@@ -107,7 +107,13 @@ pub struct Config {
     pub replay_length: u32,
 }
 impl Config {
-    fn map_files(&self, name: &str, seven: bool) -> impl Iterator<Item = PathBuf> + use<> {
+    fn map_files(
+        &self,
+        name: &str,
+        seven: bool,
+        crc: u32,
+        sha: Option<[u8; 32]>,
+    ) -> impl Iterator<Item = PathBuf> + use<> {
         let file = format!("{name}.map");
         let local = self.maps.as_ref().map(|dir| dir.join(&file));
         let sibling = self
@@ -115,7 +121,17 @@ impl Config {
             .as_ref()
             .filter(|dir| seven && dir.ends_with("maps"))
             .map(|dir| dir.with_file_name("maps7").join(&file));
-        sibling.into_iter().chain(local)
+        // Imported maps keep their DDNet filenames. As for the native cache,
+        // verify every candidate against the server or recording before use.
+        let files = self
+            .cache
+            .as_ref()
+            .and_then(|_| crate::storage::data_dir())
+            .map(|root| crate::storage::profile_maps(&root, name, seven, crc, sha));
+        sibling
+            .into_iter()
+            .chain(local)
+            .chain(files.into_iter().flatten())
     }
 }
 impl Default for Config {
@@ -1469,9 +1485,12 @@ impl Client {
             next: 0,
             data: Vec::new(),
         };
-        let local = self
-            .config
-            .map_files(&download.id.name, self.sixup.is_some());
+        let local = self.config.map_files(
+            &download.id.name,
+            self.sixup.is_some(),
+            download.id.crc as u32,
+            sha,
+        );
         for path in local.chain(self.cache_path(sha)) {
             if path
                 .metadata()

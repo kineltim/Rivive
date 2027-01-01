@@ -31,6 +31,8 @@ pub(super) use themes::{MenuCamera, Theme};
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) import: Option<std::thread::JoinHandle<Result<prefs::Preferences>>>,
+    pub(super) import_message: String,
     languages: languages::List,
     sub: usize,
     pub(super) preview_sound: Option<i32>,

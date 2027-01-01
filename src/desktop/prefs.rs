@@ -1,8 +1,13 @@
 //! Only explicitly starred server addresses are saved. Never save passwords.
 use super::{App, Locale, browser};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+
+const PROFILE_LIMIT: u64 = 8 * 1024 * 1024;
 
 pub(super) fn path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
@@ -45,16 +50,58 @@ impl Preferences {
             .unwrap_or("auto")
     }
     pub fn load() -> Self {
-        let data = path()
-            .filter(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.len() <= 128 * 1024)
-            })
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
-        Self(data)
+        path().map_or_else(|| Self(json!({})), |path| Self::load_from(&path))
+    }
+
+    fn load_from(path: &Path) -> Self {
+        // Only a missing profile is new. An unreadable or damaged one must
+        // survive both the automatic import and the save on exit.
+        let data = match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Self(json!({})),
+            Ok(meta)
+                if meta.is_file()
+                    && super::ddnet::ordinary(&meta)
+                    && meta.len() <= PROFILE_LIMIT =>
+            {
+                fs::read(path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            }
+            _ => None,
+        };
+        match data.filter(Value::is_object) {
+            Some(profile) => Self(profile),
+            None => {
+                eprintln!("Cannot load {}, leaving it unchanged", path.display());
+                Self(Value::Null)
+            }
+        }
+    }
+
+    pub(super) fn startup(app: &mut App, in_menu: bool) -> Self {
+        let mut prefs = Self::load();
+        if prefs.0.is_object()
+            && prefs.0["ddnet_settings_imported"] != true
+            && let Some(source) = super::ddnet::directory()
+        {
+            let fresh = prefs.0.as_object().is_some_and(|o| o.is_empty());
+            let mut fields = json!({});
+            Self::collect(app, &mut fields);
+            if let Err(e) = super::ddnet::import_settings(&source, &fields, &mut prefs.0) {
+                eprintln!("DDNet settings: {e:#}");
+            }
+            // Prefill only the first menu. Never connect, forward a password
+            // to a different host, or save the last address in settings.json.
+            if fresh
+                && in_menu
+                && app.config.password.is_empty()
+                && let Some(address) = prefs.0["ui_server_address"].as_str()
+            {
+                address.clone_into(&mut app.address);
+                address.clone_into(&mut app.browser.host);
+            }
+        }
+        prefs
     }
 
     pub fn apply(&self, app: &mut App) {
@@ -511,11 +558,23 @@ impl Preferences {
         };
         Ok(format!("{name}  {text}"))
     }
-    pub fn save(mut self, app: &App) -> Result<()> {
+    pub fn save(self, app: &App) -> Result<()> {
+        let Some(path) = path() else { return Ok(()) };
+        self.save_to(app, &path)
+    }
+
+    fn save_to(self, app: &App, path: &Path) -> Result<()> {
         if app.options.cl_save_settings == 0 {
             return Ok(());
         }
-        let Some(path) = path() else { return Ok(()) };
+        self.snapshot(app)?.write_to(path)
+    }
+
+    fn snapshot(mut self, app: &App) -> Result<Self> {
+        ensure!(
+            self.0.is_object(),
+            "Cannot overwrite unreadable settings.json"
+        );
         let v = &mut self.0;
         Self::collect(app, v);
         v["cl_timeout_seed"] = json!(app.config.timeout_seed);
@@ -543,6 +602,15 @@ impl Preferences {
         // The community directory needs insertion order, but profile keys
         // should stay sorted across saves, including user-defined bindings.
         v.sort_all_objects();
+        Ok(self)
+    }
+
+    fn write_to(&self, path: &Path) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(&self.0)?;
+        ensure!(
+            bytes.len() as u64 <= PROFILE_LIMIT,
+            "settings.json too large"
+        );
         fs::create_dir_all(path.parent().unwrap())?;
         let temp = path.with_extension(uuid::Uuid::new_v4().to_string());
         let mut options = fs::OpenOptions::new();
@@ -554,14 +622,91 @@ impl Preferences {
         }
         let mut file = options.open(&temp)?;
         use std::io::Write;
-        if let Err(e) = file
-            .write_all(&serde_json::to_vec_pretty(v)?)
-            .and_then(|_| fs::rename(&temp, path))
-        {
+        if let Err(e) = file.write_all(&bytes).and_then(|_| fs::rename(&temp, path)) {
             let _ = fs::remove_file(temp);
             return Err(e.into());
         }
         Ok(())
+    }
+
+    pub(super) fn reimport(app: &App) -> Result<std::thread::JoinHandle<Result<Self>>> {
+        let tr = super::language(app.locale);
+        let source = super::ddnet::directory().ok_or_else(|| {
+            anyhow::anyhow!(tr(
+                "DDNet profile folder not found.",
+                "Папка профиля DDNet не найдена."
+            ))
+        })?;
+        let data =
+            rivive::storage::data_dir().ok_or_else(|| anyhow::anyhow!("Missing data directory"))?;
+        let file = path().ok_or_else(|| anyhow::anyhow!("Missing config directory"))?;
+        let current = Self::load_from(&file).snapshot(app)?;
+        Ok(std::thread::Builder::new()
+            .name("ddnet-import".into())
+            .spawn(move || current.prepare_import(&source, &data, file.parent().unwrap()))?)
+    }
+
+    fn prepare_import(mut self, source: &Path, data: &Path, config: &Path) -> Result<Self> {
+        let (mut imported, complete) = super::ddnet::replacement(source, &self.0)?;
+        let backup = super::ddnet::replace_files(source, data, config)?;
+        self.write_to(&backup.join("current.json"))?;
+        eprintln!("Rivive profile backup: {}", backup.display());
+        if complete {
+            // A full DDNet save omits all unchanged settings. Resolve those
+            // against a fresh client, never against the previous player's values.
+            let mut fresh = App::new(
+                super::vec2(1024., 720.),
+                super::Config {
+                    cache: None,
+                    ..Default::default()
+                },
+                None,
+                false,
+            );
+            let mut prefs = Self(imported);
+            prefs.apply(&mut fresh);
+            Self::collect(&fresh, &mut prefs.0);
+            imported = prefs.0;
+            for key in [
+                "cl_input_fifo",
+                "cl_discord_presence",
+                "cl_discord_show_name",
+            ] {
+                imported.as_object_mut().unwrap().remove(key);
+            }
+        } else if imported.get("cl_default_zoom").is_some() {
+            self.0.as_object_mut().unwrap().remove("zoom");
+        }
+        let values = self.0.as_object_mut().unwrap();
+        values.append(imported.as_object_mut().unwrap());
+        for key in [
+            "ui_server_address",
+            "password",
+            "cl_save_settings",
+            "http_allow_insecure",
+            "debug",
+        ] {
+            values.remove(key);
+        }
+        values.retain(|k, _| !k.starts_with("dbg_"));
+        self.0.sort_all_objects();
+        Ok(self)
+    }
+
+    pub(super) fn install(self, app: &mut App) -> Result<Self> {
+        let path = path().ok_or_else(|| anyhow::anyhow!("Missing config directory"))?;
+        self.write_to(&path)?;
+        // These startup options normally overlay an empty client.
+        app.keys.bindings = Default::default();
+        app.config.auto_demo_dir = None;
+        app.config.race_demo_dir = None;
+        app.muted = env::args().any(|a| a == "--mute");
+        self.apply(app);
+        app.reload_skins = true;
+        if let Err(e) = app.load_touch(false) {
+            app.console.error(format!("touch_controls.json · {e:#}"));
+        }
+        Ok(self)
     }
 }
 
@@ -569,6 +714,191 @@ impl Preferences {
 mod tests {
     use super::*;
     use crate::desktop::*;
+    #[test]
+    fn ddnet_profile_does_not_replace_an_unreadable_local_profile() -> Result<()> {
+        let root = env::temp_dir().join(format!("rivive-broken-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        let file = root.join("settings.json");
+        assert_eq!(Preferences::load_from(&file).0, json!({}));
+        for content in [r#"{"name":"Local","#, "[]"] {
+            fs::write(&file, content)?;
+            let prefs = Preferences::load_from(&file);
+            assert!(prefs.0.is_null());
+            let mut app = App::new(vec2(1024., 720.), Config::default(), None, true);
+            prefs.apply(&mut app);
+            assert!(prefs.save_to(&app, &file).is_err());
+            assert_eq!(fs::read_to_string(&file)?, content);
+        }
+        fs::write(&file, r#"{"name":"Local"}"#)?;
+        assert_eq!(Preferences::load_from(&file).0["name"], "Local");
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn ddnet_profile_uses_typed_preferences_without_dispatching_scripts() -> Result<()> {
+        let root = env::temp_dir().join(format!("rivive-prefs-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        fs::write(
+            root.join("settings_ddnet.cfg"),
+            concat!(
+                "\u{feff}",
+                r#"player_name "A \"B\""
+player_clan "Red #1"
+player_skin "bluekitty"
+player_country 643
+dummy_name "Two"
+dummy_clan "C"
+dummy_country 12
+dummy_skin "pinky"
+player_use_custom_color 1
+player_color_body 13579
+player7_skin_body "bear"
+player7_color_marking 4278190335
+player7_color_body 1234567
+player7_skin "fox"
+dummy7_use_custom_color_feet 0
+cl_languagefile "languages/russian.txt"
+cl_dummy_resetonswitch 2
+cl_dummy_restore_weapon 0
+cl_antiping 1
+cl_antiping_players 2
+cl_antiping_weapons 0
+cl_default_zoom 12
+cl_showhud 0
+cl_timeout_seed "copied-seed"
+gfx_backend "OpenGL"
+gfx_gpu_name "Test Device"
+gfx_screen_width 1600
+gfx_screen_height 900
+gfx_fullscreen 0
+snd_enable 0
+snd_chat_volume 14
+ui_color 0xfe11aa77
+br_filter_string "Race;DM"
+br_demo_sort 3
+add_friend "Alice" "One"
+add_friend "" "Club"
+add_foe "Eve" ""
+add_favorite_skin "bluekitty"
+begin_favorite_group
+add_favorite "127.0.0.1:8303" allow_ping
+add_favorite tw-0.7+udp://127.0.0.1:8304
+end_favorite_group
+add_favorite_community "ddnet"
+add_excluded_country "ddnet" "643"
+add_excluded_type "ddnet" "Brutal"
+unbindall
+bind a "+left"
+bind w "+toggle cl_dummy_hammer 1 0"
+bind ctrl+j "say \"test; #1\""
+bind t "+show_chat; chat all"
+bind x "+jump"
+bind y "exec other.cfg"
+exec other.cfg
+password "discard"
+cl_input_fifo "untrusted"
+cl_discord_presence 1
+cl_discord_show_name 1
+http_allow_insecure 1
+cl_save_settings 0
+quit
+"#
+            ),
+        )?;
+        fs::write(root.join("other.cfg"), "player_name \"Wrong\"")?;
+        fs::write(
+            root.join("autoexec_client.cfg"),
+            "inp_mousesens 347; unbind x # comment\nsnd_chat_volume 18\n",
+        )?;
+        let mut a = App::new(vec2(1280., 800.), Config::default(), None, false);
+        let mut fields = json!({});
+        Preferences::collect(&a, &mut fields);
+        let mut profile = json!({});
+        ddnet::import_settings(&root, &fields, &mut profile)?;
+        fs::remove_dir_all(&root)?;
+        for key in [
+            "password",
+            "http_allow_insecure",
+            "cl_input_fifo",
+            "cl_discord_presence",
+            "cl_discord_show_name",
+            "cl_save_settings",
+            "exec",
+            "quit",
+        ] {
+            assert!(profile.get(key).is_none(), "{key}");
+        }
+        let prefs = Preferences(profile);
+        assert_eq!(prefs.backend().name, "OpenGL");
+        assert_eq!(prefs.gpu_name(), "Test Device");
+        prefs.apply(&mut a);
+        assert!(a.locale.is_russian());
+        assert_eq!(a.config.timeout_seed, "copied-seed");
+        assert_eq!(a.config.name, "A \"B\"");
+        assert_eq!(a.config.clan, "Red #1");
+        assert_eq!(a.config.skin, "bluekitty");
+        assert_eq!(a.config.country, 643);
+        assert!(a.config.colors.enabled);
+        assert_eq!(a.config.colors.body, 13579);
+        assert_eq!(a.config.skin7.as_ref().unwrap().parts[0], "bear");
+        assert_eq!(a.config.skin7.as_ref().unwrap().colors[0], 1234567);
+        assert_eq!(
+            a.config.skin7.as_ref().unwrap().colors[1] as u32,
+            4278190335
+        );
+        assert!(!a.config.dummy_skin7.as_ref().unwrap().custom[4]);
+        assert_eq!(a.config.dummy_name, "Two");
+        assert!(a.browser.friends.contains("Alice", "One"));
+        assert!(a.browser.friends.contains("Bob", "Club"));
+        assert!(a.config.foes.contains("Eve", ""));
+        assert!(a.favorite_skins.contains("bluekitty"));
+        assert!(a.browser.favorites.contains(&"127.0.0.1:8304".parse()?));
+        assert_eq!(a.keys.sensitivity, 3.47);
+        assert!(a.muted && !a.config.predict_weapons);
+        let mut saved = json!({});
+        Preferences::collect(&a, &mut saved);
+        assert_eq!(saved["binds"]["w"], "+toggle cl_dummy_hammer 1 0");
+        assert_eq!(saved["binds"]["ctrl+j"], r#"say "test; #1""#);
+        for key in ["d", "x", "y", "space"] {
+            assert_eq!(saved["binds"][key], "", "{key}");
+        }
+        assert_eq!(saved["snd_chat_volume"], 18);
+        assert_eq!(saved["br_filter_string"], "Race;DM");
+        assert_eq!(saved["favorites"][0]["allow_ping"], true);
+        assert_eq!(
+            saved["favorites"][0]["addresses"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(
+            saved["browser_groups"]["countries"]["ddnet"],
+            json!(["643"])
+        );
+        assert_eq!(saved["browser_groups"]["types"]["ddnet"], json!(["Brutal"]));
+        assert_eq!(saved["ui_color"], 0xfe11aa77u32);
+        for key in [
+            "cl_antiping",
+            "cl_antiping_players",
+            "cl_default_zoom",
+            "cl_showhud",
+            "cl_dummy_resetonswitch",
+            "cl_dummy_restore_weapon",
+            "dummy_clan",
+            "dummy_country",
+            "dummy_skin",
+            "gfx_screen_width",
+            "gfx_screen_height",
+            "br_demo_sort",
+            "player7",
+            "dummy7",
+            "cl_auto_demo_record",
+            "cl_auto_race_record",
+        ] {
+            assert_eq!(saved[key], prefs.0[key], "{key}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn language_profile_and_console() -> Result<()> {
         let mut a = App::new(vec2(1280., 800.), Config::default(), None, true);

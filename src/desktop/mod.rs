@@ -16,6 +16,7 @@ mod controller;
 mod controls;
 mod country;
 mod cursor;
+mod ddnet;
 mod demos;
 mod diagnostics;
 mod draw;

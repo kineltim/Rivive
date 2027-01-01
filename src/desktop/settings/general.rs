@@ -1,6 +1,28 @@
 use super::*;
 
 impl App {
+    pub(super) fn import_button(&mut self, c: &Canvas, m: Vec2, rect: Rect) {
+        let tr = language(self.locale);
+        if appearance::small_button(
+            c,
+            rect,
+            tr("Reimport DDNet profile", "Перенести профиль DDNet заново"),
+            m,
+        ) && self.keys.clicked()
+        {
+            if self.client.is_some() {
+                self.settings.import_message = tr(
+                    "Open Settings in the main menu to import.",
+                    "Для переноса откройте настройки в главном меню.",
+                )
+                .into();
+                self.confirm_switch(confirmation::Request::ImportNotice);
+            } else {
+                self.confirm_switch(confirmation::Request::ImportProfile);
+            }
+        }
+    }
+
     pub(super) fn general_page(&mut self, r: &Renderer, m: Vec2, left: f32, right: f32) {
         let c = &r.canvas;
         let tr = language(self.locale);
@@ -75,6 +97,7 @@ impl App {
         {
             self.set_row("cl_refresh_rate", if saving { 0 } else { 480 });
         }
+        self.import_button(c, m, Rect::new(left, 378., w, 24.));
         let themes = Rect::new(left, 426., w, 138.);
         self.theme_list(c, m, themes);
         for (i, label) in [

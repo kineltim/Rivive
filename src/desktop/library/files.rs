@@ -5,6 +5,7 @@ use anyhow::ensure;
 
 pub(super) struct Dialog {
     folder: bool,
+    read_only: bool,
     path: PathBuf,
     modified: std::time::SystemTime,
     size: u64,
@@ -17,6 +18,7 @@ impl Dialog {
     pub fn new(entry: &Entry, rename: bool) -> Self {
         Self {
             folder: entry.folder,
+            read_only: entry.ddnet.is_some(),
             path: entry.path.clone(),
             modified: entry.modified,
             size: entry.size,
@@ -27,6 +29,7 @@ impl Dialog {
         }
     }
     fn apply(&self) -> Result<Option<PathBuf>> {
+        ensure!(!self.read_only, "DDNet demos are read-only");
         let meta = self.path.symlink_metadata()?;
         ensure!(
             (if self.folder {
@@ -169,6 +172,27 @@ impl Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_files_and_empty_folders_cannot_be_renamed_or_deleted() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("rivive-read-{}", uuid::Uuid::new_v4()));
+        let external = dir.join("ddnet");
+        fs::create_dir_all(external.join("empty"))?;
+        fs::write(external.join("original.demo"), b"keep")?;
+        let entries = combined(&dir.join("rivive"), Some(&external))?;
+        assert_eq!(entries.len(), 2);
+        for entry in &entries {
+            let mut dialog = Dialog::new(entry, true);
+            dialog.name = "renamed".into();
+            assert!(dialog.apply().is_err());
+            dialog.rename = false;
+            assert!(dialog.apply().is_err());
+        }
+        assert!(external.join("empty").is_dir());
+        assert_eq!(fs::read(external.join("original.demo"))?, b"keep");
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn folder_actions_preserve_contents_and_reject_collisions() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("rivive-folder-{}", uuid::Uuid::new_v4()));

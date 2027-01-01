@@ -8,7 +8,7 @@ use anyhow::ensure;
 pub(super) use navigation::{Navigation, SPEEDS, speed};
 pub(super) use panel::Panel;
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -44,21 +44,9 @@ pub(super) fn reserved(key: KeyCode) -> bool {
     )
 }
 pub(super) fn directory() -> Result<PathBuf> {
-    let dir = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            if cfg!(windows) {
-                std::env::var_os("APPDATA")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-            } else {
-                None
-            }
-        })
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .context("missing user data directory")?;
-    Ok(dir.join("rivive/demos"))
+    Ok(rivive::storage::data_dir()
+        .context("missing user data directory")?
+        .join("demos"))
 }
 pub(super) fn init_directories() -> Result<()> {
     let root = directory()?;
@@ -73,13 +61,96 @@ pub(super) fn init_directories() -> Result<()> {
 fn demo_path(name: &str) -> Result<PathBuf> {
     let stem = name.strip_suffix(".demo").unwrap_or(name);
     ensure!(
-        !stem.trim().is_empty()
-            && stem.len() <= 128
-            && !stem.contains(['/', '\\'])
-            && !stem.chars().any(char::is_control),
+        !stem.trim().is_empty() && stem.len() <= 128 && valid_component(stem),
         "invalid demo name"
     );
     Ok(directory()?.join(format!("{stem}.demo")))
+}
+
+// Console paths use forward slashes on every platform. Keep writes on the
+// separate demo_path route; the second source is for browsing and play only.
+fn valid_component(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name.len() <= 255
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+}
+
+fn sources(folder: &str) -> Result<Vec<(&'static str, PathBuf)>> {
+    let (only_ddnet, folder) = folder
+        .strip_prefix("ddnet:")
+        .map_or((false, folder), |s| (true, s));
+    ensure!(
+        folder.len() <= 1024 && (folder.is_empty() || folder.split('/').all(valid_component)),
+        "invalid demo folder"
+    );
+    let mut paths = Vec::new();
+    for (prefix, root) in [
+        ("", (!only_ddnet).then(directory).transpose()?),
+        ("ddnet:", ddnet::demos()),
+    ] {
+        let Some(mut path) = root.filter(|dir| ddnet::is_directory(dir)) else {
+            continue;
+        };
+        if folder.split('/').filter(|s| !s.is_empty()).all(|part| {
+            path.push(part);
+            ddnet::is_directory(&path)
+        }) {
+            paths.push((prefix, path));
+        }
+    }
+    Ok(paths)
+}
+
+fn playback_path(arg: &str) -> Result<PathBuf> {
+    let (folder, name) = arg.rsplit_once('/').unwrap_or_else(|| {
+        arg.strip_prefix("ddnet:")
+            .map_or(("", arg), |name| ("ddnet:", name))
+    });
+    ensure!(
+        !arg.strip_prefix("ddnet:").unwrap_or(arg).starts_with('/')
+            && !name.trim().is_empty()
+            && valid_component(name),
+        "invalid demo name"
+    );
+    let file = if Path::new(name)
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("demo"))
+    {
+        name.to_owned()
+    } else {
+        format!("{name}.demo")
+    };
+    sources(folder)?
+        .into_iter()
+        .map(|(_, path)| path.join(&file))
+        .find(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|m| m.is_file() && ddnet::ordinary(&m))
+        })
+        .context("demo not found")
+}
+
+#[test]
+fn console_paths_cannot_escape_or_redirect_a_recording() {
+    for path in [
+        "..",
+        ".",
+        "../run",
+        "ddnet:../run",
+        "ddnet:/run",
+        "ddnet:dir/../run",
+        "auto//run",
+        "/run",
+        "C:/run",
+        "folder\\run",
+        "auto/nested:run",
+        "ddnet:",
+    ] {
+        assert!(playback_path(path).is_err(), "{path}");
+        assert!(demo_path(path).is_err(), "{path}");
+    }
+    assert!(demo_path("ddnet:run").is_err());
 }
 fn live_button(area: Rect) -> Rect {
     part(area, 580., 5., 15., 15.)
@@ -245,33 +316,33 @@ impl App {
                 self.client.is_none() && self.editor.is_none(),
                 "disconnect and close editor first"
             );
-            let path = if let Some(name) = arg.strip_prefix("auto/") {
-                let (folder, name) = name
-                    .strip_prefix("race/")
-                    .map_or(("auto", name), |n| ("auto/race", n));
-                let path = demo_path(name)?;
-                directory()?
-                    .join(folder)
-                    .join(path.file_name().context("missing name")?)
-            } else {
-                demo_path(arg)?
-            };
+            let path = playback_path(arg)?;
             self.open_demo(&path)?;
             return Ok(format!("{}  {}", tr("Playing", "Просмотр"), path.display()));
         }
         if cmd == "demos" {
-            ensure!(
-                matches!(arg, "" | "auto" | "auto/race"),
-                "demos [auto|auto/race]"
-            );
-            let path = directory()?.join(arg);
             let mut names = vec![];
-            if path.is_dir() {
-                for file in fs::read_dir(&path)?.flatten().take(10000) {
-                    if file.path().extension().is_some_and(|s| s == "demo")
-                        && file.file_type().is_ok_and(|t| t.is_file())
+            let relative = arg.strip_prefix("ddnet:").unwrap_or(arg);
+            let folder = if relative.is_empty() {
+                String::new()
+            } else {
+                format!("{relative}/")
+            };
+            let dirs = sources(arg)?;
+            for (prefix, path) in &dirs {
+                for file in fs::read_dir(path)?.flatten().take(10000) {
+                    if file
+                        .path()
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("demo"))
+                        && file
+                            .metadata()
+                            .is_ok_and(|m| m.is_file() && ddnet::ordinary(&m))
                     {
-                        names.push(file.file_name().to_string_lossy().to_string());
+                        names.push(format!(
+                            "{prefix}{folder}{}",
+                            file.file_name().to_string_lossy()
+                        ));
                     }
                 }
             }
@@ -279,7 +350,12 @@ impl App {
             for name in &names {
                 self.console.print(name);
             }
-            return Ok(format!("{}   ·   {}", path.display(), names.len()));
+            let paths = dirs
+                .iter()
+                .map(|(_, p)| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(format!("{paths}   ·   {}", names.len()));
         }
         let c = self.client.as_mut().context("not connected")?;
         match cmd {

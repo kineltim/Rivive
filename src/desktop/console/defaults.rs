@@ -36,12 +36,11 @@ pub(super) fn values() -> &'static BTreeMap<String, String> {
         }
         // DDNet 20.4 config_variables.h. A per-part reset must leave the
         // other five textures and their custom colors intact.
-        let colors: [u32; 6] = [0x1b6f74, 0xff0000ff, 0x1b6f74, 0x1b759e, 0x1c873e, 0xff];
         for prefix in ["player7", "dummy7"] {
             v[format!("{prefix}_skin")] = json!("auto");
             for (i, part) in rivive::Skin7::NAMES.iter().enumerate() {
                 v[format!("{prefix}_skin_{part}")] = json!(rivive::Skin7::DEFAULTS[i]);
-                v[format!("{prefix}_color_{part}")] = json!(colors[i]);
+                v[format!("{prefix}_color_{part}")] = json!(rivive::Skin7::DEFAULT_COLORS[i]);
                 v[format!("{prefix}_use_custom_color_{part}")] = json!(1);
             }
         }

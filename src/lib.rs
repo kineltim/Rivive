@@ -17,6 +17,7 @@ mod seven;
 pub use seven::ServerSettings7;
 pub use seven::skins::Skin7;
 pub mod snapshot;
+pub mod storage;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../tests/support/mod.rs"]
 mod test_server;

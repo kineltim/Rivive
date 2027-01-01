@@ -13,6 +13,9 @@ pub(super) enum Request {
     StartingLocal,
     LocalFailed,
     ResetControls,
+    ImportProfile,
+    Importing,
+    ImportNotice,
     Demos,
 }
 
@@ -76,7 +79,10 @@ impl App {
         let k = &self.keys;
         let scale = (k.size / vec2(1024., 720.)).min_element().max(f32::EPSILON);
         let pointer = (k.cursor - k.size * 0.5) / scale + vec2(512., 360.);
-        let single = matches!(request, Request::StartingLocal | Request::LocalFailed);
+        let single = matches!(
+            request,
+            Request::StartingLocal | Request::LocalFailed | Request::ImportNotice
+        );
         let cancel = k.pressed(KeyCode::Escape)
             || k.pressed(KeyCode::KeyN)
             || k.clicked() && (if single { dialog::SINGLE } else { CANCEL }).contains(pointer);
@@ -84,6 +90,9 @@ impl App {
             || k.pressed(KeyCode::KeyY)
             || !single && k.clicked() && ACCEPT.contains(pointer);
         self.keys.reset();
+        if request == Request::Importing {
+            return false;
+        }
         if request != Request::StartingLocal && ((!accept && !cancel) || !self.keys.focused) {
             return false;
         }
@@ -103,6 +112,16 @@ impl App {
                 Request::StartingLocal => self.finish_menu_join(),
                 Request::LocalFailed => (),
                 Request::ResetControls => self.keys.bindings = binds::Bindings::default(),
+                Request::ImportProfile if self.client.is_none() => {
+                    match prefs::Preferences::reimport(self) {
+                        Ok(job) => {
+                            self.settings.import = Some(job);
+                            self.confirm_switch(Request::Importing);
+                        }
+                        Err(e) => self.import_error(e),
+                    }
+                }
+                Request::ImportProfile | Request::Importing | Request::ImportNotice => (),
                 Request::SwitchServer { locked } => {
                     let address = self.browser.host.clone();
                     self.disconnect();
@@ -124,6 +143,45 @@ impl App {
         }
         false
     }
+
+    fn import_error(&mut self, error: anyhow::Error) {
+        let tr = language(self.locale);
+        self.console.error(format!("DDNet: {error:#}"));
+        self.settings.import_message =
+            format!("{} {error}", tr("Import failed.", "Ошибка переноса."));
+        self.confirm_switch(Request::ImportNotice);
+    }
+
+    pub(super) fn poll_import(&mut self) -> Option<prefs::Preferences> {
+        if !self.settings.import.as_ref()?.is_finished() {
+            return None;
+        }
+        let job = self.settings.import.take().unwrap();
+        let result = job
+            .join()
+            .map_err(|_| anyhow::anyhow!("DDNet import interrupted"))
+            .and_then(|result| result)
+            .and_then(|prefs| {
+                anyhow::ensure!(self.client.is_none(), "Return to the main menu");
+                prefs.install(self)
+            });
+        match result {
+            Ok(prefs) => {
+                self.settings = Default::default();
+                self.settings.import_message = language(self.locale)(
+                    "Profile imported. Backup: profile-backups in the Rivive data folder. Some graphics changes take effect on next launch.",
+                    "Профиль перенесён. Резервная копия в папке profile-backups в данных Rivive. Часть настроек графики вступит в силу при следующем запуске."
+                ).into();
+                self.confirm_switch(Request::ImportNotice);
+                Some(prefs)
+            }
+            Err(error) => {
+                self.import_error(error);
+                None
+            }
+        }
+    }
+
     pub(super) fn draw_confirmation(&self, c: &Canvas) {
         let Some(action) = self.keys.confirmation else {
             return;
@@ -133,6 +191,9 @@ impl App {
             Request::Quit => tr("Quit", "Выход"),
             Request::Restart => tr("Restart", "Перезапуск"),
             Request::ResetControls => tr("Reset controls", "Сброс настроек"),
+            Request::ImportProfile | Request::Importing | Request::ImportNotice => {
+                tr("DDNet profile", "Профиль DDNet")
+            }
             Request::StartingLocal | Request::LocalFailed => {
                 tr("Starting local server", "Запуск локального сервера")
             }
@@ -153,11 +214,29 @@ impl App {
             },
         );
         let question = match action {
-            Request::ResetControls => {
-                let question = tr(
-                    "Are you sure that you want to reset the controls to their defaults?",
-                    "Вы уверены, что хотите сбросить игру до настроек по умолчанию?",
+            Request::Importing => {
+                dialog::line(
+                    c,
+                    tr("Copying files…", "Копирование файлов…"),
+                    340.,
+                    22,
+                    WHITE,
                 );
+                c.screen_layout();
+                return;
+            }
+            Request::ResetControls | Request::ImportProfile | Request::ImportNotice => {
+                let question = match action {
+                    Request::ImportNotice => self.settings.import_message.as_str(),
+                    Request::ImportProfile => tr(
+                        "Replace Rivive settings, bindings and matching files with the DDNet profile? A backup will be saved in profile-backups. Demos stay in their original folders.",
+                        "Заменить настройки, бинды и одноимённые файлы Rivive данными DDNet? Резервная копия сохранится в profile-backups. Демки останутся в своих папках.",
+                    ),
+                    _ => tr(
+                        "Are you sure that you want to reset the controls to their defaults?",
+                        "Вы уверены, что хотите сбросить игру до настроек по умолчанию?",
+                    ),
+                };
                 for (i, line) in chat::wrap(question, 714., |s| c.width(s, 23))
                     .into_iter()
                     .take(6)
@@ -165,8 +244,21 @@ impl App {
                 {
                     c.outlined(line, 155., 290. + 23. * i as f32, 23, WHITE);
                 }
-                dialog::action(c, CANCEL, m, tr("Cancel", "Отмена"));
-                dialog::action(c, ACCEPT, m, tr("Reset", "Сброс"));
+                if action == Request::ImportNotice {
+                    dialog::action(c, dialog::SINGLE, m, tr("OK", "ОК"));
+                } else {
+                    dialog::action(c, CANCEL, m, tr("Cancel", "Отмена"));
+                    dialog::action(
+                        c,
+                        ACCEPT,
+                        m,
+                        if action == Request::ImportProfile {
+                            tr("Import", "Перенести")
+                        } else {
+                            tr("Reset", "Сброс")
+                        },
+                    );
+                }
                 c.screen_layout();
                 return;
             }
