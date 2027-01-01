@@ -1,4 +1,4 @@
-//! Use a solid tile as the pass clear. Its actual triangles write depth,
+//! Draw solid tiles before the sky. Their actual triangles write depth,
 //! so the GPU rejects hidden background samples even along subpixel edges.
 //! Uncovered samples still get the map's original opaque sky and all layers.
 use super::{Frame, gpu};
@@ -6,7 +6,7 @@ use glam::UVec2;
 
 #[derive(Clone)]
 pub(super) struct Pipelines {
-    pub mask: gpu::RenderPipeline,
+    pub background: rivive_background::Background,
     pub tiles: gpu::RenderPipeline,
     pub quads: gpu::RenderPipeline,
 }
@@ -114,7 +114,6 @@ impl Atlas {
 
 pub(in crate::desktop) struct Cover {
     pub(super) batch: usize,
-    pub(super) color: [u8; 4],
 }
 
 impl Frame {
@@ -158,8 +157,8 @@ impl Frame {
         {
             return;
         }
-        // Changing the clear is safe only when the very next quad fully
-        // replaces it. Require all four edges to lie beyond the viewport.
+        // Only replace the clear when the very next quad is an opaque sky.
+        // Keep these bounds in sync with sky_vertex.
         let sky = &self.vertices[bg * 4..bg * 4 + 4];
         if !sky
             .iter()
@@ -199,8 +198,8 @@ impl Frame {
             return;
         }
         // Avoid half-way cases where the texture unit and UNORM conversion
-        // may round differently from a CPU-computed clear value.
-        let mut color = [255; 4];
+        // may round differently from the packed color.
+        let mut color = [0; 3];
         for i in 0..3 {
             let c = rgb[i] as f32 * inst.color[i];
             if !(-0.001..=255.001).contains(&c) || (c - c.round()).abs() > 0.49 {
@@ -208,10 +207,12 @@ impl Frame {
             }
             color[i] = c.round() as u8;
         }
-        self.tiles[index as usize].fill = id as u32;
+        // Low byte selects cells in both tile passes. The upper bytes
+        // carry the final opaque color for mask_vertex.
+        self.tiles[index as usize].fill =
+            u32::from_le_bytes([id as u8, color[0], color[1], color[2]]);
         self.cover = Some(Cover {
             batch: self.batches.len() - 1,
-            color,
         });
     }
 }
@@ -284,6 +285,31 @@ fn covered_background_matches_full_draw() -> anyhow::Result<()> {
             None,
             "changed channel at {center}"
         );
+        if i == 59 {
+            // Exercise the full-write guarantee independently of the CPU
+            // eligibility check. Even invalid uploaded positions must leave
+            // the entire sky covered before a blended draw can read it.
+            let first = f.background_quads * 4;
+            let cover = f.cover.take();
+            for (v, corner) in f.vertices[first..first + 4].iter_mut().zip([
+                [-1.01, 1.01],
+                [1.01, 1.01],
+                [-1.01, -1.01],
+                [1.01, -1.01],
+            ]) {
+                v.position = corner;
+                v.color = [217, 67, 151, 255];
+            }
+            reference.clear();
+            target.render(&mut c.gpu, f, &mut reference)?;
+            f.cover = cover;
+            for v in &mut f.vertices[first..first + 4] {
+                v.position = [0., f32::NAN];
+            }
+            result.clear();
+            target.render(&mut c.gpu, f, &mut result)?;
+            assert!(reference == result, "incomplete sky write at {center}");
+        }
     }
     assert!(optimized >= 64, "only {optimized} covered frames");
     Ok(())

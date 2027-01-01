@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "rivive"
-version = "0.10.89"
+version = "0.10.90"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2301,6 +2301,7 @@ dependencies = [
  "percent-encoding",
  "pollster",
  "rayon",
+ "rivive-background",
  "rustix 1.1.6",
  "serde_json",
  "sha2",
@@ -2312,6 +2313,13 @@ dependencies = [
  "wgpu",
  "winit",
  "winresource",
+]
+
+[[package]]
+name = "rivive-background"
+version = "0.1.0"
+dependencies = [
+ "wgpu",
 ]
 
 [[package]]

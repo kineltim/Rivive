@@ -148,7 +148,7 @@ fn tile_vertex(@builtin(vertex_index) vertex_id: u32, @location(4) solid_id: u32
     let index = i32(vertex_id / 6u);
     let tile = bounds.xy + vec2i(index % bounds.z, index / bounds.z);
     let cell = map_cell(tile);
-    let fill = select(0u, solid_id, masked);
+    let fill = select(0u, solid_id & 255u, masked);
     if cell.x == 0u || cell.x == fill {
         return TileOutput(vec4f(2.,2.,0.,1.), vec2f(0.), vec4f(0.), 0u);
     }
@@ -157,21 +157,55 @@ fn tile_vertex(@builtin(vertex_index) vertex_id: u32, @location(4) solid_id: u32
     return TileOutput(vec4f(pos, depth, 1.), atlas_uv(cell, corner), color, 0u);
 }
 
+struct MaskOutput {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) color: vec4f,
+}
+
 @vertex
 fn mask_vertex(@builtin(vertex_index) vertex_id: u32,
                @location(4) fill: u32, @location(0) bounds: vec4i,
-               @location(1) camera: vec4f, @location(2) ndc: vec4f) -> @builtin(position) vec4f {
+               @location(1) camera: vec4f, @location(2) ndc: vec4f) -> MaskOutput {
     let index = i32(vertex_id / 6u);
     let tile = bounds.xy + vec2i(index % bounds.z, index / bounds.z);
-    if map_cell(tile).x != fill {
-        return vec4f(2.,2.,0.,1.);
+    if map_cell(tile).x != (fill & 255u) {
+        return MaskOutput(vec4f(2.,2.,0.,1.),vec4f(0.));
     }
     let pos = tile_position(tile, triangle_corner(vertex_id), camera, ndc);
-    return vec4f(pos, tile_depth(index), 1.);
+    let color = unpack4x8unorm((fill >> 8u) | 0xff000000u);
+    return MaskOutput(vec4f(pos, tile_depth(index), 1.), color);
 }
 
 @fragment
-fn mask_fragment() -> @location(0) vec4f { return vec4f(0.); }
+fn mask_fragment(v: MaskOutput) -> @location(0) vec4f { return v.color; }
+
+struct SkyOutput {
+    @builtin(position) position: vec4f,
+    @location(0) color: vec4f,
+}
+
+// These two triangles complete the full attachment write in Background::begin.
+// Each outer edge must stay beyond the viewport, independently of vertex data.
+@vertex
+fn sky_vertex(@builtin(vertex_index) id: u32,
+              @location(0) p0: vec2u, @location(1) c0: vec4f,
+              @location(2) p1: vec2u, @location(3) c1: vec4f,
+              @location(4) p2: vec2u, @location(5) c2: vec4f,
+              @location(6) p3: vec2u, @location(7) c3: vec4f) -> SkyOutput {
+    let corner = triangle_corner(id);
+    let right = corner.x == 1.;
+    let bottom = corner.y == 1.;
+    let pos = select(select(p0, p1, right), select(p2, p3, right), bottom);
+    let tint = select(select(c0, c1, right), select(c2, c3, right), bottom);
+    let side = (corner * 2. - 1.) * vec2f(1., -1.);
+    // Bound the magnitude as integers before interpreting any float bits,
+    // including NaNs. The vertex index alone determines the quadrant.
+    let magnitude = clamp(pos & vec2u(0x7fffffffu), vec2u(bitcast<u32>(1.01f)), vec2u(bitcast<u32>(16.f)));
+    return SkyOutput(vec4f(side * bitcast<vec2f>(magnitude), 1., 1.), tint);
+}
+
+@fragment
+fn sky_fragment(v: SkyOutput) -> @location(0) vec4f { return v.color; }
 
 fn tile_color(v: TileOutput) -> vec4f {
     // Measure the continuous coordinates before the overview cell lookup.

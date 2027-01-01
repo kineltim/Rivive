@@ -1,0 +1,12 @@
+[package]
+name = "rivive-background"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Zlib"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
