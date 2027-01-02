@@ -109,8 +109,9 @@ impl Texture {
     pub fn width(&self) -> f32 {
         self.size.x
     }
-    pub fn upload(&self, queue: &gpu::Queue, x: u32, y: u32, width: u32, height: u32, data: &[u8]) {
-        queue.write_texture(
+    pub fn upload(&self, gpu: &Gpu, x: u32, y: u32, width: u32, height: u32, data: &[u8]) {
+        let _guard = gpu.submit_lock.lock().unwrap();
+        gpu.queue.write_texture(
             gpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
@@ -199,8 +200,10 @@ pub struct Gpu {
     pub adapter_name: String,
     pub adapters: Vec<String>,
     pub device: gpu::Device,
-    pub queue: gpu::Queue,
-    // wgpu requires queue submissions to stop while the surface is reconfigured.
+    queue: gpu::Queue,
+    // Keep texture writes (including incremental glyphs) out of a concurrent
+    // submit so the pending transfers and image layout transitions stay together.
+    // Reconfiguring the surface also requires exclusive access to submission.
     submit_lock: Arc<std::sync::Mutex<()>>,
     surface: Option<Swapchain>,
     pub samples: u32,
@@ -414,17 +417,20 @@ impl Gpu {
         );
         let native_formats =
             adapter.features() & gpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        let mut features = gpu::Features::empty();
+        if requested > 1 {
+            features |= native_formats;
+        }
+        if api == gpu::Backends::VULKAN && !strict && requested <= 1 {
+            features |= adapter.features() & gpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+        }
         let (device, queue) = pollster::block_on(
             adapter.request_device(&gpu::DeviceDescriptor {
                 label: Some(label),
                 required_limits: gpu::Limits::downlevel_webgl2_defaults()
                     .using_resolution(adapter.limits())
                     .using_alignment(adapter.limits()),
-                required_features: if requested > 1 {
-                    native_formats
-                } else {
-                    gpu::Features::empty()
-                },
+                required_features: features,
                 ..Default::default()
             }),
         )
@@ -608,7 +614,7 @@ impl Gpu {
             base_level_magnification: samples == 1 && lod_bias <= 0,
             multisampled: None,
             adapters,
-            uploads: gpu::util::StagingBelt::new(device.clone(), prepare::CHUNK_SIZE),
+            uploads: prepare::uploads(&device),
             draws: DrawCache::default(),
             device,
             queue,
@@ -724,8 +730,8 @@ impl Gpu {
             size: Vec2::new(width as f32, height as f32),
         };
         if let Some(bytes) = data {
-            t.upload(&self.queue, 0, 0, width, height, bytes);
-            mipmap::upload(&self.queue, &t.texture, bytes);
+            t.upload(self, 0, 0, width, height, bytes);
+            mipmap::upload(self, &t.texture, bytes);
         }
         t
     }
@@ -740,6 +746,7 @@ impl Gpu {
         }
         // Preserve the original IDs for editor, debug, and CPU drawing.
         let visible = transparent::without_empty_cells(tiles, atlas.empty_cells);
+        let _guard = self.submit_lock.lock().unwrap();
         let grid = self.device.create_texture_with_data(
             &self.queue,
             &gpu::TextureDescriptor {
@@ -802,12 +809,7 @@ impl Gpu {
     pub(super) fn present(&mut self, frame: &Frame, size: Vec2) -> Result<bool> {
         self.present_with(frame, size, || {})
     }
-    fn present_with(
-        &mut self,
-        frame: &Frame,
-        size: Vec2,
-        submitted: impl FnOnce(),
-    ) -> Result<bool> {
+    fn present_with(&mut self, frame: &Frame, size: Vec2, ready: impl FnOnce()) -> Result<bool> {
         use gpu::CurrentSurfaceTexture as Status;
         let surface = self.surface.as_mut().context("missing window")?;
         let (width, height) = (size.x as u32, size.y as u32);
@@ -843,21 +845,32 @@ impl Gpu {
             Status::Validation => bail!("{} surface validation failed", self.backend.name),
         };
         let view = target.texture.create_view(&Default::default());
-        let notify = surface.config.present_mode == gpu::PresentMode::Fifo;
-        self.render(&view, frame);
-        if notify {
-            if let Some(surface) = &self.surface {
-                surface.window.pre_present_notify();
-            }
+        let mode = surface.config.present_mode;
+        let commands = self.encode(&view, frame);
+        if mode == gpu::PresentMode::Immediate && self.backend.api == gpu::Backends::VULKAN {
+            // Acquisition and encoding are complete. Overlap the next CPU
+            // frame with queue submission without queuing another GPU job.
+            let _guard = self.submit_lock.lock().unwrap();
+            ready();
+            self.queue.submit([commands]);
         } else {
-            // The command buffer is on the GPU queue. Allow CPU preparation
-            // to overlap the driver's present call, never a FIFO wait.
-            submitted();
+            self.submit(commands);
+            if mode == gpu::PresentMode::Fifo {
+                if let Some(surface) = &self.surface {
+                    surface.window.pre_present_notify();
+                }
+            } else {
+                ready();
+            }
         }
         self.queue.present(target);
         Ok(true)
     }
     pub fn render(&mut self, view: &gpu::TextureView, frame: &Frame) {
+        let commands = self.encode(view, frame);
+        self.submit(commands);
+    }
+    fn encode(&mut self, view: &gpu::TextureView, frame: &Frame) -> gpu::CommandBuffer {
         let cover = frame.cover.as_ref().filter(|_| {
             frame.viewport
                 == Some(Vec2::new(
@@ -930,14 +943,6 @@ impl Gpu {
         } else {
             bytemuck::cast_slice(&frame.vertices)
         };
-        prepare::stage(
-            &mut self.uploads,
-            &mut encoder,
-            &self.vertices,
-            tiles,
-            vertices,
-        );
-        self.uploads.finish_and_recall_on_submit(&encoder);
         let (clear, mut first_index) = frame.background(view.texture());
         let cached = if cover.is_none() {
             let run = frame
@@ -950,7 +955,26 @@ impl Gpu {
         } else {
             &[]
         };
+        // A bundle captures the persistent buffer. Only stream small frames
+        // whose draws all bind this frame's buffer explicitly.
+        let direct = (cover.is_some() || self.draws.bundle.is_none())
+            && !self.quad_as_triangle
+            && size <= prepare::CHUNK_SIZE
+            && self
+                .device
+                .features()
+                .contains(gpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+        let stream = prepare::stage(
+            &mut self.uploads,
+            &mut encoder,
+            &self.vertices,
+            tiles,
+            vertices,
+            direct,
+        );
+        self.uploads.finish_and_recall_on_submit(&encoder);
         let pipelines = cover.and(self.mask.as_ref());
+        let buffer = stream.as_ref().unwrap_or(&self.vertices);
         {
             let mut start = 0;
             let mut pass = if let (Some(cover), Some(pipelines)) = (cover, pipelines) {
@@ -964,9 +988,9 @@ impl Gpu {
                     self.depth.as_ref().unwrap(),
                     rivive_background::Layer {
                         grid: &batch.binding,
-                        tiles: self.vertices.slice(layer..self.quad_offset),
+                        tiles: buffer.slice(layer..self.quad_offset),
                         vertices: batch.indices.end,
-                        sky: self.vertices.slice(sky..),
+                        sky: buffer.slice(sky..),
                     },
                 );
                 first_index += 6;
@@ -978,7 +1002,7 @@ impl Gpu {
                 for run in frame.batches[..start].chunk_by(|a, b| a.clip == b.clip) {
                     let [x, y, w, h] = run[0].clip;
                     pass.set_scissor_rect(x, y, w, h);
-                    self.draw_batches(&mut pass, run, first_index, Some(pipelines));
+                    self.draw_batches(&mut pass, run, first_index, Some(pipelines), buffer);
                 }
                 pass
             } else {
@@ -1011,11 +1035,11 @@ impl Gpu {
                 {
                     pass.execute_bundles([bundle]);
                 } else {
-                    self.draw_batches(&mut pass, run, first_index, pipelines);
+                    self.draw_batches(&mut pass, run, first_index, pipelines, buffer);
                 }
             }
         }
-        self.submit(encoder.finish());
+        encoder.finish()
     }
     // Reuse commands, never pixels: all transforms, positions, text and
     // colors still come from the newly uploaded vertex and instance buffers.
@@ -1044,7 +1068,7 @@ impl Gpu {
                         sample_count: self.samples,
                         multiview: None,
                     });
-            self.draw_batches(&mut encoder, run, first_index, None);
+            self.draw_batches(&mut encoder, run, first_index, None, &self.vertices);
             self.draws.bundle = Some(encoder.finish(&Default::default()));
         }
     }
@@ -1054,6 +1078,7 @@ impl Gpu {
         batches: &'a [Batch],
         first_index: u32,
         pipelines: Option<&'a occlusion::Pipelines>,
+        buffer: &'a gpu::Buffer,
     ) {
         if !self.quad_as_triangle {
             pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
@@ -1078,9 +1103,9 @@ impl Gpu {
                 pass.set_vertex_buffer(
                     0,
                     Some(if tile {
-                        self.vertices.slice(..self.quad_offset)
+                        buffer.slice(..self.quad_offset)
                     } else {
-                        self.vertices.slice(self.quad_offset..)
+                        buffer.slice(self.quad_offset..)
                     }),
                 );
                 pipeline = Some(tile);

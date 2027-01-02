@@ -118,7 +118,7 @@ impl Atlas {
         let texture = gpu.texture(Self::DIM, Self::DIM, None, false);
         // Clamp-to-edge at (0, 0) produces solid white. Leave the next row
         // empty so bilinear filtering of the first glyph can't reach it.
-        texture.upload(&gpu.queue, 0, 0, 1, 1, &[255; 4]);
+        texture.upload(gpu, 0, 0, 1, 1, &[255; 4]);
         texture
     }
     fn new(gpu: &Gpu) -> Self {
@@ -219,7 +219,7 @@ impl Atlas {
         }
         let rect = Rect::new(self.x as f32, self.y as f32, w as f32, h as f32);
         if w > 0 && h > 0 {
-            self.texture.upload(&gpu.queue, self.x, self.y, w, h, &rgba);
+            self.texture.upload(gpu, self.x, self.y, w, h, &rgba);
             self.x += w + 2;
             self.row = self.row.max(h);
         }

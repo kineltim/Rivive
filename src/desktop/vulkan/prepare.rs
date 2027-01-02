@@ -7,19 +7,41 @@ pub(super) const CORNERS: [usize; 6] = [0, 1, 3, 0, 3, 2];
 const MIN_QUADS_PER_THREAD: usize = 4096;
 pub(super) const CHUNK_SIZE: u64 = 128 * 1024;
 
+pub(super) fn uploads(device: &gpu::Device) -> gpu::util::StagingBelt {
+    let mut usage = gpu::BufferUsages::COPY_SRC;
+    if device
+        .features()
+        .contains(gpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+    {
+        usage |= gpu::BufferUsages::VERTEX;
+    }
+    gpu::util::StagingBelt::new_with_buffer_usages(device.clone(), CHUNK_SIZE, usage)
+}
+
 pub(super) fn stage(
     uploads: &mut gpu::util::StagingBelt,
     encoder: &mut gpu::CommandEncoder,
     target: &gpu::Buffer,
     tiles: &[u8],
     vertices: &[u8],
-) {
-    let Some(size) = gpu::BufferSize::new((tiles.len() + vertices.len()) as u64) else {
-        return;
+    direct: bool,
+) -> Option<gpu::Buffer> {
+    let size = gpu::BufferSize::new((tiles.len() + vertices.len()) as u64)?;
+    // One allocation per frame. finish_and_recall_on_submit unmaps it
+    // before drawing and only recycles it after the GPU has finished.
+    let (mut dst, stream) = if direct {
+        let slice = uploads.allocate(size, gpu::BufferSize::new(gpu::MAP_ALIGNMENT).unwrap());
+        assert_eq!(slice.offset(), 0);
+        (
+            slice.get_mapped_range_mut().unwrap(),
+            Some(slice.buffer().clone()),
+        )
+    } else {
+        (uploads.write_buffer(encoder, target, 0, size), None)
     };
-    let mut dst = uploads.write_buffer(encoder, target, 0, size);
     dst.slice(..tiles.len()).copy_from_slice(tiles);
     dst.slice(tiles.len()..).copy_from_slice(vertices);
+    stream
 }
 
 pub(super) fn bytes(quads: usize, triangles: bool) -> u64 {
@@ -145,6 +167,20 @@ mod tests {
             } else {
                 assert_eq!(out, reference);
             }
+        }
+        // Alternate small direct draws and uploads above the belt limit.
+        // Reusing the wrong buffer or an old quad offset changes the first
+        // pixel even when the draw commands are otherwise identical.
+        for i in 0..12 {
+            canvas.begin(glam::Vec2::splat(128.));
+            let red = 41 + i;
+            canvas.draw_rectangle(0., 0., 128., 128., Color::from_hex(red << 16));
+            let f = canvas.frame.get_mut();
+            let count = if i % 3 == 0 { 2048 } else { i as usize };
+            f.tiles.resize(count, TileInstance::zeroed());
+            let mut out = Vec::new();
+            target.render(&mut canvas.gpu, f, &mut out)?;
+            assert_eq!(&out[..4], &[red as u8, 0, 0, 255]);
         }
         Ok(())
     }

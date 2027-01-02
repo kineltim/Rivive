@@ -2,7 +2,7 @@ use super::*;
 use std::sync::mpsc;
 
 enum Event {
-    Submitted,
+    Ready,
     Finished(Result<(Frame, bool)>),
 }
 
@@ -13,7 +13,7 @@ pub(in crate::desktop) struct Presenter {
     results: mpsc::Receiver<Event>,
     worker: Option<std::thread::JoinHandle<()>>,
     pending: usize,
-    submitted: bool,
+    can_prepare: bool,
     spare: Vec<Frame>,
 }
 
@@ -46,7 +46,7 @@ impl Presenter {
             vertices,
             indices,
             quad_offset: 0,
-            uploads: gpu::util::StagingBelt::new(source.device.clone(), prepare::CHUNK_SIZE),
+            uploads: prepare::uploads(&source.device),
             draws: DrawCache::default(),
         };
         let (sender, jobs) = mpsc::channel::<(Frame, Vec2, bool)>();
@@ -58,7 +58,7 @@ impl Presenter {
                     gpu.set_vsync(vsync);
                     let result = gpu
                         .present_with(&frame, size, || {
-                            let _ = done.send(Event::Submitted);
+                            let _ = done.send(Event::Ready);
                         })
                         .map(|shown| (frame, shown));
                     if done.send(Event::Finished(result)).is_err() {
@@ -71,7 +71,7 @@ impl Presenter {
             results,
             worker: Some(worker),
             pending: 0,
-            submitted: false,
+            can_prepare: false,
             spare: Vec::new(),
         })
     }
@@ -79,9 +79,9 @@ impl Presenter {
         let mut count = 0;
         while self.pending != 0 {
             match self.results.try_recv() {
-                Ok(Event::Submitted) => self.submitted = true,
+                Ok(Event::Ready) => self.can_prepare = true,
                 Ok(Event::Finished(result)) => {
-                    self.submitted = false;
+                    self.can_prepare = false;
                     let (frame, shown) = result?;
                     self.spare.push(frame);
                     self.pending -= 1;
@@ -94,9 +94,9 @@ impl Presenter {
         Ok(count)
     }
     pub fn ready(&self, asynchronous: bool) -> bool {
-        // The worker is serial: Submitted always belongs to the oldest job.
+        // The worker is serial: Ready always belongs to the oldest job.
         // Never allow two frames to queue behind a blocked present.
-        self.pending == 0 || (self.pending == 1 && (!asynchronous || self.submitted))
+        self.pending == 0 || (self.pending == 1 && (!asynchronous || self.can_prepare))
     }
     pub fn submit(&mut self, frame: &mut Frame, size: Vec2, vsync: bool) -> Result<()> {
         debug_assert!(self.pending < 2);
@@ -128,7 +128,7 @@ fn presenter_skips_busy_worker_and_counts_only_shown_frames() -> Result<()> {
         results,
         worker: None,
         pending: 0,
-        submitted: false,
+        can_prepare: false,
         spare: Vec::new(),
     };
     let mut frame = Frame::default();
@@ -147,7 +147,7 @@ fn presenter_skips_busy_worker_and_counts_only_shown_frames() -> Result<()> {
     assert!(presenter.ready(true));
     presenter.submit(&mut frame, Vec2::ONE, false)?;
     let (first, _, _) = jobs.try_recv()?;
-    assert!(done.send(Event::Submitted).is_ok());
+    assert!(done.send(Event::Ready).is_ok());
     assert_eq!(presenter.completed()?, 0);
     assert!(presenter.ready(true));
     presenter.submit(&mut frame, Vec2::ONE, true)?;

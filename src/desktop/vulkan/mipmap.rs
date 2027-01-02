@@ -1,13 +1,14 @@
 use wgpu as gpu;
 
-pub(super) fn upload(queue: &gpu::Queue, texture: &gpu::Texture, bytes: &[u8]) {
+pub(super) fn upload(gpu: &super::Gpu, texture: &gpu::Texture, bytes: &[u8]) {
     let (mut width, mut height) = (texture.width(), texture.height());
     let mut previous = std::borrow::Cow::Borrowed(bytes);
     for mip_level in 1..texture.mip_level_count() {
         let next = reduce(&previous, width, height);
         width = (width / 2).max(1);
         height = (height / 2).max(1);
-        queue.write_texture(
+        let _guard = gpu.submit_lock.lock().unwrap();
+        gpu.queue.write_texture(
             gpu::TexelCopyTextureInfo {
                 mip_level,
                 ..texture.as_image_copy()
