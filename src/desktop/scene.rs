@@ -41,6 +41,27 @@ impl View {
         (lo.x..=hi.x, lo.y..=hi.y)
     }
 
+    fn clip_tiles(&self, rect @ [x, y, w, h]: [i32; 4], clip: Vec4) -> Option<[i32; 4]> {
+        // The overview shader interpolates across the original rectangle.
+        if i64::from(w) * i64::from(h) > 65_536 {
+            return Some(rect);
+        }
+        // Use the group's parallax camera and include the scissor's rounding
+        // margin. Intersect after extending the map borders, even outside it.
+        let tile = |p: Vec2| {
+            (((p - self.half) / self.scale + self.center) / 32.)
+                .floor()
+                .as_ivec2()
+        };
+        let lo = tile(vec2(clip.x, clip.y) - 1.).max(glam::ivec2(x, y));
+        let hi = tile(vec2(clip.z, clip.w) + 1.).min(glam::ivec2(x + (w - 1), y + (h - 1)));
+        if lo.cmpgt(hi).any() {
+            return None;
+        }
+        let size = hi - lo + 1;
+        Some([lo.x, lo.y, size.x, size.y])
+    }
+
     // DDNet repeats the outermost cells, including corners. Only cull a
     // side if there is an empty row or column between it and the content.
     pub(super) fn tile_rect(
@@ -131,6 +152,7 @@ enum Layer {
     Quads {
         quads: Vec<Quad>,
         clips: Vec<clips::Cluster>,
+        visibility: clips::Visibility,
         image: i32,
     },
     Other,
@@ -420,6 +442,7 @@ impl Scene {
                             Layer::Quads {
                                 quads,
                                 clips: Vec::new(),
+                                visibility: Default::default(),
                                 image: w[6],
                             }
                         }
@@ -484,8 +507,15 @@ impl Scene {
             ensure!(total <= 4096, "too many layers");
         }
         for l in &mut scene.layers {
-            if let Layer::Quads { quads, clips, .. } = l {
+            if let Layer::Quads {
+                quads,
+                clips,
+                visibility,
+                ..
+            } = l
+            {
                 *clips = clips::clusters(quads, &extrema);
+                *visibility = clips::Visibility::new(quads, &extrema);
             }
             if let Layer::Tiles {
                 size,
@@ -621,6 +651,14 @@ impl Scene {
                         }) else {
                             continue;
                         };
+                        let rect = if clipping && group.clip.is_some() && !debug.tiles {
+                            let Some(rect) = camera.clip_tiles(rect, clip) else {
+                                continue;
+                            };
+                            rect
+                        } else {
+                            rect
+                        };
                         if grid
                             .as_ref()
                             .is_some_and(|grid| canvas.tile_layer(grid, camera, clip, tint, rect))
@@ -668,13 +706,35 @@ impl Scene {
                             );
                         }
                     }
-                    Layer::Quads { quads, clips, .. } => {
+                    Layer::Quads {
+                        quads,
+                        clips,
+                        visibility,
+                        ..
+                    } => {
                         let world_min =
                             (vec2(clip.x, clip.y) - camera.half) / camera.scale + camera.center;
                         let world_max =
                             (vec2(clip.z, clip.w) - camera.half) / camera.scale + camera.center;
                         let env_count = self.envelopes.len();
-                        for q in quads {
+                        // Adjacent decorations often share the same animation.
+                        // Offsets are part of the key, time is fixed for this draw.
+                        let sample = |default| {
+                            let mut last = None;
+                            move |key| {
+                                if let Some((previous, value)) = last
+                                    && key == previous
+                                {
+                                    return value;
+                                }
+                                let value = self.env(key, time, default);
+                                last = Some((key, value));
+                                value
+                            }
+                        };
+                        let mut position = sample(Vec4::ZERO);
+                        let mut color = sample(Vec4::ONE);
+                        for q in visibility.candidates(quads, world_min, world_max) {
                             let animated = q.pos_env[0] >= 0 && (q.pos_env[0] as usize) < env_count;
                             let points = if !animated {
                                 if q.bounds[1].x < world_min.x
@@ -686,7 +746,7 @@ impl Scene {
                                 }
                                 q.points.map(|p| camera.screen(p))
                             } else {
-                                let pos = self.env(q.pos_env, time, Vec4::ZERO);
+                                let pos = position(q.pos_env);
                                 let shift = pos.truncate().truncate();
                                 if pos.z == 0. {
                                     if q.bounds[1].x + shift.x < world_min.x
@@ -714,7 +774,7 @@ impl Scene {
                             };
                             let mut tint =
                                 if q.color_env[0] >= 0 && (q.color_env[0] as usize) < env_count {
-                                    self.env(q.color_env, time, Vec4::ONE)
+                                    color(q.color_env)
                                 } else {
                                     Vec4::ONE
                                 };
@@ -758,6 +818,20 @@ pub(super) fn tile_uv(id: u8, flags: u8) -> [Vec2; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn group_clip_limits_tiles_but_preserves_overview_and_repeated_borders() {
+        let camera = View {
+            half: vec2(512., 384.),
+            center: Vec2::ZERO,
+            scale: 2.,
+        };
+        let rect = [-8, -6, 17, 13];
+        let clip = vec4(63.8, 63.8, 128.2, 128.2);
+        assert_eq!(camera.clip_tiles(rect, clip), Some([-8, -6, 3, 3]));
+        assert_eq!(camera.clip_tiles([0, 0, 9, 7], clip), None);
+        let overview = [-512, -512, 1024, 1024];
+        assert_eq!(camera.clip_tiles(overview, clip), Some(overview));
+    }
     #[test]
     fn border_cells_repeat_only_occupied_edges() {
         let view = View {

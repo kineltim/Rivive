@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Map and player rendering in 0.10.95|
+Rivive skips groups of decorations outside the camera view and leaves offscreen sprites and letters out of GPU draws. In crowded scenes, Vulkan Immediate mode can prepare the next frame while recording draw commands for the current one.
+
 |In-game HUD in 0.10.94|
 Removed the active player's name and switch key from the HUD along with the red REC indicator. Demo recording and dummy controls work as before.
 

@@ -435,6 +435,13 @@ impl Canvas {
                 .get()
                 .unwrap_or([0, 0, size.x as u32, size.y as u32])
         };
+        let mul = self.pixel_to_ndc;
+        let offset = self.offset.get() * mul + vec2(-1., 1.);
+        let scale = mul * self.scale.get();
+        let positions = points.map(|p| p * scale + offset);
+        if outside_view(positions) {
+            return;
+        }
         let texture = texture.unwrap_or(&self.white);
         // Both triangles include the diagonal from corner 0 to corner 3.
         // Full images and wrapping quads already use hardware filtering
@@ -464,13 +471,10 @@ impl Canvas {
                 indices: first..first + 6,
             });
         }
-        let mul = self.pixel_to_ndc;
-        let offset = self.offset.get() * mul + vec2(-1., 1.);
-        let scale = mul * self.scale.get();
         frame
             .vertices
             .extend_from_slice(&[0, 1, 2, 3].map(|k| Vertex {
-                position: (points[k] * scale + offset).to_array(),
+                position: positions[k].to_array(),
                 uv: uv[k].to_array(),
                 color: colors[k],
             }));
@@ -686,7 +690,20 @@ impl Canvas {
         for ch in s.chars() {
             let glyph = atlas.glyph(&self.gpu, &self.font, ch, px, outline);
             let src = glyph.rect;
+            let origin = (vec2(x, y) * scale).round() + glyph.offset;
+            x += if size == px {
+                glyph.advance
+            } else {
+                atlas.advance(&self.font, ch, size)
+            };
             if src.w != 0. && src.h != 0. {
+                let x0 = origin.x * mul.x + offset.x;
+                let y0 = origin.y * mul.y + offset.y;
+                let x1 = (origin.x + src.w) * mul.x + offset.x;
+                let y1 = (origin.y + src.h) * mul.y + offset.y;
+                if x0 > 1. || x1 < -1. || y0 < -1. || y1 > 1. {
+                    continue;
+                }
                 if batch_gen != Some(atlas.generation) {
                     let matches = frame.batches.last().is_some_and(|last| {
                         last.tile.is_none()
@@ -705,11 +722,6 @@ impl Canvas {
                     batch_gen = Some(atlas.generation);
                 }
                 frame.batches.last_mut().unwrap().indices.end += 6;
-                let origin = (vec2(x, y) * scale).round() + glyph.offset;
-                let x0 = origin.x * mul.x + offset.x;
-                let y0 = origin.y * mul.y + offset.y;
-                let x1 = (origin.x + src.w) * mul.x + offset.x;
-                let y1 = (origin.y + src.h) * mul.y + offset.y;
                 let u0 = src.x * inv_atlas.x;
                 let v0 = src.y * inv_atlas.y;
                 let u1 = (src.x + src.w) * inv_atlas.x;
@@ -737,18 +749,35 @@ impl Canvas {
                     },
                 ]);
             }
-            x += if size == px {
-                glyph.advance
-            } else {
-                atlas.advance(&self.font, ch, size)
-            };
         }
     }
+}
+
+// Test the same coordinates sent to the GPU. A rotated sprite or a hook
+// line can cross the viewport even when every vertex lies outside it.
+fn outside_view([a, b, c, d]: [Vec2; 4]) -> bool {
+    a.abs().max_element() > 1.
+        && (a.min(b).min(c.min(d)).max_element() > 1. || a.max(b).max(c.max(d)).min_element() < -1.)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_reject_quads_beyond_a_common_view_edge() {
+        let strip = [
+            vec2(-2., -0.1),
+            vec2(2., -0.1),
+            vec2(-2., 0.1),
+            vec2(2., 0.1),
+        ];
+        for dir in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
+            let rotated = strip.map(|p| dir.rotate(p));
+            assert!(!outside_view(rotated));
+            assert!(!outside_view(rotated.map(|p| p + dir * 3.)));
+            assert!(outside_view(rotated.map(|p| p + dir * 3.1)));
+        }
+    }
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn quad_sampling_matches_regular_texture() -> Result<()> {

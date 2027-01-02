@@ -846,21 +846,32 @@ impl Gpu {
         };
         let view = target.texture.create_view(&Default::default());
         let mode = surface.config.present_mode;
-        let commands = self.encode(&view, frame);
-        if mode == gpu::PresentMode::Immediate && self.backend.api == gpu::Backends::VULKAN {
-            // Acquisition and encoding are complete. Overlap the next CPU
-            // frame with queue submission without queuing another GPU job.
-            let _guard = self.submit_lock.lock().unwrap();
+        let immediate =
+            mode == gpu::PresentMode::Immediate && self.backend.api == gpu::Backends::VULKAN;
+        if immediate && frame.batches.len() >= 96 {
+            // Crowds switch textures frequently. After acquisition, overlap
+            // encoding with the next CPU frame. Keep texture updates from
+            // that frame behind this submission, just as in the small path.
+            let lock = self.submit_lock.clone();
+            let _guard = lock.lock().unwrap();
             ready();
+            let commands = self.encode(&view, frame);
             self.queue.submit([commands]);
         } else {
-            self.submit(commands);
-            if mode == gpu::PresentMode::Fifo {
-                if let Some(surface) = &self.surface {
-                    surface.window.pre_present_notify();
-                }
-            } else {
+            let commands = self.encode(&view, frame);
+            if immediate {
+                let _guard = self.submit_lock.lock().unwrap();
                 ready();
+                self.queue.submit([commands]);
+            } else {
+                self.submit(commands);
+                if mode == gpu::PresentMode::Fifo {
+                    if let Some(surface) = &self.surface {
+                        surface.window.pre_present_notify();
+                    }
+                } else {
+                    ready();
+                }
             }
         }
         self.queue.present(target);

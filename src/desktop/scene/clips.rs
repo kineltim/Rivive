@@ -1,4 +1,4 @@
-//! Diagnostic bounds from DDNet's render_layer.cpp and envelope_extrema.cpp.
+//! Visibility and diagnostic bounds for map decorations.
 use super::*;
 use crate::desktop::settings::Options;
 
@@ -41,19 +41,77 @@ pub(super) fn extrema(points: &[Point]) -> Option<Motion> {
         let pos = p.values.truncate().truncate();
         offset = union(offset, [pos; 2]);
         if i > 0 && points[i - 1].curve == 5 {
-            offset = union(
-                offset,
-                [pos + p.tangents.as_ref()?.in_y.truncate().truncate(); 2],
-            );
+            let handle = p.tangents.as_ref()?.in_y;
+            rotating |= handle.z != 0.;
+            offset = union(offset, [pos + handle.truncate().truncate(); 2]);
         }
         if i + 1 < points.len() && p.curve == 5 {
-            offset = union(
-                offset,
-                [pos + p.tangents.as_ref()?.out_y.truncate().truncate(); 2],
-            );
+            let handle = p.tangents.as_ref()?.out_y;
+            rotating |= handle.z != 0.;
+            offset = union(offset, [pos + handle.truncate().truncate(); 2]);
         }
     }
     Some(Motion { offset, rotating })
+}
+
+fn bounds(quads: &[Quad], motion: &[Option<Motion>]) -> Option<Bounds> {
+    let mut bounds = [Vec2::INFINITY, Vec2::NEG_INFINITY];
+    for q in quads {
+        let m = if q.pos_env[0] == -1 {
+            Motion::default()
+        } else {
+            (*motion.get(q.pos_env[0] as usize)?)?
+        };
+        let [lo, hi] = if m.rotating {
+            let radius = q
+                .points
+                .iter()
+                .map(|p| p.distance(q.pivot))
+                .fold(0., f32::max);
+            [q.pivot - radius, q.pivot + radius]
+        } else {
+            q.bounds
+        };
+        bounds = union(bounds, [lo + m.offset[0], hi + m.offset[1]]);
+    }
+    Some(bounds)
+}
+
+// Diagnostic clusters can span an entire layer. Keep smaller contiguous
+// ranges here so skipping one never reorders overlapping translucent quads.
+const BLOCK: usize = 32;
+#[derive(Default)]
+pub(super) struct Visibility(Vec<Option<Bounds>>);
+
+impl Visibility {
+    pub fn new(quads: &[Quad], motion: &[Option<Motion>]) -> Self {
+        Self(quads.chunks(BLOCK).map(|q| bounds(q, motion)).collect())
+    }
+
+    pub fn candidates<'a>(
+        &'a self,
+        quads: &'a [Quad],
+        min: Vec2,
+        max: Vec2,
+    ) -> impl Iterator<Item = &'a Quad> {
+        // Allow for rounding in cubic evaluation, rotation around a distant
+        // pivot and projection of 22.10 map coordinates. Individual quads
+        // still use their exact time-dependent tests at the screen edges.
+        let lo = min - 16.;
+        let hi = max + 16.;
+        quads
+            .chunks(BLOCK)
+            .zip(&self.0)
+            .filter_map(move |(chunk, bounds)| {
+                if let Some([a, b]) = bounds
+                    && (b.cmplt(lo).any() || a.cmpgt(hi).any())
+                {
+                    return None;
+                }
+                Some(chunk)
+            })
+            .flatten()
+    }
 }
 
 pub(super) struct Cluster {
@@ -77,26 +135,7 @@ pub(super) fn clusters(quads: &[Quad], motion: &[Option<Motion>]) -> Vec<Cluster
             grouped = same;
             end += 1;
         }
-        let bounds = quads[start..end].iter().try_fold(None, |bounds, q| {
-            let m = if q.pos_env[0] == -1 {
-                Motion::default()
-            } else {
-                (*motion.get(q.pos_env[0] as usize)?)?
-            };
-            let [lo, hi] = if m.rotating {
-                let radius = q
-                    .points
-                    .iter()
-                    .map(|p| p.distance(q.pivot))
-                    .fold(0., f32::max);
-                [q.pivot - radius, q.pivot + radius]
-            } else {
-                q.bounds
-            };
-            let current = [lo + m.offset[0], hi + m.offset[1]];
-            Some(Some(bounds.map_or(current, |b| union(b, current))))
-        });
-        if let Some(Some(bounds)) = bounds {
+        if let Some(bounds) = bounds(&quads[start..end], motion) {
             result.push(Cluster {
                 start,
                 grouped,
@@ -187,6 +226,37 @@ fn bezier_bounds_include_only_the_two_inner_handles() {
     };
     let m = extrema(&[point(0), point(10)]).unwrap();
     assert_eq!(m.offset, [Vec2::splat(-10.), Vec2::splat(30.)]);
+    assert!(m.rotating);
+}
+
+#[test]
+fn culling_keeps_order_unknown_motion_and_rotations_across_the_edge() {
+    let mut quads: Vec<_> = (0..BLOCK * 3 + 1)
+        .map(|_| {
+            let mut q = Quad::decode(&[0; 38]);
+            q.pos_env = [-1, 0];
+            q
+        })
+        .collect();
+    quads[BLOCK].pos_env[0] = 0;
+    quads[BLOCK].pivot = vec2(100., 0.);
+    quads[2 * BLOCK].pos_env[0] = 1;
+    quads[3 * BLOCK].bounds = [vec2(200., 0.); 2];
+    let visibility = Visibility::new(
+        &quads,
+        &[
+            Some(Motion {
+                rotating: true,
+                ..Default::default()
+            }),
+            None,
+        ],
+    );
+    let mut visible = visibility.candidates(&quads, vec2(199., -1.), vec2(201., 1.));
+    for q in &quads[BLOCK..] {
+        assert!(std::ptr::eq(q, visible.next().unwrap()));
+    }
+    assert!(visible.next().is_none());
 }
 
 #[test]
