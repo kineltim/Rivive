@@ -910,34 +910,21 @@ impl Renderer {
         if app.exporting {
             return 12.;
         }
-        let height = if app.dummy.is_some() && app.hud.cl_showhud_dummy_actions != 0 {
+        let height = if app.hud.cl_showhud_dummy_actions != 0
+            && app
+                .dummy
+                .as_ref()
+                .is_some_and(|d| d.client.state() != State::Online)
+        {
             66.
         } else {
             46.
         };
         height * self.canvas.hud_scale(app.keys.camera.cl_hud_scale) + app.touch_margin(true, false)
     }
-    fn recording_label(app: &App, c: &Client) -> Option<&'static str> {
-        let rec = app
-            .client
-            .as_ref()
-            .is_some_and(|c| c.recording() || c.auto_recording() || c.race_recording());
-        match (rec, c.ghost_recording()) {
-            (true, true) => Some("REC   GHOST"),
-            (true, false) => Some("REC"),
-            (false, true) => Some("GHOST"),
-            _ => None,
-        }
-    }
     fn event_top(&self, app: &App, c: &Client) -> f32 {
         let timer = 32. * self.canvas.hud_scale(app.keys.camera.cl_hud_scale);
-        (timer
-            + if Self::recording_label(app, c).is_some() {
-                25.
-            } else {
-                4.
-            })
-        .max(46.)
+        (timer + if c.ghost_recording() { 25. } else { 4. }).max(46.)
     }
     fn broadcast_height(app: &App, c: &Client) -> f32 {
         c.broadcast
@@ -1040,10 +1027,17 @@ impl Renderer {
         if opt.cl_showhud_dummy_actions != 0
             && let Some(d) = &app.dummy
         {
-            if !app.exporting && !app.controls.input.scoreboard && !scoreboard::automatic(app, c, s)
+            if d.client.state() != State::Online
+                && !app.exporting
+                && !app.controls.input.scoreboard
+                && !scoreboard::automatic(app, c, s)
             {
-                let name = local.map_or_else(String::new, |id| s.name(id));
-                let label = d.status(app, &fit(canvas, &name, 98., 14));
+                let label = format!(
+                    "{}   {}  {}",
+                    tr("Connecting dummy…", "Вход Dummy…"),
+                    app.key(Action::Dummy),
+                    tr("Cancel", "Отмена")
+                );
                 right(&fit(canvas, &label, w * 0.40, 14), top + 60., 14, WHITE);
             }
             if d.client.state() == State::Online && !s.game_over() {
@@ -1315,9 +1309,8 @@ impl Renderer {
         if !app.keys.game_menu
             && !app.controls.input.scoreboard
             && !scoreboard::automatic(app, c, s)
-            && let Some(msg) = Self::recording_label(app, c)
+            && c.ghost_recording()
         {
-            let x = (w - canvas.width(msg, 14)) * 0.5;
             let y = if app.hud.cl_showhud_timer != 0
                 || s.round_info().is_some_and(|g| g.sudden_death)
             {
@@ -1325,8 +1318,7 @@ impl Renderer {
             } else {
                 22.
             };
-            canvas.draw_circle(x - 10., y - 5., 4., Color::from_hex(0xff5959));
-            canvas.outlined(msg, x, y, 14, WHITE);
+            center(canvas, "GHOST", w * 0.5, y, 14, WHITE);
         }
         if let Some(info) = c.playback() {
             if !app.exporting {

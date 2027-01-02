@@ -164,41 +164,6 @@ impl Dummy {
         [self.hammer, self.mode == Mode::Copy]
     }
 
-    pub fn status(&self, app: &App, name: &str) -> String {
-        let tr = language(app.locale);
-        if self.client.state() != State::Online {
-            return format!(
-                "{}   {}  {}",
-                tr("Connecting dummy…", "Вход Dummy…"),
-                app.key(Action::Dummy),
-                tr("Cancel", "Отмена")
-            );
-        }
-        let role = if self.active {
-            "Dummy"
-        } else {
-            tr("Main", "Основной")
-        };
-        let mode = match self.mode {
-            Mode::Idle if self.hammer => {
-                format!("{}  {}", app.key(Action::Hammer), tr("Hammer", "Молоток"))
-            }
-            Mode::Idle if self.settings.control != 0 => {
-                tr("Dual control", "Двойное управление").into()
-            }
-            Mode::Idle => app.key(Action::Swap),
-            Mode::Held if !self.other.latched.hook => tr("Holding input", "Удержание ввода").into(),
-            Mode::Held => format!(
-                "{}  {}",
-                app.key(Action::Swap),
-                tr("Hook held", "Крюк зажат")
-            ),
-            Mode::Copy if self.hammer => tr("Copy + Hammer", "Повтор + молоток").into(),
-            Mode::Copy => format!("{}  {}", app.key(Action::Copy), tr("Copy", "Повтор")),
-        };
-        format!("{role}   ·   {name}   ·   {mode}")
-    }
-
     pub(super) fn reset_after_transition(&mut self) {
         self.other = Controls::default();
         self.active = false;
