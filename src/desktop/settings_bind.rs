@@ -334,6 +334,7 @@ impl App {
         if !enabled {
             return;
         }
+        self.ddnet_binding_input();
         let settings = self
             .keys
             .actions()

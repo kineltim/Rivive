@@ -268,6 +268,9 @@ impl Keys {
     pub fn hit(&self, action: Action) -> bool {
         self.actions().any(|a| a == &action)
     }
+    pub(super) fn fullscreen_pressed(&self) -> bool {
+        self.pressed(KeyCode::F11) && self.bound(Button::Key(KeyCode::F11)).is_empty()
+    }
     pub(super) fn mouse_capture_pressed(&self) -> bool {
         // DDNet binds F10 to screenshot. Keep the existing shortcut on
         // unbound layouts and reserve Ctrl+F10 on every layout.
@@ -899,6 +902,24 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ddnet_f11_binding_leaves_ctrl_f11_for_fullscreen() -> anyhow::Result<()> {
+        let mut keys = Keys::new(Vec2::ONE);
+        keys.press(KeyCode::F11, false, None);
+        assert!(keys.fullscreen_pressed());
+        keys.reset();
+        keys.bindings.bind("f11", "screenshot")?;
+        keys.press(KeyCode::F11, false, None);
+        assert!(!keys.fullscreen_pressed());
+        assert!(keys.hit(Action::Screenshot));
+        keys.reset();
+        keys.press(KeyCode::ControlLeft, false, None);
+        keys.press(KeyCode::F11, false, None);
+        assert!(keys.fullscreen_pressed());
+        assert!(!keys.hit(Action::Screenshot));
+        Ok(())
+    }
+
     #[test]
     fn ddnet_screenshot_and_mouse_capture_are_independent() {
         let mut keys = Keys::new(Vec2::ONE);

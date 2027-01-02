@@ -2322,6 +2322,13 @@ impl App {
                     tr("unsupported", "не поддержано"),
                     report.invalid
                 ));
+                if !report.unavailable.is_empty() {
+                    self.console.print(format!(
+                        "{}: {}",
+                        tr("[!] Unavailable in Rivive", "[!] Недоступно в Rivive"),
+                        report.unavailable.join(", ")
+                    ));
+                }
             }
             "unbindall" | "binds_reset" => {
                 ensure!(arg.is_empty(), "{cmd}");

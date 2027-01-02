@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Missing bindings in 0.10.91|
+From the main menu, open Settings, select DDNet and click "Add missing DDNet bindings". Keys already in use keep their actions. For /login, check the server address before clicking "Send". A [!] marks a saved command that Rivive cannot run. If F11 has a binding, press Ctrl+F11 to toggle fullscreen.
+
 |Map rendering in 0.10.90|
 On Vulkan without MSAA, Rivive draws solid tiles and the visible sky in one pass without filling the whole screen first. This improves frame rates on maps like Tutorial, especially at high resolutions. No settings changes are needed.
 

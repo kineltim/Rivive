@@ -6,6 +6,33 @@ use rivive::{Contacts, Skin7};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, io, path::Path};
 
+const SETTINGS: &[&str] = &["settings_ddnet.cfg", "settings.cfg"];
+const AUTOEXEC: &[&str] = &["autoexec_client.cfg", "autoexec.cfg"];
+
+pub(in crate::desktop) fn login(root: &Path, key: binds::Chord) -> Option<String> {
+    let files = [read(root, SETTINGS).ok()?, read(root, AUTOEXEC).ok()?];
+    binds::login_from_files(key, files.iter().flatten())
+}
+
+pub(in crate::desktop) fn missing_bindings(
+    root: &Path,
+    local: &mut binds::Bindings,
+) -> Result<binds::BindSync> {
+    // Start with no defaults, even for a hand-written partial layout.
+    // Apply unbind/autoexec only to the source before filling free slots.
+    let mut import = Import::default();
+    import.bindings.clear();
+    for names in [SETTINGS, AUTOEXEC] {
+        if let Some(text) = read(root, names)? {
+            import.parse(&text, None);
+        }
+    }
+    anyhow::ensure!(import.layout, "No DDNet bindings");
+    let mut report = local.add_missing(import.bindings);
+    report.invalid = import.skipped;
+    Ok(report)
+}
+
 fn read(root: &Path, names: &[&str]) -> Result<Option<String>> {
     for name in names {
         let path = root.join(name);
@@ -58,8 +85,8 @@ pub(in crate::desktop) fn replacement(root: &Path, fields: &Value) -> Result<(Va
 }
 
 fn parse_files(root: &Path, fields: &Value, manual: bool) -> Result<Option<Import>> {
-    let saved = read(root, &["settings_ddnet.cfg", "settings.cfg"])?;
-    let auto = match read(root, &["autoexec_client.cfg", "autoexec.cfg"]) {
+    let saved = read(root, SETTINGS)?;
+    let auto = match read(root, AUTOEXEC) {
         Err(e) if saved.is_some() && !manual => {
             // A broken optional script must not discard the saved layout.
             eprintln!("DDNet autoexec: {e:#}");
@@ -96,10 +123,10 @@ fn parse_files(root: &Path, fields: &Value, manual: bool) -> Result<Option<Impor
                 "dummy_clan":"", "dummy_country":-1
             });
         }
-        import.parse(&text, fields);
+        import.parse(&text, Some(fields));
     }
     if let Some(text) = auto {
-        import.parse(&text, fields);
+        import.parse(&text, Some(fields));
     }
     if manual
         && !import.layout
@@ -114,6 +141,7 @@ fn parse_files(root: &Path, fields: &Value, manual: bool) -> Result<Option<Impor
 
 #[derive(Default)]
 struct Import {
+    skipped: usize,
     complete: bool,
     lists: bool,
     values: Value,
@@ -126,7 +154,7 @@ struct Import {
 }
 
 impl Import {
-    fn parse(&mut self, text: &str, fields: &Value) {
+    fn parse(&mut self, text: &str, fields: Option<&Value>) {
         for line in text.trim_start_matches('\u{feff}').lines() {
             let Ok(parts) = console::statements(line) else {
                 continue;
@@ -135,9 +163,16 @@ impl Import {
                 let (cmd, args) = console::split(part);
                 let cmd = cmd.to_ascii_lowercase();
                 if matches!(cmd.as_str(), "bind" | "unbind" | "unbindall") {
-                    self.layout |= self.bindings.profile_binding(&cmd, args).is_ok();
+                    if self.bindings.profile_binding(&cmd, args).is_ok() {
+                        self.layout = true;
+                    } else if cmd == "bind"
+                        && !args.eq_ignore_ascii_case("f1 \"toggle_local_console\"")
+                    {
+                        self.skipped += 1;
+                    }
                     continue;
                 }
+                let Some(fields) = fields else { continue };
                 let words = contacts::fields(args);
                 let words = words.as_deref().unwrap_or_default();
                 match cmd.as_str() {

@@ -73,6 +73,7 @@ const KEYS: &[(&str, Button)] = &[
     ("f8", Key(F8)),
     ("f9", Key(F9)),
     ("f10", Key(F10)),
+    ("f11", Key(F11)),
     ("f12", Key(F12)),
     ("f13", Key(F13)),
     ("f14", Key(F14)),
@@ -300,6 +301,9 @@ pub enum Action {
     ChatDraft(Cow<'static, str>, bool),
     ShowChat,
     Echo(String),
+    // The local profile stores a source key only, never the login argument.
+    DdnetLogin(Chord),
+    Unavailable(String),
     ClearChat,
     RemoteConsole,
     Icon(i32),
@@ -477,6 +481,8 @@ impl Action {
             SpecPlayer(id) => return super::spectator::target_command(*id),
             SpecGroup(id) => return format!("spectate_multiview {id}"),
             Echo(text) => return format!("echo {}", quote(text)),
+            DdnetLogin(key) => return format!("DDNet /login {}", key.name()),
+            Unavailable(cmd) => return format!("[!] {cmd}"),
             Icon(id) => return format!("emote {id}"),
             SwitchTeam(id) => return format!("team {id}"),
             ChatDraft(message, false) if self == &Self::CONVERSE || self == &Self::CHAT_COMMAND => {
@@ -555,7 +561,7 @@ pub fn modifier(b: Button) -> u8 {
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-struct Chord(Button, u8);
+pub(super) struct Chord(Button, u8);
 impl Chord {
     fn parse(name: &str) -> Result<Self> {
         let mut parts = name.rsplit('+');
@@ -577,9 +583,13 @@ impl Chord {
             !(key == Key(F10) && mask & 2 != 0),
             "Ctrl+F10 toggles mouse capture"
         );
+        ensure!(
+            !(key == Key(F11) && mask & 2 != 0),
+            "Ctrl+F11 toggles fullscreen"
+        );
         Ok(Self(key, mask))
     }
-    fn name(self) -> String {
+    pub(super) fn name(self) -> String {
         let key = KEYS.iter().find(|(_, b)| *b == self.0).unwrap().0;
         MODIFIERS
             .iter()
@@ -594,6 +604,10 @@ impl Chord {
 // Parse all actions before replacing a binding. Chat text inside quotes can
 // contain a semicolon, and loading an old single-action binding stays valid.
 fn sequence(line: &str) -> Result<Vec<Action>> {
+    parse_sequence(line, Action::parse)
+}
+
+fn parse_sequence(line: &str, parse: fn(&str) -> Result<Action>) -> Result<Vec<Action>> {
     let line = unquote_binding(line);
     ensure!(line.len() <= 1024, "binding too long");
     let mut actions = Vec::new();
@@ -609,7 +623,7 @@ fn sequence(line: &str) -> Result<Vec<Action>> {
             '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
             ';' if !quoted => {
-                actions.push(Action::parse(&line[start..i])?);
+                actions.push(parse(&line[start..i])?);
                 start = i + 1;
             }
             _ => {}
@@ -617,7 +631,7 @@ fn sequence(line: &str) -> Result<Vec<Action>> {
     }
     ensure!(!quoted, "missing closing quote");
     if !line[start..].trim().is_empty() {
-        actions.push(Action::parse(&line[start..])?);
+        actions.push(parse(&line[start..])?);
     }
     ensure!(
         !actions.is_empty() && actions.len() <= 16,
@@ -644,7 +658,7 @@ pub struct Bindings(HashMap<Chord, Vec<Action>>);
 
 // DDNet's ConfigSaveCallback writes one quoted, escaped argument per bind.
 // Reject trailing console commands and never dispatch the file as a script.
-fn ddnet_bind(args: &str) -> Result<(Chord, Vec<Action>)> {
+fn ddnet_bind(args: &str) -> Result<(Chord, String)> {
     ensure!(args.len() <= 2200, "binding too long");
     let (key, value) = args
         .split_once(char::is_whitespace)
@@ -667,9 +681,117 @@ fn ddnet_bind(args: &str) -> Result<(Chord, Vec<Action>)> {
             _ => bail!("invalid quoted action"),
         }
     }
-    let actions = sequence(&command)?;
+    Ok((chord, command))
+}
+
+// Keep simple extension names and numeric switches visible and editable.
+// Never turn arbitrary script text into a callable command or store its arguments.
+fn extension(cmd: &str) -> bool {
+    let identifier = |s: &str| {
+        let name = s.strip_prefix('+').unwrap_or(s);
+        !name.is_empty()
+            && name.len() <= 96
+            && (s.starts_with('+') || name.contains('_'))
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if cmd.len() > 200 || cmd.chars().any(char::is_control) || super::console::private_command(cmd)
+    {
+        return false;
+    }
+    let parts: Vec<_> = cmd.split_ascii_whitespace().collect();
+    match parts.as_slice() {
+        [name] => identifier(name),
+        ["toggle" | "+toggle", name, a, b] => {
+            identifier(name)
+                && !super::settings_bind::names().any(|key| key.eq_ignore_ascii_case(name))
+                && a.parse::<i32>().is_ok()
+                && b.parse::<i32>().is_ok()
+        }
+        _ => false,
+    }
+}
+
+fn login_text(actions: &[Action]) -> Option<&str> {
+    let [Say(text, false)] = actions else {
+        return None;
+    };
+    let argument = text.strip_prefix("/login ")?;
+    (!argument.trim().is_empty() && !argument.contains(';')).then_some(text)
+}
+
+fn ddnet_action(command: &str) -> Result<Action> {
+    // DDNet 20.4 clamps direct cl_dummy assignments to 0..1. Some
+    // extended clients save selections of a second or third dummy.
+    let (cmd, value) = super::console::split(command);
+    if cmd.eq_ignore_ascii_case("cl_dummy")
+        && let Ok(n) = value.parse::<i32>()
+    {
+        return Action::parse(&format!("cl_dummy {}", n.clamp(0, 1)));
+    }
+    Action::parse(command)
+}
+
+fn imported_actions(chord: Chord, command: &str) -> Result<Vec<Action>> {
+    let actions = match parse_sequence(command, ddnet_action) {
+        Ok(actions) => actions,
+        Err(_) if extension(command) => vec![Unavailable(command.into())],
+        Err(e) => return Err(e),
+    };
+    if login_text(&actions).is_some() {
+        return Ok(vec![DdnetLogin(chord)]);
+    }
+    for action in &actions {
+        let text = match action {
+            Say(s, _) | Echo(s) => s.as_str(),
+            ChatDraft(s, _) => s.as_ref(),
+            _ => continue,
+        };
+        let (verb, rest) = super::console::split(text);
+        ensure!(
+            !super::console::private_command(text)
+                && !(verb.eq_ignore_ascii_case("/mc") && super::console::private_command(rest)),
+            "private command"
+        );
+    }
     ensure!(commands(&actions).len() <= 1024, "binding too long to save");
-    Ok((chord, actions))
+    Ok(actions)
+}
+
+// Recheck the effective declaration after confirmation. A changed binding
+// or unbind in autoexec must invalidate an old reference.
+pub(super) fn login_from_files<'a>(
+    key: Chord,
+    files: impl Iterator<Item = &'a String>,
+) -> Option<String> {
+    let mut login = None;
+    for text in files {
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            for part in super::console::statements(line).ok()? {
+                let (cmd, args) = super::console::split(part);
+                if cmd.eq_ignore_ascii_case("unbindall") {
+                    login = None;
+                    continue;
+                }
+                if !cmd.eq_ignore_ascii_case("bind") && !cmd.eq_ignore_ascii_case("unbind") {
+                    continue;
+                }
+                let (name, value) = super::console::split(args);
+                if Chord::parse(unquote(name)).ok() != Some(key) {
+                    continue;
+                }
+                login = None;
+                if cmd.eq_ignore_ascii_case("bind") && !value.is_empty() {
+                    let command = if value.starts_with('"') {
+                        ddnet_bind(args).ok()?.1
+                    } else {
+                        value.to_owned()
+                    };
+                    login = login_text(&sequence(&command).ok()?).map(str::to_owned);
+                }
+            }
+        }
+    }
+    login
 }
 
 #[derive(Default)]
@@ -677,6 +799,7 @@ pub(super) struct BindSync {
     pub keys: Vec<String>,
     pub occupied: usize,
     pub invalid: usize,
+    pub unavailable: Vec<String>,
 }
 
 impl Default for Bindings {
@@ -735,24 +858,35 @@ impl Bindings {
                 if value == "\"\"" {
                     return self.bind(unquote(key), "");
                 }
-                let (chord, actions) = if value.starts_with('"') {
+                let (chord, command) = if value.starts_with('"') {
                     ddnet_bind(args)?
                 } else {
-                    (Chord::parse(unquote(key))?, sequence(value)?)
+                    (Chord::parse(unquote(key))?, value.to_owned())
                 };
-                for action in &actions {
-                    let text = match action {
-                        Say(s, _) | Echo(s) => s.as_str(),
-                        ChatDraft(s, _) => s.as_ref(),
-                        _ => continue,
-                    };
-                    ensure!(!super::console::private_command(text), "private command");
-                }
+                let actions = imported_actions(chord, &command)?;
                 self.0.insert(chord, actions);
             }
             _ => bail!("invalid binding"),
         }
         Ok(())
+    }
+
+    pub(super) fn add_missing(&mut self, imported: Self) -> BindSync {
+        let mut report = BindSync::default();
+        for (key, actions) in imported.0 {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.0.entry(key) {
+                if matches!(actions.as_slice(), [Unavailable(_)]) {
+                    report.unavailable.push(key.name());
+                }
+                report.keys.push(key.name());
+                slot.insert(actions);
+            } else {
+                report.occupied += 1;
+            }
+        }
+        report.keys.sort();
+        report.unavailable.sort();
+        report
     }
 
     pub(super) fn sync_ddnet(&mut self, preview: bool, replace: bool) -> Result<BindSync> {
@@ -768,7 +902,16 @@ impl Bindings {
             if !verb.eq_ignore_ascii_case("bind") {
                 continue;
             }
-            let Ok((key, actions)) = ddnet_bind(args.trim_start()) else {
+            if args
+                .trim()
+                .eq_ignore_ascii_case("f1 \"toggle_local_console\"")
+            {
+                report.occupied += 1;
+                continue;
+            }
+            let Ok((key, actions)) = ddnet_bind(args.trim_start())
+                .and_then(|(key, cmd)| Ok((key, imported_actions(key, &cmd)?)))
+            else {
                 report.invalid += 1;
                 continue;
             };
@@ -777,6 +920,9 @@ impl Bindings {
                 continue;
             }
             report.keys.push(key.name());
+            if matches!(actions.as_slice(), [Unavailable(_)]) {
+                report.unavailable.push(key.name());
+            }
             pending.insert(key, actions);
         }
         if !preview {
@@ -825,7 +971,7 @@ impl Bindings {
         // As in CBinds, Ctrl+Shift and GUI+Shift have no implicit fallback.
         if self.0.contains_key(&Chord(key, mask))
             || matches!(mask, 3 | 9)
-            || key == Key(F10) && mask & 2 != 0
+            || matches!(key, Key(F10 | F11)) && mask & 2 != 0
         {
             mask
         } else {
@@ -839,10 +985,26 @@ impl Bindings {
         let b = Chord::parse(name)?;
         if unquote(command).is_empty() {
             self.0.remove(&b);
+        } else if let Some(key) = command.strip_prefix("DDNet /login ") {
+            self.0.insert(b, vec![DdnetLogin(Chord::parse(key)?)]);
+        } else if let Some(cmd) = command.strip_prefix("[!] ")
+            && extension(cmd)
+        {
+            self.0.insert(b, vec![Unavailable(cmd.into())]);
         } else {
             self.0.insert(b, sequence(command)?);
         }
         Ok(())
+    }
+    pub(super) fn unavailable_keys(&self) -> Vec<String> {
+        let mut keys = self
+            .0
+            .iter()
+            .filter(|(_, actions)| matches!(actions.as_slice(), [Unavailable(_)]))
+            .map(|(key, _)| key.name())
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys
     }
     pub fn label(&self, action: Action, locale: crate::desktop::Locale) -> String {
         match KEYS
@@ -1109,6 +1271,29 @@ bind r "chat all \"/\"""#;
         assert_eq!(restored.save(), saved);
         Ok(())
     }
+    #[test]
+    fn sync_never_stores_passwords_and_reports_inactive_keys() -> Result<()> {
+        let mut b = Bindings::default();
+        let cfg = r#"bind f7 "say /login placeholder"
+bind lalt "+voicechat"
+bind kp_3 "cl_dummy 3; +hook"
+bind g "say /login placeholder; +jump"
+bind v "say /mc login placeholder"
+bind b "say_team /login placeholder"
+bind n "chat all /login placeholder""#;
+        let report = b.import_ddnet(cfg, false, true);
+        assert_eq!(report.keys, ["f7", "lalt", "kp_3"]);
+        assert_eq!(b.by_command()["cl_dummy 1; +hook"], ["kp_3"]);
+        assert_eq!(report.invalid, 4);
+        assert_eq!(report.unavailable, ["lalt"]);
+        assert_eq!(b.unavailable_keys(), ["lalt"]);
+        assert!(!b.save().to_string().contains("placeholder"));
+        assert!(!b.describe("f7")?.contains("placeholder"));
+        b.bind("lalt", "+fire")?;
+        assert!(b.unavailable_keys().is_empty());
+        Ok(())
+    }
+
     #[test]
     fn ddnet_sync_is_additive_and_repeatable() -> Result<()> {
         let mut b = Bindings::default();

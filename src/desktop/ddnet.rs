@@ -6,7 +6,7 @@ mod tests;
 use super::prefs;
 use anyhow::{Context, Result, ensure};
 pub(super) use rivive::storage::{ddnet_dir as directory, is_directory, ordinary};
-pub(super) use settings::{import_settings, replacement};
+pub(super) use settings::{import_settings, login, missing_bindings, replacement};
 use std::{
     fs, io,
     path::{Path, PathBuf},

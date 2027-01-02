@@ -79,6 +79,10 @@ pub(super) struct Overlay {
     samples: VecDeque<[f32; SERIES]>,
 }
 impl Overlay {
+    pub(super) fn logging_network(&self) -> bool {
+        self.network_log.is_some()
+    }
+
     #[cfg(test)]
     pub(super) fn network_log_paths(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         self.network_log

@@ -8,7 +8,9 @@ pub(super) enum Request {
     Dummy,
     Quit,
     Restart,
-    SwitchServer { locked: bool },
+    SwitchServer {
+        locked: bool,
+    },
     LocalServer,
     StartingLocal,
     LocalFailed,
@@ -16,6 +18,11 @@ pub(super) enum Request {
     ImportProfile,
     Importing,
     ImportNotice,
+    DdnetLogin {
+        source: binds::Chord,
+        endpoint: rivive::Endpoint,
+        dummy: bool,
+    },
     Demos,
 }
 
@@ -86,8 +93,10 @@ impl App {
         let cancel = k.pressed(KeyCode::Escape)
             || k.pressed(KeyCode::KeyN)
             || k.clicked() && (if single { dialog::SINGLE } else { CANCEL }).contains(pointer);
-        let accept = k.enter()
-            || k.pressed(KeyCode::KeyY)
+        // A login key can itself be Enter or Y. Require a separate click
+        // after showing the actual destination, even for keyboard binds.
+        let accept = !matches!(request, Request::DdnetLogin { .. })
+            && (k.enter() || k.pressed(KeyCode::KeyY))
             || !single && k.clicked() && ACCEPT.contains(pointer);
         self.keys.reset();
         if request == Request::Importing {
@@ -122,6 +131,13 @@ impl App {
                     }
                 }
                 Request::ImportProfile | Request::Importing | Request::ImportNotice => (),
+                Request::DdnetLogin { source, .. } => {
+                    if self.login_target(source) == Some(request)
+                        && let Err(message) = self.send_ddnet_login(source)
+                    {
+                        self.notice = Some((message.into(), Instant::now()));
+                    }
+                }
                 Request::SwitchServer { locked } => {
                     let address = self.browser.host.clone();
                     self.disconnect();
@@ -142,6 +158,116 @@ impl App {
             }
         }
         false
+    }
+
+    fn login_target(&self, source: binds::Chord) -> Option<Request> {
+        self.client.as_ref()?;
+        let client = self.active_client();
+        if client.state() != State::Online || client.playback().is_some() {
+            return None;
+        }
+        Some(Request::DdnetLogin {
+            source,
+            endpoint: client.server_endpoint()?,
+            dummy: self.dummy.as_ref().is_some_and(|d| d.active),
+        })
+    }
+
+    fn send_ddnet_login(&mut self, source: binds::Chord) -> Result<(), &'static str> {
+        let tr = language(self.locale);
+        if self.diagnostics.logging_network() {
+            return Err(tr(
+                "Stop network logging before login.",
+                "Сначала отключите сетевой журнал.",
+            ));
+        }
+        let message = ddnet::directory()
+            .and_then(|root| ddnet::login(&root, source))
+            .ok_or_else(|| {
+                tr(
+                    "Login binding not found in DDNet.",
+                    "Бинд /login не найден в DDNet.",
+                )
+            })?;
+        let client = match &mut self.dummy {
+            Some(d) if d.active => &mut d.client,
+            _ => self
+                .client
+                .as_mut()
+                .ok_or_else(|| tr("Disconnected", "Соединение прервано"))?,
+        };
+        client
+            .say(&message, false)
+            .map_err(|_| tr("Login failed.", "Не удалось отправить /login."))
+    }
+
+    pub(super) fn ddnet_binding_input(&mut self) {
+        if self.keys.released || self.controls.picker.is_some() || self.controls.icons {
+            return;
+        }
+        let mut login = None;
+        for action in self.keys.actions() {
+            match action {
+                Action::DdnetLogin(key) => {
+                    login = self.login_target(*key);
+                    break;
+                }
+                Action::Unavailable(cmd) => {
+                    let label =
+                        language(self.locale)("Unavailable in Rivive", "Недоступно в Rivive");
+                    self.notice = Some((format!("{label}: {cmd}"), Instant::now()));
+                }
+                _ => {}
+            }
+        }
+        if let Some(request) = login {
+            self.confirm_switch(request);
+        }
+    }
+
+    pub(super) fn import_missing_bindings(&mut self) {
+        let tr = language(self.locale);
+        self.settings.import_message = if self.client.is_some() {
+            tr(
+                "Open Settings in the main menu to import.",
+                "Для переноса откройте настройки в главном меню.",
+            )
+            .into()
+        } else if let Some(root) = ddnet::directory() {
+            match ddnet::missing_bindings(&root, &mut self.keys.bindings) {
+                Ok(report) => {
+                    let mut text = format!(
+                        "{}: {}. {}: {}. {}: {}.",
+                        tr("Added", "Добавлено"),
+                        report.keys.len(),
+                        tr("Already assigned", "Уже назначено"),
+                        report.occupied,
+                        tr("Skipped", "Пропущено"),
+                        report.invalid
+                    );
+                    if !report.unavailable.is_empty() {
+                        text.push_str(tr(
+                            " Unavailable in Rivive [!]: ",
+                            " Недоступно в Rivive [!]: ",
+                        ));
+                        text.push_str(&report.unavailable.join(", "));
+                    }
+                    text
+                }
+                Err(_) => tr(
+                    "Could not read DDNet bindings.",
+                    "Не удалось прочитать бинды DDNet.",
+                )
+                .into(),
+            }
+        } else {
+            tr(
+                "DDNet profile folder not found.",
+                "Папка профиля DDNet не найдена.",
+            )
+            .into()
+        };
+        self.confirm_switch(Request::ImportNotice);
     }
 
     fn import_error(&mut self, error: anyhow::Error) {
@@ -168,10 +294,21 @@ impl App {
         match result {
             Ok(prefs) => {
                 self.settings = Default::default();
-                self.settings.import_message = language(self.locale)(
-                    "Profile imported. Backup: profile-backups in the Rivive data folder. Some graphics changes take effect on next launch.",
-                    "Профиль перенесён. Резервная копия в папке profile-backups в данных Rivive. Часть настроек графики вступит в силу при следующем запуске."
+                let tr = language(self.locale);
+                let unavailable = self.keys.bindings.unavailable_keys();
+                self.settings.import_message = tr(
+                    "Profile imported. Backup: profile-backups. Some graphics changes take effect on next launch.",
+                    "Профиль перенесён. Копия в profile-backups. Часть настроек графики вступит в силу при следующем запуске."
                 ).into();
+                if !unavailable.is_empty() {
+                    self.settings.import_message.push_str(tr(
+                        " Saved but unavailable [!]: ",
+                        " Бинды сохранены, но недоступны [!]: ",
+                    ));
+                    self.settings
+                        .import_message
+                        .push_str(&unavailable.join(", "));
+                }
                 self.confirm_switch(Request::ImportNotice);
                 Some(prefs)
             }
@@ -191,6 +328,7 @@ impl App {
             Request::Quit => tr("Quit", "Выход"),
             Request::Restart => tr("Restart", "Перезапуск"),
             Request::ResetControls => tr("Reset controls", "Сброс настроек"),
+            Request::DdnetLogin { .. } => tr("Server login", "Вход на сервер"),
             Request::ImportProfile | Request::Importing | Request::ImportNotice => {
                 tr("DDNet profile", "Профиль DDNet")
             }
@@ -214,6 +352,49 @@ impl App {
             },
         );
         let question = match action {
+            Request::DdnetLogin {
+                source,
+                endpoint,
+                dummy,
+            } => {
+                let key = source.name();
+                let role = if dummy {
+                    tr("Dummy", "Дамми")
+                } else {
+                    tr("Player", "Игрок")
+                };
+                dialog::line(
+                    c,
+                    &format!("{role} · {} · {key}", endpoint.address()),
+                    283.,
+                    20,
+                    WHITE,
+                );
+                dialog::line(
+                    c,
+                    tr(
+                        "Send the password from DDNet with /login?",
+                        "Отправить пароль из DDNet командой /login?",
+                    ),
+                    342.,
+                    22,
+                    WHITE,
+                );
+                dialog::line(
+                    c,
+                    tr(
+                        "Only continue if you trust this server.",
+                        "Продолжайте, только если доверяете серверу.",
+                    ),
+                    379.,
+                    19,
+                    WHITE,
+                );
+                dialog::action(c, CANCEL, m, tr("Cancel", "Отмена"));
+                dialog::action(c, ACCEPT, m, tr("Send", "Отправить"));
+                c.screen_layout();
+                return;
+            }
             Request::Importing => {
                 dialog::line(
                     c,
