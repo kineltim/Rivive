@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Menus and dialogs in 0.10.92|
+Open the server browser or settings from the Esc menu while the game continues in the background. Press Esc to resume. When connecting, Esc cancels the connection and Enter submits your password or retries immediately.
+
 |Missing bindings in 0.10.91|
 From the main menu, open Settings, select DDNet and click "Add missing DDNet bindings". Keys already in use keep their actions. For /login, check the server address before clicking "Send". A [!] marks a saved command that Rivive cannot run. If F11 has a binding, press Ctrl+F11 to toggle fullscreen.
 
