@@ -1,6 +1,9 @@
 |Rivive news|
 Rivive is in alpha testing. If you find a bug, note the map name and the steps that led to it. The Website button on the main menu opens the project on GitHub.
 
+|Hook lines and player rendering in 0.10.96|
+When many players show hook lines, Rivive reuses each path until the aim, position or prediction changes. On supported GPUs, more frames with skins, names and effects can skip an extra geometry copy.
+
 |Map and player rendering in 0.10.95|
 Rivive skips groups of decorations outside the camera view and leaves offscreen sprites and letters out of GPU draws. In crowded scenes, Vulkan Immediate mode can prepare the next frame while recording draw commands for the current one.
 

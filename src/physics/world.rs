@@ -1,6 +1,10 @@
 use super::*;
 use crate::snapshot::{CHARACTER, DDNET_CHARACTER, GAME_INFO_EX, Snapshot};
-use std::collections::VecDeque;
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    sync::{Arc, Weak},
+};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Peer {
@@ -201,6 +205,18 @@ impl BodySlots {
     }
 }
 
+struct Preview {
+    origin: [i32; 2],
+    target: [i32; 2],
+    path: HookPath,
+}
+
+struct Previews {
+    map: Weak<Map>,
+    tuning: [f32; 47],
+    slots: Vec<Option<Preview>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Prediction {
     pub(super) weapon: projectile::LocalWeapon,
@@ -220,6 +236,7 @@ pub(crate) struct Prediction {
     local: Option<i32>,
     partner: Option<i32>,
     peers: Vec<Peer>,
+    previews: RefCell<Option<Box<Previews>>>,
     switches: Switches,
     live_zone: u8,
 }
@@ -763,6 +780,7 @@ impl Prediction {
         self.switches.active(team, n)
     }
     fn refresh(&mut self) {
+        *self.previews.get_mut() = None;
         self.peers.clear();
         self.peers.extend(self.bodies.iter().map(Body::peer));
     }
@@ -805,7 +823,7 @@ impl Prediction {
     }
     pub fn preview(
         &self,
-        map: &Map,
+        map: &Arc<Map>,
         tune: &Tuning,
         id: i32,
         origin: [i32; 2],
@@ -813,13 +831,40 @@ impl Prediction {
     ) -> Option<HookPath> {
         let i = self.slots.get(id)?;
         let me = self.peers.get(i)?;
+        // Peer positions, teams and zones are fixed for this prediction.
+        // Keep one world-space path per body. Camera movement and clipping
+        // against the interpolated tee still happen on every render frame.
+        let mut previews = self.previews.borrow_mut();
+        if previews
+            .as_ref()
+            .is_none_or(|p| p.map.as_ptr() != Arc::as_ptr(map) || p.tuning != tune.0)
+        {
+            *previews = Some(Box::new(Previews {
+                map: Arc::downgrade(map),
+                tuning: tune.0,
+                slots: (0..self.peers.len()).map(|_| None).collect(),
+            }));
+        }
+        let slot = &mut previews.as_mut().unwrap().slots[i];
+        if let Some(previous) = slot
+            && previous.origin == origin
+            && previous.target == target
+        {
+            return Some(previous.path.clone());
+        }
         let zone = self.bodies[i].zone(map);
         let tuning = if zone == self.live_zone {
             tune
         } else {
             map.zone_tuning(zone)
         };
-        tuning.hook_path(map, origin, target, *me, &self.peers)
+        let path = tuning.hook_path(map, origin, target, *me, &self.peers)?;
+        *slot = Some(Preview {
+            origin,
+            target,
+            path: path.clone(),
+        });
+        Some(path)
     }
 }
 
@@ -839,6 +884,52 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn preview_tracks_each_tee_aim_map_and_prediction() {
+        let mut world = Prediction::default();
+        for (id, x) in [(3, 48.), (127, 150.)] {
+            let mut body = Body::read(&[0; 22]);
+            body.id = id;
+            body.x = x;
+            body.y = 16.;
+            world.push_body(body);
+        }
+        world.refresh();
+        let mut map = Arc::new(Map {
+            width: 20,
+            height: 1,
+            tiles: vec![0; 20],
+            ..Default::default()
+        });
+        let mut tune = Tuning::default();
+        let right = |world: &Prediction, map: &Arc<Map>, tune: &Tuning| {
+            world.preview(map, tune, 3, [48, 16], [1, 0]).unwrap()
+        };
+        let mut first = right(&world, &map, &tune);
+        assert_eq!(first.player, Some(127));
+        first.segments.clear();
+        assert_eq!(right(&world, &map, &tune).segments.len(), 1);
+        let line = |id, x, dx| world.preview(&map, &tune, id, [x, 16], [dx, 0]).unwrap();
+        assert_eq!(line(127, 48, 1).player, None);
+        assert_eq!(line(3, 48, -1).player, None);
+        assert_eq!(line(3, 48, 1).player, Some(127));
+        assert_eq!(line(3, 300, 1).end, [680., 16.]);
+        assert!(world.preview(&map, &tune, 42, [0; 2], [1, 0]).is_none());
+        assert_eq!(right(&world, &map, &tune).player, Some(127));
+        world.bodies[1].y += 80.;
+        world.refresh();
+        assert_eq!(right(&world, &map, &tune).player, None);
+        tune.0[8] = 300.;
+        assert_eq!(right(&world, &map, &tune).end, [348., 16.]);
+        map = Arc::new(Map {
+            width: 20,
+            height: 1,
+            tiles: (0..20).map(|x| u8::from(x == 7)).collect(),
+            ..Default::default()
+        });
+        assert_eq!(right(&world, &map, &tune).end, [224., 16.]);
+    }
+
     #[test]
     fn sparse_slots_preserve_hook_targets_and_pose_samples() {
         let mut world = Prediction {

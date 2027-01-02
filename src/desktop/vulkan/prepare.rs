@@ -5,7 +5,9 @@ use std::cell::RefCell;
 // Batch ranges always count six corners, including in the non-indexed path.
 pub(super) const CORNERS: [usize; 6] = [0, 1, 3, 0, 3, 2];
 const MIN_QUADS_PER_THREAD: usize = 4096;
-pub(super) const CHUNK_SIZE: u64 = 128 * 1024;
+// Keep a crowded frame (skin parts, names and effects) in one upload.
+// On devices with mappable vertex buffers this also avoids a GPU copy.
+pub(super) const CHUNK_SIZE: u64 = 256 * 1024;
 
 pub(super) fn uploads(device: &gpu::Device) -> gpu::util::StagingBelt {
     let mut usage = gpu::BufferUsages::COPY_SRC;
@@ -176,7 +178,12 @@ mod tests {
             let red = 41 + i;
             canvas.draw_rectangle(0., 0., 128., 128., Color::from_hex(red << 16));
             let f = canvas.frame.get_mut();
-            let count = if i % 3 == 0 { 2048 } else { i as usize };
+            let limit = (CHUNK_SIZE - bytes(1, false)) as usize / size_of::<TileInstance>();
+            let count = match i % 3 {
+                0 => limit + 1,
+                1 => limit,
+                _ => i as usize,
+            };
             f.tiles.resize(count, TileInstance::zeroed());
             let mut out = Vec::new();
             target.render(&mut canvas.gpu, f, &mut out)?;

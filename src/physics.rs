@@ -25,7 +25,7 @@ use tiles::*;
 use world::Peer;
 pub(crate) use world::Prediction;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct HookPath {
     /// Final part can still intercept a tee, but cannot attach to a wall.
     pub tip: Option<[[f32; 2]; 2]>,
@@ -251,6 +251,31 @@ fn hook_hit(map: &Map, [x, y]: [f32; 2], [dx, dy]: [f32; 2]) -> Option<i32> {
     None
 }
 
+// All hook tile rules, including teleporters, are constant inside a cell
+// for a fixed direction. Each coordinate of a flight step is monotone, so
+// once a sample leaves the cell it cannot return. Search the original sample
+// indices to preserve rounding at corners and the exact first hit position.
+fn next_preview_sample(
+    map: &Map,
+    sample: impl Fn(usize) -> [f32; 2],
+    current: usize,
+    steps: usize,
+    cell: usize,
+) -> usize {
+    let mut lo = current + 1;
+    let mut hi = steps + 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let [x, y] = sample(mid);
+        if index(map, x, y) == cell {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 // Preview-only terminal state. The live core must wait for the server to
 // choose a random teleporter exit instead of guessing its destination.
 const UNKNOWN_EXIT: i32 = -2;
@@ -317,10 +342,15 @@ impl Hook {
                 let delta: [f32; 2] = std::array::from_fn(|k| end[k] - self.pos[k]);
                 let steps = (delta[0].hypot(delta[1]) + 1.).clamp(1., 2048.) as usize;
                 let mut exit = None;
-                for i in 0..=steps {
+                let sample = |i: usize| {
                     let t = i as f32 / steps as f32;
-                    let p = std::array::from_fn(|k| self.pos[k] + delta[k] * t);
-                    if let Some(&[number, 15]) = map.tele.get(index(map, p[0], p[1])) {
+                    std::array::from_fn(|k| self.pos[k] + delta[k] * t)
+                };
+                let mut i = 0;
+                while i <= steps {
+                    let p = sample(i);
+                    let cell = index(map, p[0], p[1]);
+                    if let Some(&[number, 15]) = map.tele.get(cell) {
                         let dest = if PREVIEW {
                             map.exit(number, 27)
                         } else {
@@ -345,6 +375,11 @@ impl Hook {
                         end = p;
                         break;
                     }
+                    i = if PREVIEW {
+                        next_preview_sample(map, sample, i, steps, cell)
+                    } else {
+                        i + 1
+                    };
                 }
                 // In the preview a tee changes only the color. Continue tracing
                 // the same ray through the map, including portals and the tip.
@@ -696,6 +731,39 @@ mod tests {
             assert_eq!(b.pose().hook, None);
             assert_eq!(b.x, 48.);
             assert_eq!(b.hook.state, -1);
+        }
+    }
+
+    #[test]
+    fn preview_visits_first_sample_of_every_cell() {
+        let map = Map {
+            width: 23,
+            height: 17,
+            ..Default::default()
+        };
+        for start in [[-80., 16.], [31.5, 95.5], [320., 256.], [800., 544.]] {
+            for dx in [-800., -80., -0.5, 0., 0.5, 80., 800.] {
+                for dy in [-800., -80., 0., 80., 800.] {
+                    for steps in [1, 17, 81, 2048] {
+                        let sample = |i| {
+                            let t = i as f32 / steps as f32;
+                            [start[0] + dx * t, start[1] + dy * t]
+                        };
+                        let cell = |i| {
+                            let [x, y] = sample(i);
+                            index(&map, x, y)
+                        };
+                        let mut next = 0;
+                        for i in 0..=steps {
+                            if i == 0 || cell(i) != cell(i - 1) {
+                                assert_eq!(next, i);
+                                next = next_preview_sample(&map, sample, i, steps, cell(i));
+                            }
+                        }
+                        assert_eq!(next, steps + 1);
+                    }
+                }
+            }
         }
     }
 
